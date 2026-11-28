@@ -1,7 +1,6 @@
-# Keep the Windows launcher, ignore intermediate builds and other packages
+# Publish Windows binaries through GitHub Releases
 /target/
-/dist/*
-!/dist/SiliconWorks.exe
+/dist/
 
 # Upstream Verilog source checkouts (prebuilt diagrams are tracked)
 /examples/*/rtl/
