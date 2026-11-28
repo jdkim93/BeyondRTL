@@ -1,3 +1,4 @@
+use super::inspector_style as design;
 use super::*;
 use crate::notes::{self, Part, Symbol, Target};
 
@@ -24,12 +25,18 @@ impl Editor {
             return;
         }
         SidePanel::right("properties")
+            .frame(
+                Frame::NONE
+                    .fill(design::PANEL)
+                    .inner_margin(Margin::symmetric(12, 8)),
+            )
             .resizable(true)
             .default_width(320.)
             .width_range(210.0..=ctx.screen_rect().width().max(420.) * 0.65)
             .show(ctx, |ui| {
-                ui.add_space(9.);
-                Self::panel_heading(ui, "Properties");
+                design::apply(ui);
+                ui.heading("Properties");
+                ui.add_space(2.);
                 ui.separator();
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -41,7 +48,9 @@ impl Editor {
                         }
                         let Some(id) = self.selected else {
                             ui.label("Project name");
-                            self.dirty |= ui.text_edit_singleline(&mut self.project.name).changed();
+                            self.dirty |=
+                                design::name_field(ui, &mut self.project.name, f32::INFINITY)
+                                    .changed();
                             return;
                         };
                         let def = self.project.instances[&id].definition;
@@ -50,24 +59,21 @@ impl Editor {
                             self.instance_path(),
                             self.project.instances[&id].name
                         ));
-                        ui.label("Instance");
-                        self.dirty |= ui
-                            .add(
-                                TextEdit::singleline(
-                                    &mut self.project.instances.get_mut(&id).unwrap().name,
-                                )
-                                .desired_width(f32::INFINITY),
-                            )
-                            .changed();
-                        ui.label("Definition");
-                        self.dirty |= ui
-                            .add(
-                                TextEdit::singleline(
-                                    &mut self.project.definitions.get_mut(&def).unwrap().name,
-                                )
-                                .desired_width(f32::INFINITY),
-                            )
-                            .changed();
+                        ui.add_space(3.);
+                        design::caption(ui, "Instance");
+                        self.dirty |= design::name_field(
+                            ui,
+                            &mut self.project.instances.get_mut(&id).unwrap().name,
+                            f32::INFINITY,
+                        )
+                        .changed();
+                        design::caption(ui, "Definition");
+                        self.dirty |= design::name_field(
+                            ui,
+                            &mut self.project.definitions.get_mut(&def).unwrap().name,
+                            f32::INFINITY,
+                        )
+                        .changed();
                         ui.add_space(4.);
                         ui.horizontal_wrapped(|ui| {
                             if self.project.definitions[&def]
@@ -118,7 +124,25 @@ impl Editor {
                                 (Section::Connections, "Connections"),
                                 (Section::Notes, "Notes"),
                             ] {
-                                ui.selectable_value(&mut self.section, s, title);
+                                let active = self.section == s;
+                                let tab = ui.selectable_label(
+                                    active,
+                                    RichText::new(title).color(if active {
+                                        design::ACCENT
+                                    } else {
+                                        design::MUTED
+                                    }),
+                                );
+                                if active {
+                                    let r = tab.rect.shrink2(vec2(4., 1.));
+                                    ui.painter().line_segment(
+                                        [r.left_bottom(), r.right_bottom()],
+                                        Stroke::new(2., design::ACCENT),
+                                    );
+                                }
+                                if tab.clicked() {
+                                    self.section = s;
+                                }
                             }
                         });
                         ui.separator();
@@ -135,22 +159,28 @@ impl Editor {
         let mut trim = false;
         for p in &mut self.project.definitions.get_mut(&def).unwrap().ports {
             ui.push_id(p.id, |ui| {
+                let name_width = (ui.available_width() - 158.).clamp(86., 430.);
                 ui.horizontal_wrapped(|ui| {
-                    ui.small(if p.output { "OUT" } else { "IN" });
-                    let field_width = (p.name.chars().count() as f32 * 7. + 18.)
-                        .clamp(90., ui.max_rect().width().max(90.));
-                    self.dirty |= ui
-                        .add(TextEdit::singleline(&mut p.name).desired_width(field_width))
+                    ui.add_sized(
+                        [30., 26.],
+                        Label::new(
+                            RichText::new(if p.output { "OUT" } else { "IN" })
+                                .monospace()
+                                .size(11.)
+                                .color(design::MUTED),
+                        ),
+                    );
+                    self.dirty |= design::name_field(ui, &mut p.name, name_width)
+                        .on_hover_text("Edit port name")
                         .changed();
-                    trim |= ui
-                        .add(
-                            DragValue::new(&mut p.width)
-                                .range(1..=65535)
-                                .suffix(" bits"),
-                        )
-                        .changed();
-                    ui.monospace(format!("[{}:0]", p.width - 1));
-                })
+                    trim |= design::bit_width(ui, &mut p.width).changed();
+                    ui.label(
+                        RichText::new(format!("[{}:0]", p.width - 1))
+                            .monospace()
+                            .size(11.)
+                            .color(design::MUTED),
+                    );
+                });
             });
         }
         if trim {
@@ -280,6 +310,7 @@ fn note_field(
     let output = TextEdit::multiline(&mut text)
         .id(id)
         .desired_width(f32::INFINITY)
+        .margin(Margin::symmetric(7, 5))
         .desired_rows(2)
         .hint_text("inputs.  ·  outputs.  ·  module.")
         .show(ui);

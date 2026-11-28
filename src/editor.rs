@@ -1,5 +1,6 @@
 mod hierarchy;
 mod inspector;
+mod inspector_style;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
 };
@@ -768,7 +769,7 @@ impl Editor {
             Line::Group(id) => {
                 let g = self.project.groups.get_mut(&id).unwrap();
                 ui.label("Signal group");
-                self.dirty |= ui.text_edit_singleline(&mut g.name).changed();
+                self.dirty |= inspector_style::name_field(ui, &mut g.name, f32::INFINITY).changed();
                 self.dirty |= ui.checkbox(&mut g.collapsed, "Collapse members").changed();
                 let blocks = g.blocks;
                 ui.separator();
@@ -788,10 +789,10 @@ impl Editor {
                 }
                 ui.separator();
                 ui.label("New member");
-                ui.text_edit_singleline(&mut self.member_name);
+                inspector_style::name_field(ui, &mut self.member_name, f32::INFINITY);
                 ui.horizontal(|ui| {
                     ui.label("Width");
-                    ui.add(DragValue::new(&mut self.member_width).range(1..=65535));
+                    inspector_style::bit_width(ui, &mut self.member_width);
                 });
                 let (a, b) = if self.member_reverse {
                     (blocks[1], blocks[0])
