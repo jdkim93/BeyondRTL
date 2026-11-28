@@ -1,0 +1,8 @@
+read_verilog -Iexamples/uart16550/rtl examples/uart16550/rtl/*.v
+hierarchy -check -top uart_top
+proc
+delete t:$print
+memory
+opt
+check -assert
+write_json examples/uart16550/netlist.json

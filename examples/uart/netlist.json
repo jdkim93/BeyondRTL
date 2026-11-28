@@ -1,0 +1,4108 @@
+{
+  "creator": "Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0)",
+  "modules": {
+    "$paramod\\uart_rx\\DATA_WIDTH=s32'00000000000000000000000000001000": {
+      "attributes": {
+        "dynports": "00000000000000000000000000000001",
+        "hdlname": "uart_rx",
+        "src": "examples/uart/rtl/uart_rx.v:32.1-142.10"
+      },
+      "parameter_default_values": {
+        "DATA_WIDTH": "00000000000000000000000000001000"
+      },
+      "ports": {
+        "clk": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "rst": {
+          "direction": "input",
+          "bits": [ 3 ]
+        },
+        "m_axis_tdata": {
+          "direction": "output",
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ]
+        },
+        "m_axis_tvalid": {
+          "direction": "output",
+          "bits": [ 12 ]
+        },
+        "m_axis_tready": {
+          "direction": "input",
+          "bits": [ 13 ]
+        },
+        "rxd": {
+          "direction": "input",
+          "bits": [ 14 ]
+        },
+        "busy": {
+          "direction": "output",
+          "bits": [ 15 ]
+        },
+        "overrun_error": {
+          "direction": "output",
+          "bits": [ 16 ]
+        },
+        "frame_error": {
+          "direction": "output",
+          "bits": [ 17 ]
+        },
+        "prescale": {
+          "direction": "input",
+          "bits": [ 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33 ]
+        }
+      },
+      "cells": {
+        "$examples/uart/rtl/uart_rx.v:101$logic_and$50": {
+          "hide_name": 1,
+          "type": "$logic_and",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:101.13-101.43"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 12 ],
+            "B": [ 13 ],
+            "Y": [ 34 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:105$gt$51": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010011",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 54 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:106$sub$52": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010011",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:106.29-106.45"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:107$gt$53": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 91 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:108$gt$54": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 92 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:110$sub$56": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:110.32-110.43"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:111$sub$58": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:111.37-111.54"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:116$gt$59": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 157 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:117$sub$60": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:117.28-117.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:118$sub$62": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:118.33-118.50"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:120$eq$63": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "0" ],
+            "Y": [ 222 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:121$sub$64": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:121.28-121.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254 ]
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:133$sub$67": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:133.33-133.50"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ "0", "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286 ]
+          }
+        },
+        "$procdff$342": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 287, 288, 289, 290, 291, 292, 293, 294 ],
+            "Q": [ 4, 5, 6, 7, 8, 9, 10, 11 ]
+          }
+        },
+        "$procdff$343": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 295 ],
+            "Q": [ 12 ]
+          }
+        },
+        "$procdff$344": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 296 ],
+            "Q": [ 297 ]
+          }
+        },
+        "$procdff$345": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 298 ],
+            "Q": [ 15 ]
+          }
+        },
+        "$procdff$346": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 299 ],
+            "Q": [ 16 ]
+          }
+        },
+        "$procdff$347": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 300 ],
+            "Q": [ 17 ]
+          }
+        },
+        "$procdff$348": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 301, 302, 303, 304, 305, 306, 307, 308 ],
+            "Q": [ 309, 310, 311, 312, 313, 314, 315, 316 ]
+          }
+        },
+        "$procdff$349": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335 ],
+            "Q": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ]
+          }
+        },
+        "$procdff$350": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 336, 337, 338, 339 ],
+            "Q": [ 87, 88, 89, 90 ]
+          }
+        },
+        "$procmux$183": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:122.21-122.28|examples/uart/rtl/uart_rx.v:122.17-128.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "1" ],
+            "B": [ "0" ],
+            "S": [ 297 ],
+            "Y": [ 340 ]
+          }
+        },
+        "$procmux$185": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38|examples/uart/rtl/uart_rx.v:120.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ 340 ],
+            "S": [ 222 ],
+            "Y": [ 341 ]
+          }
+        },
+        "$procmux$188": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 341 ],
+            "B": [ "0" ],
+            "S": [ 157 ],
+            "Y": [ 342 ]
+          }
+        },
+        "$procmux$191": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 342 ],
+            "B": [ "0" ],
+            "S": [ 92 ],
+            "Y": [ 343 ]
+          }
+        },
+        "$procmux$193": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ 343 ],
+            "S": [ 91 ],
+            "Y": [ 344 ]
+          }
+        },
+        "$procmux$196": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 344 ],
+            "B": [ "0" ],
+            "S": [ 54 ],
+            "Y": [ 345 ]
+          }
+        },
+        "$procmux$199": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 345 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 300 ]
+          }
+        },
+        "$procmux$203": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:122.21-122.28|examples/uart/rtl/uart_rx.v:122.17-128.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ 12 ],
+            "S": [ 297 ],
+            "Y": [ 346 ]
+          }
+        },
+        "$procmux$205": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38|examples/uart/rtl/uart_rx.v:120.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ 346 ],
+            "S": [ 222 ],
+            "Y": [ 347 ]
+          }
+        },
+        "$procmux$208": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 347 ],
+            "B": [ "0" ],
+            "S": [ 157 ],
+            "Y": [ 348 ]
+          }
+        },
+        "$procmux$211": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 348 ],
+            "B": [ "0" ],
+            "S": [ 92 ],
+            "Y": [ 349 ]
+          }
+        },
+        "$procmux$213": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ 349 ],
+            "S": [ 91 ],
+            "Y": [ 350 ]
+          }
+        },
+        "$procmux$216": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 350 ],
+            "B": [ "0" ],
+            "S": [ 54 ],
+            "Y": [ 351 ]
+          }
+        },
+        "$procmux$219": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 351 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 299 ]
+          }
+        },
+        "$procmux$222": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 14 ],
+            "B": [ "1" ],
+            "S": [ 3 ],
+            "Y": [ 296 ]
+          }
+        },
+        "$procmux$224": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:132.17-132.25|examples/uart/rtl/uart_rx.v:132.13-137.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "1", "0", "1" ],
+            "B": [ 87, 88, 89, 90 ],
+            "S": [ 297 ],
+            "Y": [ 352, 353, 354, 355 ]
+          }
+        },
+        "$procmux$227": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38|examples/uart/rtl/uart_rx.v:120.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 87, 88, 89, 90 ],
+            "B": [ 223, 224, 225, 226 ],
+            "S": [ 222 ],
+            "Y": [ 356, 357, 358, 359 ]
+          }
+        },
+        "$procmux$230": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 356, 357, 358, 359 ],
+            "B": [ 158, 159, 160, 161 ],
+            "S": [ 157 ],
+            "Y": [ 360, 361, 362, 363 ]
+          }
+        },
+        "$procmux$234": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:109.21-109.29|examples/uart/rtl/uart_rx.v:109.17-115.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 93, 94, 95, 96 ],
+            "B": [ "0", "0", "0", "0" ],
+            "S": [ 297 ],
+            "Y": [ 364, 365, 366, 367 ]
+          }
+        },
+        "$procmux$236": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 360, 361, 362, 363 ],
+            "B": [ 364, 365, 366, 367 ],
+            "S": [ 92 ],
+            "Y": [ 368, 369, 370, 371 ]
+          }
+        },
+        "$procmux$238": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 352, 353, 354, 355 ],
+            "B": [ 368, 369, 370, 371 ],
+            "S": [ 91 ],
+            "Y": [ 372, 373, 374, 375 ]
+          }
+        },
+        "$procmux$241": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 372, 373, 374, 375 ],
+            "B": [ 87, 88, 89, 90 ],
+            "S": [ 54 ],
+            "Y": [ 376, 377, 378, 379 ]
+          }
+        },
+        "$procmux$244": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 376, 377, 378, 379 ],
+            "B": [ "0", "0", "0", "0" ],
+            "S": [ 3 ],
+            "Y": [ 336, 337, 338, 339 ]
+          }
+        },
+        "$procmux$246": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:132.17-132.25|examples/uart/rtl/uart_rx.v:132.13-137.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273 ],
+            "B": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ],
+            "S": [ 297 ],
+            "Y": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ]
+          }
+        },
+        "$procmux$250": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ],
+            "B": [ 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208 ],
+            "S": [ 157 ],
+            "Y": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ]
+          }
+        },
+        "$procmux$254": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:109.21-109.29|examples/uart/rtl/uart_rx.v:109.17-115.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "S": [ 297 ],
+            "Y": [ 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431, 432, 433, 434, 435, 436 ]
+          }
+        },
+        "$procmux$256": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ],
+            "B": [ 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431, 432, 433, 434, 435, 436 ],
+            "S": [ 92 ],
+            "Y": [ 437, 438, 439, 440, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 452, 453, 454, 455 ]
+          }
+        },
+        "$procmux$258": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ],
+            "B": [ 437, 438, 439, 440, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 452, 453, 454, 455 ],
+            "S": [ 91 ],
+            "Y": [ 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474 ]
+          }
+        },
+        "$procmux$261": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474 ],
+            "B": [ 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73 ],
+            "S": [ 54 ],
+            "Y": [ 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493 ]
+          }
+        },
+        "$procmux$264": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "S": [ 3 ],
+            "Y": [ 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335 ]
+          }
+        },
+        "$procmux$266": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:132.17-132.25|examples/uart/rtl/uart_rx.v:132.13-137.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "S": [ 297 ],
+            "Y": [ 494, 495, 496, 497, 498, 499, 500, 501 ]
+          }
+        },
+        "$procmux$270": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "B": [ 310, 311, 312, 313, 314, 315, 316, 297 ],
+            "S": [ 157 ],
+            "Y": [ 502, 503, 504, 505, 506, 507, 508, 509 ]
+          }
+        },
+        "$procmux$273": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 502, 503, 504, 505, 506, 507, 508, 509 ],
+            "B": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "S": [ 92 ],
+            "Y": [ 510, 511, 512, 513, 514, 515, 516, 517 ]
+          }
+        },
+        "$procmux$275": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 494, 495, 496, 497, 498, 499, 500, 501 ],
+            "B": [ 510, 511, 512, 513, 514, 515, 516, 517 ],
+            "S": [ 91 ],
+            "Y": [ 518, 519, 520, 521, 522, 523, 524, 525 ]
+          }
+        },
+        "$procmux$278": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 518, 519, 520, 521, 522, 523, 524, 525 ],
+            "B": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "S": [ 54 ],
+            "Y": [ 526, 527, 528, 529, 530, 531, 532, 533 ]
+          }
+        },
+        "$procmux$281": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 526, 527, 528, 529, 530, 531, 532, 533 ],
+            "B": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "S": [ 3 ],
+            "Y": [ 301, 302, 303, 304, 305, 306, 307, 308 ]
+          }
+        },
+        "$procmux$283": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:132.17-132.25|examples/uart/rtl/uart_rx.v:132.13-137.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "1" ],
+            "B": [ "0" ],
+            "S": [ 297 ],
+            "Y": [ 534 ]
+          }
+        },
+        "$procmux$286": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 534 ],
+            "B": [ 15 ],
+            "S": [ 91 ],
+            "Y": [ 535 ]
+          }
+        },
+        "$procmux$289": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 535 ],
+            "B": [ 15 ],
+            "S": [ 54 ],
+            "Y": [ 536 ]
+          }
+        },
+        "$procmux$292": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 536 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 298 ]
+          }
+        },
+        "$procmux$294": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:101.13-101.43|examples/uart/rtl/uart_rx.v:101.9-103.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 12 ],
+            "B": [ "0" ],
+            "S": [ 34 ],
+            "Y": [ 537 ]
+          }
+        },
+        "$procmux$298": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:122.21-122.28|examples/uart/rtl/uart_rx.v:122.17-128.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 537 ],
+            "B": [ "1" ],
+            "S": [ 297 ],
+            "Y": [ 538 ]
+          }
+        },
+        "$procmux$300": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38|examples/uart/rtl/uart_rx.v:120.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 537 ],
+            "B": [ 538 ],
+            "S": [ 222 ],
+            "Y": [ 539 ]
+          }
+        },
+        "$procmux$303": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 539 ],
+            "B": [ 537 ],
+            "S": [ 157 ],
+            "Y": [ 540 ]
+          }
+        },
+        "$procmux$306": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 540 ],
+            "B": [ 537 ],
+            "S": [ 92 ],
+            "Y": [ 541 ]
+          }
+        },
+        "$procmux$308": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 537 ],
+            "B": [ 541 ],
+            "S": [ 91 ],
+            "Y": [ 542 ]
+          }
+        },
+        "$procmux$311": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 542 ],
+            "B": [ 537 ],
+            "S": [ 54 ],
+            "Y": [ 543 ]
+          }
+        },
+        "$procmux$314": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 543 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 295 ]
+          }
+        },
+        "$procmux$318": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:122.21-122.28|examples/uart/rtl/uart_rx.v:122.17-128.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "B": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+            "S": [ 297 ],
+            "Y": [ 544, 545, 546, 547, 548, 549, 550, 551 ]
+          }
+        },
+        "$procmux$320": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38|examples/uart/rtl/uart_rx.v:120.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "B": [ 544, 545, 546, 547, 548, 549, 550, 551 ],
+            "S": [ 222 ],
+            "Y": [ 552, 553, 554, 555, 556, 557, 558, 559 ]
+          }
+        },
+        "$procmux$323": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37|examples/uart/rtl/uart_rx.v:116.22-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 552, 553, 554, 555, 556, 557, 558, 559 ],
+            "B": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "S": [ 157 ],
+            "Y": [ 560, 561, 562, 563, 564, 565, 566, 567 ]
+          }
+        },
+        "$procmux$326": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39|examples/uart/rtl/uart_rx.v:108.13-129.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 560, 561, 562, 563, 564, 565, 566, 567 ],
+            "B": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "S": [ 92 ],
+            "Y": [ 568, 569, 570, 571, 572, 573, 574, 575 ]
+          }
+        },
+        "$procmux$328": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33|examples/uart/rtl/uart_rx.v:107.18-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "B": [ 568, 569, 570, 571, 572, 573, 574, 575 ],
+            "S": [ 91 ],
+            "Y": [ 576, 577, 578, 579, 580, 581, 582, 583 ]
+          }
+        },
+        "$procmux$331": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29|examples/uart/rtl/uart_rx.v:105.9-138.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 576, 577, 578, 579, 580, 581, 582, 583 ],
+            "B": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "S": [ 54 ],
+            "Y": [ 584, 585, 586, 587, 588, 589, 590, 591 ]
+          }
+        },
+        "$procmux$334": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_rx.v:87.9-87.12|examples/uart/rtl/uart_rx.v:87.5-139.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 584, 585, 586, 587, 588, 589, 590, 591 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "S": [ 3 ],
+            "Y": [ 287, 288, 289, 290, 291, 292, 293, 294 ]
+          }
+        }
+      },
+      "netnames": {
+        "$0\\bit_cnt[3:0]": {
+          "hide_name": 1,
+          "bits": [ 336, 337, 338, 339 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\busy_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 298 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\data_reg[7:0]": {
+          "hide_name": 1,
+          "bits": [ 301, 302, 303, 304, 305, 306, 307, 308 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\frame_error_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 300 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\m_axis_tdata_reg[7:0]": {
+          "hide_name": 1,
+          "bits": [ 287, 288, 289, 290, 291, 292, 293, 294 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\m_axis_tvalid_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 295 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\overrun_error_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 299 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\prescale_reg[18:0]": {
+          "hide_name": 1,
+          "bits": [ 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$0\\rxd_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 296 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:86.1-140.4"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:101$logic_and$50_Y": {
+          "hide_name": 1,
+          "bits": [ 34 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:101.13-101.43"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:105$gt$51_Y": {
+          "hide_name": 1,
+          "bits": [ 54 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:105.13-105.29"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:106$sub$52_Y": {
+          "hide_name": 1,
+          "bits": [ 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:106.29-106.45"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:107$gt$53_Y": {
+          "hide_name": 1,
+          "bits": [ 91 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:107.22-107.33"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:108$gt$54_Y": {
+          "hide_name": 1,
+          "bits": [ 92 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:108.17-108.39"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:110$sub$56_Y": {
+          "hide_name": 1,
+          "bits": [ 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:110.32-110.43"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:111$sub$58_Y": {
+          "hide_name": 1,
+          "bits": [ 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:111.37-111.54"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:116$gt$59_Y": {
+          "hide_name": 1,
+          "bits": [ 157 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:116.26-116.37"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:117$sub$60_Y": {
+          "hide_name": 1,
+          "bits": [ 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:117.28-117.39"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:118$sub$62_Y": {
+          "hide_name": 1,
+          "bits": [ 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:118.33-118.50"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:120$eq$63_Y": {
+          "hide_name": 1,
+          "bits": [ 222 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:120.26-120.38"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:121$sub$64_Y": {
+          "hide_name": 1,
+          "bits": [ 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:121.28-121.39"
+          }
+        },
+        "$examples/uart/rtl/uart_rx.v:133$sub$67_Y": {
+          "hide_name": 1,
+          "bits": [ 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:133.33-133.50"
+          }
+        },
+        "$procmux$183_Y": {
+          "hide_name": 1,
+          "bits": [ 340 ],
+          "attributes": {
+          }
+        },
+        "$procmux$185_Y": {
+          "hide_name": 1,
+          "bits": [ 341 ],
+          "attributes": {
+          }
+        },
+        "$procmux$188_Y": {
+          "hide_name": 1,
+          "bits": [ 342 ],
+          "attributes": {
+          }
+        },
+        "$procmux$191_Y": {
+          "hide_name": 1,
+          "bits": [ 343 ],
+          "attributes": {
+          }
+        },
+        "$procmux$193_Y": {
+          "hide_name": 1,
+          "bits": [ 344 ],
+          "attributes": {
+          }
+        },
+        "$procmux$196_Y": {
+          "hide_name": 1,
+          "bits": [ 345 ],
+          "attributes": {
+          }
+        },
+        "$procmux$203_Y": {
+          "hide_name": 1,
+          "bits": [ 346 ],
+          "attributes": {
+          }
+        },
+        "$procmux$205_Y": {
+          "hide_name": 1,
+          "bits": [ 347 ],
+          "attributes": {
+          }
+        },
+        "$procmux$208_Y": {
+          "hide_name": 1,
+          "bits": [ 348 ],
+          "attributes": {
+          }
+        },
+        "$procmux$211_Y": {
+          "hide_name": 1,
+          "bits": [ 349 ],
+          "attributes": {
+          }
+        },
+        "$procmux$213_Y": {
+          "hide_name": 1,
+          "bits": [ 350 ],
+          "attributes": {
+          }
+        },
+        "$procmux$216_Y": {
+          "hide_name": 1,
+          "bits": [ 351 ],
+          "attributes": {
+          }
+        },
+        "$procmux$224_Y": {
+          "hide_name": 1,
+          "bits": [ 352, 353, 354, 355 ],
+          "attributes": {
+          }
+        },
+        "$procmux$227_Y": {
+          "hide_name": 1,
+          "bits": [ 356, 357, 358, 359 ],
+          "attributes": {
+          }
+        },
+        "$procmux$230_Y": {
+          "hide_name": 1,
+          "bits": [ 360, 361, 362, 363 ],
+          "attributes": {
+          }
+        },
+        "$procmux$234_Y": {
+          "hide_name": 1,
+          "bits": [ 364, 365, 366, 367 ],
+          "attributes": {
+          }
+        },
+        "$procmux$236_Y": {
+          "hide_name": 1,
+          "bits": [ 368, 369, 370, 371 ],
+          "attributes": {
+          }
+        },
+        "$procmux$238_Y": {
+          "hide_name": 1,
+          "bits": [ 372, 373, 374, 375 ],
+          "attributes": {
+          }
+        },
+        "$procmux$241_Y": {
+          "hide_name": 1,
+          "bits": [ 376, 377, 378, 379 ],
+          "attributes": {
+          }
+        },
+        "$procmux$246_Y": {
+          "hide_name": 1,
+          "bits": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ],
+          "attributes": {
+          }
+        },
+        "$procmux$250_Y": {
+          "hide_name": 1,
+          "bits": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ],
+          "attributes": {
+          }
+        },
+        "$procmux$254_Y": {
+          "hide_name": 1,
+          "bits": [ 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428, 429, 430, 431, 432, 433, 434, 435, 436 ],
+          "attributes": {
+          }
+        },
+        "$procmux$256_Y": {
+          "hide_name": 1,
+          "bits": [ 437, 438, 439, 440, 441, 442, 443, 444, 445, 446, 447, 448, 449, 450, 451, 452, 453, 454, 455 ],
+          "attributes": {
+          }
+        },
+        "$procmux$258_Y": {
+          "hide_name": 1,
+          "bits": [ 456, 457, 458, 459, 460, 461, 462, 463, 464, 465, 466, 467, 468, 469, 470, 471, 472, 473, 474 ],
+          "attributes": {
+          }
+        },
+        "$procmux$261_Y": {
+          "hide_name": 1,
+          "bits": [ 475, 476, 477, 478, 479, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493 ],
+          "attributes": {
+          }
+        },
+        "$procmux$266_Y": {
+          "hide_name": 1,
+          "bits": [ 494, 495, 496, 497, 498, 499, 500, 501 ],
+          "attributes": {
+          }
+        },
+        "$procmux$270_Y": {
+          "hide_name": 1,
+          "bits": [ 502, 503, 504, 505, 506, 507, 508, 509 ],
+          "attributes": {
+          }
+        },
+        "$procmux$273_Y": {
+          "hide_name": 1,
+          "bits": [ 510, 511, 512, 513, 514, 515, 516, 517 ],
+          "attributes": {
+          }
+        },
+        "$procmux$275_Y": {
+          "hide_name": 1,
+          "bits": [ 518, 519, 520, 521, 522, 523, 524, 525 ],
+          "attributes": {
+          }
+        },
+        "$procmux$278_Y": {
+          "hide_name": 1,
+          "bits": [ 526, 527, 528, 529, 530, 531, 532, 533 ],
+          "attributes": {
+          }
+        },
+        "$procmux$283_Y": {
+          "hide_name": 1,
+          "bits": [ 534 ],
+          "attributes": {
+          }
+        },
+        "$procmux$286_Y": {
+          "hide_name": 1,
+          "bits": [ 535 ],
+          "attributes": {
+          }
+        },
+        "$procmux$289_Y": {
+          "hide_name": 1,
+          "bits": [ 536 ],
+          "attributes": {
+          }
+        },
+        "$procmux$294_Y": {
+          "hide_name": 1,
+          "bits": [ 537 ],
+          "attributes": {
+          }
+        },
+        "$procmux$298_Y": {
+          "hide_name": 1,
+          "bits": [ 538 ],
+          "attributes": {
+          }
+        },
+        "$procmux$300_Y": {
+          "hide_name": 1,
+          "bits": [ 539 ],
+          "attributes": {
+          }
+        },
+        "$procmux$303_Y": {
+          "hide_name": 1,
+          "bits": [ 540 ],
+          "attributes": {
+          }
+        },
+        "$procmux$306_Y": {
+          "hide_name": 1,
+          "bits": [ 541 ],
+          "attributes": {
+          }
+        },
+        "$procmux$308_Y": {
+          "hide_name": 1,
+          "bits": [ 542 ],
+          "attributes": {
+          }
+        },
+        "$procmux$311_Y": {
+          "hide_name": 1,
+          "bits": [ 543 ],
+          "attributes": {
+          }
+        },
+        "$procmux$318_Y": {
+          "hide_name": 1,
+          "bits": [ 544, 545, 546, 547, 548, 549, 550, 551 ],
+          "attributes": {
+          }
+        },
+        "$procmux$320_Y": {
+          "hide_name": 1,
+          "bits": [ 552, 553, 554, 555, 556, 557, 558, 559 ],
+          "attributes": {
+          }
+        },
+        "$procmux$323_Y": {
+          "hide_name": 1,
+          "bits": [ 560, 561, 562, 563, 564, 565, 566, 567 ],
+          "attributes": {
+          }
+        },
+        "$procmux$326_Y": {
+          "hide_name": 1,
+          "bits": [ 568, 569, 570, 571, 572, 573, 574, 575 ],
+          "attributes": {
+          }
+        },
+        "$procmux$328_Y": {
+          "hide_name": 1,
+          "bits": [ 576, 577, 578, 579, 580, 581, 582, 583 ],
+          "attributes": {
+          }
+        },
+        "$procmux$331_Y": {
+          "hide_name": 1,
+          "bits": [ 584, 585, 586, 587, 588, 589, 590, 591 ],
+          "attributes": {
+          }
+        },
+        "bit_cnt": {
+          "hide_name": 0,
+          "bits": [ 87, 88, 89, 90 ],
+          "attributes": {
+            "init": "0000",
+            "src": "examples/uart/rtl/uart_rx.v:77.11-77.18"
+          }
+        },
+        "busy": {
+          "hide_name": 0,
+          "bits": [ 15 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:55.35-55.39"
+          }
+        },
+        "busy_reg": {
+          "hide_name": 0,
+          "bits": [ 15 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_rx.v:71.5-71.13"
+          }
+        },
+        "clk": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:37.35-37.38"
+          }
+        },
+        "data_reg": {
+          "hide_name": 0,
+          "bits": [ 309, 310, 311, 312, 313, 314, 315, 316 ],
+          "attributes": {
+            "init": "00000000",
+            "src": "examples/uart/rtl/uart_rx.v:75.22-75.30"
+          }
+        },
+        "frame_error": {
+          "hide_name": 0,
+          "bits": [ 17 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:57.35-57.46"
+          }
+        },
+        "frame_error_reg": {
+          "hide_name": 0,
+          "bits": [ 17 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_rx.v:73.5-73.20"
+          }
+        },
+        "m_axis_tdata": {
+          "hide_name": 0,
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:43.35-43.47"
+          }
+        },
+        "m_axis_tdata_reg": {
+          "hide_name": 0,
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+          "attributes": {
+            "init": "00000000",
+            "src": "examples/uart/rtl/uart_rx.v:66.22-66.38"
+          }
+        },
+        "m_axis_tready": {
+          "hide_name": 0,
+          "bits": [ 13 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:45.35-45.48"
+          }
+        },
+        "m_axis_tvalid": {
+          "hide_name": 0,
+          "bits": [ 12 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:44.35-44.48"
+          }
+        },
+        "m_axis_tvalid_reg": {
+          "hide_name": 0,
+          "bits": [ 12 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_rx.v:67.5-67.22"
+          }
+        },
+        "overrun_error": {
+          "hide_name": 0,
+          "bits": [ 16 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:56.35-56.48"
+          }
+        },
+        "overrun_error_reg": {
+          "hide_name": 0,
+          "bits": [ 16 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_rx.v:72.5-72.22"
+          }
+        },
+        "prescale": {
+          "hide_name": 0,
+          "bits": [ 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:62.35-62.43"
+          }
+        },
+        "prescale_reg": {
+          "hide_name": 0,
+          "bits": [ 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53 ],
+          "attributes": {
+            "init": "0000000000000000000",
+            "src": "examples/uart/rtl/uart_rx.v:76.12-76.24"
+          }
+        },
+        "rst": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:38.35-38.38"
+          }
+        },
+        "rxd": {
+          "hide_name": 0,
+          "bits": [ 14 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_rx.v:50.35-50.38"
+          }
+        },
+        "rxd_reg": {
+          "hide_name": 0,
+          "bits": [ 297 ],
+          "attributes": {
+            "init": "1",
+            "src": "examples/uart/rtl/uart_rx.v:69.5-69.12"
+          }
+        }
+      }
+    },
+    "$paramod\\uart_tx\\DATA_WIDTH=s32'00000000000000000000000000001000": {
+      "attributes": {
+        "dynports": "00000000000000000000000000000001",
+        "hdlname": "uart_tx",
+        "src": "examples/uart/rtl/uart_tx.v:32.1-115.10"
+      },
+      "parameter_default_values": {
+        "DATA_WIDTH": "00000000000000000000000000001000"
+      },
+      "ports": {
+        "clk": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "rst": {
+          "direction": "input",
+          "bits": [ 3 ]
+        },
+        "s_axis_tdata": {
+          "direction": "input",
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ]
+        },
+        "s_axis_tvalid": {
+          "direction": "input",
+          "bits": [ 12 ]
+        },
+        "s_axis_tready": {
+          "direction": "output",
+          "bits": [ 13 ]
+        },
+        "txd": {
+          "direction": "output",
+          "bits": [ 14 ]
+        },
+        "busy": {
+          "direction": "output",
+          "bits": [ 15 ]
+        },
+        "prescale": {
+          "direction": "input",
+          "bits": [ 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ]
+        }
+      },
+      "cells": {
+        "$examples/uart/rtl/uart_tx.v:102$gt$84": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 36 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:103$sub$85": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:103.28-103.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:104$sub$87": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:104.33-104.50"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:106$eq$88": {
+          "hide_name": 1,
+          "type": "$eq",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:106.26-106.38"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ "1", "0", "0", "0" ],
+            "Y": [ 101 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:107$sub$89": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:107.28-107.39"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:86$gt$78": {
+          "hide_name": 1,
+          "type": "$gt",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010011",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 153 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:88$sub$79": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000010011",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:88.29-88.45"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:89$eq$80": {
+          "hide_name": 1,
+          "type": "$logic_not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000100",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "Y": [ 186 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:94$logic_not$81": {
+          "hide_name": 1,
+          "type": "$logic_not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:94.38-94.56"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 13 ],
+            "Y": [ 187 ]
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:95$sub$83": {
+          "hide_name": 1,
+          "type": "$sub",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000100000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000100000",
+            "Y_WIDTH": "00000000000000000000000000100000"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:95.33-95.50"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0", "0", "0", 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "B": [ "1", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "Y": [ 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219 ]
+          }
+        },
+        "$procdff$336": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 220 ],
+            "Q": [ 15 ]
+          }
+        },
+        "$procdff$337": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 221, 222, 223, 224, 225, 226, 227, 228, 229 ],
+            "Q": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ]
+          }
+        },
+        "$procdff$338": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257 ],
+            "Q": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ]
+          }
+        },
+        "$procdff$339": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 258, 259, 260, 261 ],
+            "Q": [ 32, 33, 34, 35 ]
+          }
+        },
+        "$procdff$340": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 262 ],
+            "Q": [ 13 ]
+          }
+        },
+        "$procdff$341": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 263 ],
+            "Q": [ 14 ]
+          }
+        },
+        "$procmux$101": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+            "B": [ 4, 5, 6, 7, 8, 9, 10, 11, "1" ],
+            "S": [ 12 ],
+            "Y": [ 264, 265, 266, 267, 268, 269, 270, 271, 272 ]
+          }
+        },
+        "$procmux$103": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 273, 274, 275, 276, 277, 278, 279, 280, 281 ],
+            "B": [ 264, 265, 266, 267, 268, 269, 270, 271, 272 ],
+            "S": [ 186 ],
+            "Y": [ 282, 283, 284, 285, 286, 287, 288, 289, 290 ]
+          }
+        },
+        "$procmux$106": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 282, 283, 284, 285, 286, 287, 288, 289, 290 ],
+            "B": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+            "S": [ 153 ],
+            "Y": [ 291, 292, 293, 294, 295, 296, 297, 298, 299 ]
+          }
+        },
+        "$procmux$109": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 291, 292, 293, 294, 295, 296, 297, 298, 299 ],
+            "B": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+            "S": [ 3 ],
+            "Y": [ 221, 222, 223, 224, 225, 226, 227, 228, 229 ]
+          }
+        },
+        "$procmux$112": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "1" ],
+            "B": [ 187 ],
+            "S": [ 12 ],
+            "Y": [ 300 ]
+          }
+        },
+        "$procmux$114": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 13 ],
+            "B": [ 300 ],
+            "S": [ 186 ],
+            "Y": [ 301 ]
+          }
+        },
+        "$procmux$117": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 301 ],
+            "B": [ "0" ],
+            "S": [ 153 ],
+            "Y": [ 302 ]
+          }
+        },
+        "$procmux$120": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 302 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 262 ]
+          }
+        },
+        "$procmux$122": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:106.26-106.38|examples/uart/rtl/uart_tx.v:106.22-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ 102, 103, 104, 105 ],
+            "S": [ 101 ],
+            "Y": [ 303, 304, 305, 306 ]
+          }
+        },
+        "$procmux$125": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28|examples/uart/rtl/uart_tx.v:102.13-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 303, 304, 305, 306 ],
+            "B": [ 37, 38, 39, 40 ],
+            "S": [ 36 ],
+            "Y": [ 307, 308, 309, 310 ]
+          }
+        },
+        "$procmux$128": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 32, 33, 34, 35 ],
+            "B": [ "1", "0", "0", "1" ],
+            "S": [ 12 ],
+            "Y": [ 311, 312, 313, 314 ]
+          }
+        },
+        "$procmux$130": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 307, 308, 309, 310 ],
+            "B": [ 311, 312, 313, 314 ],
+            "S": [ 186 ],
+            "Y": [ 315, 316, 317, 318 ]
+          }
+        },
+        "$procmux$133": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 315, 316, 317, 318 ],
+            "B": [ 32, 33, 34, 35 ],
+            "S": [ 153 ],
+            "Y": [ 319, 320, 321, 322 ]
+          }
+        },
+        "$procmux$136": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000100"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 319, 320, 321, 322 ],
+            "B": [ "0", "0", "0", "0" ],
+            "S": [ 3 ],
+            "Y": [ 258, 259, 260, 261 ]
+          }
+        },
+        "$procmux$138": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:106.26-106.38|examples/uart/rtl/uart_tx.v:106.22-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ],
+            "B": [ "0", "0", "0", 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ],
+            "S": [ 101 ],
+            "Y": [ 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341 ]
+          }
+        },
+        "$procmux$141": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28|examples/uart/rtl/uart_tx.v:102.13-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341 ],
+            "B": [ 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87 ],
+            "S": [ 36 ],
+            "Y": [ 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360 ]
+          }
+        },
+        "$procmux$144": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ],
+            "B": [ 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206 ],
+            "S": [ 12 ],
+            "Y": [ 361, 362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379 ]
+          }
+        },
+        "$procmux$146": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360 ],
+            "B": [ 361, 362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379 ],
+            "S": [ 186 ],
+            "Y": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ]
+          }
+        },
+        "$procmux$149": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ],
+            "B": [ 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172 ],
+            "S": [ 153 ],
+            "Y": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ]
+          }
+        },
+        "$procmux$152": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000010011"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ],
+            "B": [ "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" ],
+            "S": [ 3 ],
+            "Y": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257 ]
+          }
+        },
+        "$procmux$154": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:106.26-106.38|examples/uart/rtl/uart_tx.v:106.22-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 14 ],
+            "B": [ "1" ],
+            "S": [ 101 ],
+            "Y": [ 418 ]
+          }
+        },
+        "$procmux$157": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28|examples/uart/rtl/uart_tx.v:102.13-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 418 ],
+            "B": [ 230 ],
+            "S": [ 36 ],
+            "Y": [ 419 ]
+          }
+        },
+        "$procmux$160": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 14 ],
+            "B": [ "0" ],
+            "S": [ 12 ],
+            "Y": [ 420 ]
+          }
+        },
+        "$procmux$162": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 419 ],
+            "B": [ 420 ],
+            "S": [ 186 ],
+            "Y": [ 421 ]
+          }
+        },
+        "$procmux$165": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 421 ],
+            "B": [ 14 ],
+            "S": [ 153 ],
+            "Y": [ 422 ]
+          }
+        },
+        "$procmux$168": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 422 ],
+            "B": [ "1" ],
+            "S": [ 3 ],
+            "Y": [ 263 ]
+          }
+        },
+        "$procmux$171": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:93.17-93.30|examples/uart/rtl/uart_tx.v:93.13-100.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ "0" ],
+            "B": [ "1" ],
+            "S": [ 12 ],
+            "Y": [ 423 ]
+          }
+        },
+        "$procmux$173": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34|examples/uart/rtl/uart_tx.v:89.18-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 15 ],
+            "B": [ 423 ],
+            "S": [ 186 ],
+            "Y": [ 424 ]
+          }
+        },
+        "$procmux$176": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29|examples/uart/rtl/uart_tx.v:86.9-111.12"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 424 ],
+            "B": [ 15 ],
+            "S": [ 153 ],
+            "Y": [ 425 ]
+          }
+        },
+        "$procmux$179": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:79.9-79.12|examples/uart/rtl/uart_tx.v:79.5-112.8"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 425 ],
+            "B": [ "0" ],
+            "S": [ 3 ],
+            "Y": [ 220 ]
+          }
+        },
+        "$procmux$98": {
+          "hide_name": 1,
+          "type": "$mux",
+          "parameters": {
+            "WIDTH": "00000000000000000000000000001001"
+          },
+          "attributes": {
+            "full_case": "00000000000000000000000000000001",
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28|examples/uart/rtl/uart_tx.v:102.13-110.16"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "S": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+            "B": [ 231, 232, 233, 234, 235, 236, 237, 238, "0" ],
+            "S": [ 36 ],
+            "Y": [ 273, 274, 275, 276, 277, 278, 279, 280, 281 ]
+          }
+        }
+      },
+      "netnames": {
+        "$0\\bit_cnt[3:0]": {
+          "hide_name": 1,
+          "bits": [ 258, 259, 260, 261 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$0\\busy_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 220 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$0\\data_reg[8:0]": {
+          "hide_name": 1,
+          "bits": [ 221, 222, 223, 224, 225, 226, 227, 228, 229 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$0\\prescale_reg[18:0]": {
+          "hide_name": 1,
+          "bits": [ 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$0\\s_axis_tready_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 262 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$0\\txd_reg[0:0]": {
+          "hide_name": 1,
+          "bits": [ 263 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:78.1-113.4"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:102$gt$84_Y": {
+          "hide_name": 1,
+          "bits": [ 36 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:102.17-102.28"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:103$sub$85_Y": {
+          "hide_name": 1,
+          "bits": [ 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:103.28-103.39"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:104$sub$87_Y": {
+          "hide_name": 1,
+          "bits": [ 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:104.33-104.50"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:106$eq$88_Y": {
+          "hide_name": 1,
+          "bits": [ 101 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:106.26-106.38"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:107$sub$89_Y": {
+          "hide_name": 1,
+          "bits": [ 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:107.28-107.39"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:86$gt$78_Y": {
+          "hide_name": 1,
+          "bits": [ 153 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:86.13-86.29"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:88$sub$79_Y": {
+          "hide_name": 1,
+          "bits": [ 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:88.29-88.45"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:89$eq$80_Y": {
+          "hide_name": 1,
+          "bits": [ 186 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:89.22-89.34"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:94$logic_not$81_Y": {
+          "hide_name": 1,
+          "bits": [ 187 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:94.38-94.56"
+          }
+        },
+        "$examples/uart/rtl/uart_tx.v:95$sub$83_Y": {
+          "hide_name": 1,
+          "bits": [ 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:95.33-95.50"
+          }
+        },
+        "$procmux$101_Y": {
+          "hide_name": 1,
+          "bits": [ 264, 265, 266, 267, 268, 269, 270, 271, 272 ],
+          "attributes": {
+          }
+        },
+        "$procmux$103_Y": {
+          "hide_name": 1,
+          "bits": [ 282, 283, 284, 285, 286, 287, 288, 289, 290 ],
+          "attributes": {
+          }
+        },
+        "$procmux$106_Y": {
+          "hide_name": 1,
+          "bits": [ 291, 292, 293, 294, 295, 296, 297, 298, 299 ],
+          "attributes": {
+          }
+        },
+        "$procmux$112_Y": {
+          "hide_name": 1,
+          "bits": [ 300 ],
+          "attributes": {
+          }
+        },
+        "$procmux$114_Y": {
+          "hide_name": 1,
+          "bits": [ 301 ],
+          "attributes": {
+          }
+        },
+        "$procmux$117_Y": {
+          "hide_name": 1,
+          "bits": [ 302 ],
+          "attributes": {
+          }
+        },
+        "$procmux$122_Y": {
+          "hide_name": 1,
+          "bits": [ 303, 304, 305, 306 ],
+          "attributes": {
+          }
+        },
+        "$procmux$125_Y": {
+          "hide_name": 1,
+          "bits": [ 307, 308, 309, 310 ],
+          "attributes": {
+          }
+        },
+        "$procmux$128_Y": {
+          "hide_name": 1,
+          "bits": [ 311, 312, 313, 314 ],
+          "attributes": {
+          }
+        },
+        "$procmux$130_Y": {
+          "hide_name": 1,
+          "bits": [ 315, 316, 317, 318 ],
+          "attributes": {
+          }
+        },
+        "$procmux$133_Y": {
+          "hide_name": 1,
+          "bits": [ 319, 320, 321, 322 ],
+          "attributes": {
+          }
+        },
+        "$procmux$138_Y": {
+          "hide_name": 1,
+          "bits": [ 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341 ],
+          "attributes": {
+          }
+        },
+        "$procmux$141_Y": {
+          "hide_name": 1,
+          "bits": [ 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360 ],
+          "attributes": {
+          }
+        },
+        "$procmux$144_Y": {
+          "hide_name": 1,
+          "bits": [ 361, 362, 363, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379 ],
+          "attributes": {
+          }
+        },
+        "$procmux$146_Y": {
+          "hide_name": 1,
+          "bits": [ 380, 381, 382, 383, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398 ],
+          "attributes": {
+          }
+        },
+        "$procmux$149_Y": {
+          "hide_name": 1,
+          "bits": [ 399, 400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417 ],
+          "attributes": {
+          }
+        },
+        "$procmux$154_Y": {
+          "hide_name": 1,
+          "bits": [ 418 ],
+          "attributes": {
+          }
+        },
+        "$procmux$157_Y": {
+          "hide_name": 1,
+          "bits": [ 419 ],
+          "attributes": {
+          }
+        },
+        "$procmux$160_Y": {
+          "hide_name": 1,
+          "bits": [ 420 ],
+          "attributes": {
+          }
+        },
+        "$procmux$162_Y": {
+          "hide_name": 1,
+          "bits": [ 421 ],
+          "attributes": {
+          }
+        },
+        "$procmux$165_Y": {
+          "hide_name": 1,
+          "bits": [ 422 ],
+          "attributes": {
+          }
+        },
+        "$procmux$171_Y": {
+          "hide_name": 1,
+          "bits": [ 423 ],
+          "attributes": {
+          }
+        },
+        "$procmux$173_Y": {
+          "hide_name": 1,
+          "bits": [ 424 ],
+          "attributes": {
+          }
+        },
+        "$procmux$176_Y": {
+          "hide_name": 1,
+          "bits": [ 425 ],
+          "attributes": {
+          }
+        },
+        "$procmux$98_Y": {
+          "hide_name": 1,
+          "bits": [ 273, 274, 275, 276, 277, 278, 279, 280, 281 ],
+          "attributes": {
+          }
+        },
+        "bit_cnt": {
+          "hide_name": 0,
+          "bits": [ 32, 33, 34, 35 ],
+          "attributes": {
+            "init": "0000",
+            "src": "examples/uart/rtl/uart_tx.v:71.11-71.18"
+          }
+        },
+        "busy": {
+          "hide_name": 0,
+          "bits": [ 15 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:55.35-55.39"
+          }
+        },
+        "busy_reg": {
+          "hide_name": 0,
+          "bits": [ 15 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_tx.v:67.5-67.13"
+          }
+        },
+        "clk": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:37.35-37.38"
+          }
+        },
+        "data_reg": {
+          "hide_name": 0,
+          "bits": [ 230, 231, 232, 233, 234, 235, 236, 237, 238 ],
+          "attributes": {
+            "init": "000000000",
+            "src": "examples/uart/rtl/uart_tx.v:69.20-69.28"
+          }
+        },
+        "prescale": {
+          "hide_name": 0,
+          "bits": [ 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:60.35-60.43"
+          }
+        },
+        "prescale_reg": {
+          "hide_name": 0,
+          "bits": [ 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152 ],
+          "attributes": {
+            "init": "0000000000000000000",
+            "src": "examples/uart/rtl/uart_tx.v:70.12-70.24"
+          }
+        },
+        "rst": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:38.35-38.38"
+          }
+        },
+        "s_axis_tdata": {
+          "hide_name": 0,
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:43.35-43.47"
+          }
+        },
+        "s_axis_tready": {
+          "hide_name": 0,
+          "bits": [ 13 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:45.35-45.48"
+          }
+        },
+        "s_axis_tready_reg": {
+          "hide_name": 0,
+          "bits": [ 13 ],
+          "attributes": {
+            "init": "0",
+            "src": "examples/uart/rtl/uart_tx.v:63.5-63.22"
+          }
+        },
+        "s_axis_tvalid": {
+          "hide_name": 0,
+          "bits": [ 12 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:44.35-44.48"
+          }
+        },
+        "txd": {
+          "hide_name": 0,
+          "bits": [ 14 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart_tx.v:50.35-50.38"
+          }
+        },
+        "txd_reg": {
+          "hide_name": 0,
+          "bits": [ 14 ],
+          "attributes": {
+            "init": "1",
+            "src": "examples/uart/rtl/uart_tx.v:65.5-65.12"
+          }
+        }
+      }
+    },
+    "uart": {
+      "attributes": {
+        "dynports": "00000000000000000000000000000001",
+        "top": "00000000000000000000000000000001",
+        "src": "examples/uart/rtl/uart.v:32.1-113.10"
+      },
+      "parameter_default_values": {
+        "DATA_WIDTH": "00000000000000000000000000001000"
+      },
+      "ports": {
+        "clk": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "rst": {
+          "direction": "input",
+          "bits": [ 3 ]
+        },
+        "s_axis_tdata": {
+          "direction": "input",
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ]
+        },
+        "s_axis_tvalid": {
+          "direction": "input",
+          "bits": [ 12 ]
+        },
+        "s_axis_tready": {
+          "direction": "output",
+          "bits": [ 13 ]
+        },
+        "m_axis_tdata": {
+          "direction": "output",
+          "bits": [ 14, 15, 16, 17, 18, 19, 20, 21 ]
+        },
+        "m_axis_tvalid": {
+          "direction": "output",
+          "bits": [ 22 ]
+        },
+        "m_axis_tready": {
+          "direction": "input",
+          "bits": [ 23 ]
+        },
+        "rxd": {
+          "direction": "input",
+          "bits": [ 24 ]
+        },
+        "txd": {
+          "direction": "output",
+          "bits": [ 25 ]
+        },
+        "tx_busy": {
+          "direction": "output",
+          "bits": [ 26 ]
+        },
+        "rx_busy": {
+          "direction": "output",
+          "bits": [ 27 ]
+        },
+        "rx_overrun_error": {
+          "direction": "output",
+          "bits": [ 28 ]
+        },
+        "rx_frame_error": {
+          "direction": "output",
+          "bits": [ 29 ]
+        },
+        "prescale": {
+          "direction": "input",
+          "bits": [ 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 ]
+        }
+      },
+      "cells": {
+        "uart_rx_inst": {
+          "hide_name": 0,
+          "type": "$paramod\\uart_rx\\DATA_WIDTH=s32'00000000000000000000000000001000",
+          "parameters": {
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:96.1-111.2"
+          },
+          "port_directions": {
+            "busy": "output",
+            "clk": "input",
+            "frame_error": "output",
+            "m_axis_tdata": "output",
+            "m_axis_tready": "input",
+            "m_axis_tvalid": "output",
+            "overrun_error": "output",
+            "prescale": "input",
+            "rst": "input",
+            "rxd": "input"
+          },
+          "connections": {
+            "busy": [ 27 ],
+            "clk": [ 2 ],
+            "frame_error": [ 29 ],
+            "m_axis_tdata": [ 14, 15, 16, 17, 18, 19, 20, 21 ],
+            "m_axis_tready": [ 23 ],
+            "m_axis_tvalid": [ 22 ],
+            "overrun_error": [ 28 ],
+            "prescale": [ 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 ],
+            "rst": [ 3 ],
+            "rxd": [ 24 ]
+          }
+        },
+        "uart_tx_inst": {
+          "hide_name": 0,
+          "type": "$paramod\\uart_tx\\DATA_WIDTH=s32'00000000000000000000000000001000",
+          "parameters": {
+          },
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:78.1-91.2"
+          },
+          "port_directions": {
+            "busy": "output",
+            "clk": "input",
+            "prescale": "input",
+            "rst": "input",
+            "s_axis_tdata": "input",
+            "s_axis_tready": "output",
+            "s_axis_tvalid": "input",
+            "txd": "output"
+          },
+          "connections": {
+            "busy": [ 26 ],
+            "clk": [ 2 ],
+            "prescale": [ 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 ],
+            "rst": [ 3 ],
+            "s_axis_tdata": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+            "s_axis_tready": [ 13 ],
+            "s_axis_tvalid": [ 12 ],
+            "txd": [ 25 ]
+          }
+        }
+      },
+      "netnames": {
+        "clk": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:37.35-37.38"
+          }
+        },
+        "m_axis_tdata": {
+          "hide_name": 0,
+          "bits": [ 14, 15, 16, 17, 18, 19, 20, 21 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:50.35-50.47"
+          }
+        },
+        "m_axis_tready": {
+          "hide_name": 0,
+          "bits": [ 23 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:52.35-52.48"
+          }
+        },
+        "m_axis_tvalid": {
+          "hide_name": 0,
+          "bits": [ 22 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:51.35-51.48"
+          }
+        },
+        "prescale": {
+          "hide_name": 0,
+          "bits": [ 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:71.35-71.43"
+          }
+        },
+        "rst": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:38.35-38.38"
+          }
+        },
+        "rx_busy": {
+          "hide_name": 0,
+          "bits": [ 27 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:64.35-64.42"
+          }
+        },
+        "rx_frame_error": {
+          "hide_name": 0,
+          "bits": [ 29 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:66.35-66.49"
+          }
+        },
+        "rx_overrun_error": {
+          "hide_name": 0,
+          "bits": [ 28 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:65.35-65.51"
+          }
+        },
+        "rxd": {
+          "hide_name": 0,
+          "bits": [ 24 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:57.35-57.38"
+          }
+        },
+        "s_axis_tdata": {
+          "hide_name": 0,
+          "bits": [ 4, 5, 6, 7, 8, 9, 10, 11 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:43.35-43.47"
+          }
+        },
+        "s_axis_tready": {
+          "hide_name": 0,
+          "bits": [ 13 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:45.35-45.48"
+          }
+        },
+        "s_axis_tvalid": {
+          "hide_name": 0,
+          "bits": [ 12 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:44.35-44.48"
+          }
+        },
+        "tx_busy": {
+          "hide_name": 0,
+          "bits": [ 26 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:63.35-63.42"
+          }
+        },
+        "txd": {
+          "hide_name": 0,
+          "bits": [ 25 ],
+          "attributes": {
+            "src": "examples/uart/rtl/uart.v:58.35-58.38"
+          }
+        }
+      }
+    }
+  }
+}

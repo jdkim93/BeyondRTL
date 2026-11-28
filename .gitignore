@@ -1,0 +1,18 @@
+# Rust build and packaged application
+/target/
+/dist/
+
+# Upstream Verilog source checkouts (prebuilt diagrams are tracked)
+/examples/*/rtl/
+
+# Local editor and agent state
+/.vscode/
+/.idea/
+/.codex/
+/.agents/
+.env
+.env.*
+!.env.example
+*.pdb
+Thumbs.db
+.DS_Store
