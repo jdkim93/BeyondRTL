@@ -1,6 +1,7 @@
-# Rust build and packaged application
+# Keep the Windows launcher, ignore intermediate builds and other packages
 /target/
-/dist/
+/dist/*
+!/dist/SiliconWorks.exe
 
 # Upstream Verilog source checkouts (prebuilt diagrams are tracked)
 /examples/*/rtl/

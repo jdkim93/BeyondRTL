@@ -4,7 +4,7 @@ Windows용 RTL 설계 편집기 첫 버전. [프로그램 설계 초안](docs/PR
 
 ## 시작
 
-릴리스 실행 파일 `dist/SiliconWorks.exe`를 열면 입력 인터페이스·조합 중재기·순차 레지스터가 연결된 예제가 나온다. 빈 프로젝트는 **File → New project**로 시작한다.
+Windows x64에서는 저장소를 클론하거나 **Code → Download ZIP**으로 받아 압축을 푼 뒤 [dist/SiliconWorks.exe](dist/SiliconWorks.exe)를 실행한다. 실행과 예제 열기에는 Rust 설치가 필요 없다. **File → Open UART16550 example**로 전체 UART 도면을 열고, 빈 프로젝트는 **File → New project**로 시작한다.
 
 1. 도면 상단의 플로팅 팔레트 또는 **Place** 메뉴에서 **Module**, **Combi**, **Sequential**을 고르고 캔버스를 클릭한다. 선택 도구에서 블록을 끌어 옮기고 마우스 가운데 버튼으로 화면을 이동한다.
 2. **Port**를 고른 뒤 블록의 왼쪽 절반을 누르면 입력, 오른쪽 절반을 누르면 출력이 생긴다. 오른쪽 Properties의 **+ Input / + Output**도 같은 기능이다. 이름·폭·기능 노트를 여기서 편집한다.
