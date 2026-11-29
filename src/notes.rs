@@ -1,6 +1,6 @@
 //! Notes belong to a concrete occurrence. Child maps use local instance IDs at
 //! each level, so two uses of one module can carry different notes.
-use crate::model::{Id, Project};
+use crate::model::{End, Id, Kind, Project};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -20,6 +20,23 @@ pub struct Notes {
 pub struct NoteEntry {
     pub title: String,
     pub body: Vec<Part>,
+}
+
+impl Notes {
+    /// A planned name is scoped to this occurrence, including its function notes.
+    pub fn resolve_pending(&mut self, name: &str, target: Target, label: &str) -> bool {
+        let mut changed = false;
+        for part in self.functions.iter_mut().flat_map(|entry| &mut entry.body) {
+            if matches!(part, Part::Pending(s) if s == name) {
+                *part = Part::Reference {
+                    target,
+                    label: label.to_owned(),
+                };
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 impl From<Vec<Part>> for NoteEntry {
@@ -52,22 +69,36 @@ fn read_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<NoteEntry>,
         Entry(NoteEntry),
         Legacy(Vec<Part>),
     }
-    Ok(Vec::<Format>::deserialize(d)?
+    let entries: Vec<NoteEntry> = Vec::<Format>::deserialize(d)?
         .into_iter()
         .map(|entry| match entry {
             Format::Entry(entry) => entry,
             Format::Legacy(body) => body.into(),
         })
-        .collect())
+        .collect();
+    if entries
+        .iter()
+        .flat_map(|entry| &entry.body)
+        .any(|part| matches!(part, Part::Pending(_)))
+    {
+        return Err(serde::de::Error::custom(
+            "Verification notes may only reference implemented items",
+        ));
+    }
+    Ok(entries)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Port(Id),
     Child(Id),
+    LocalInstance(Id),
+    LocalPin(End),
+    ChildPin(End),
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Part {
     Text(String),
+    Pending(String),
     Reference { target: Target, label: String },
 }
 pub struct Symbol {
@@ -75,37 +106,93 @@ pub struct Symbol {
     pub label: String,
     pub detail: String,
 }
+pub const KEYWORDS: [&str; 5] = ["inputs", "outputs", "modules", "combi", "sequential"];
+
+fn block_namespace(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Module => KEYWORDS[2],
+        Kind::Combi => KEYWORDS[3],
+        Kind::Sequential => KEYWORDS[4],
+    }
+}
+
+pub fn resolve(p: &Project, owner: Id, target: Target) -> Option<Symbol> {
+    let owner_def = &p.definitions[&p.instances.get(&owner)?.definition];
+    if let Target::Port(id) = target {
+        let port = owner_def.ports.iter().find(|q| q.id == id)?;
+        return Some(Symbol {
+            target,
+            label: format!("{}.{}", KEYWORDS[usize::from(port.output)], port.name),
+            detail: format!(
+                "{} · {} bit",
+                if port.output { "OUT" } else { "IN" },
+                port.width
+            ),
+        });
+    }
+    let sheet = match target {
+        Target::Child(_) | Target::ChildPin(_) => p.modules.get(owner_def.rtl_type.as_ref()?)?,
+        _ => p,
+    };
+    let (id, pin) = match target {
+        Target::Child(id) | Target::LocalInstance(id) => (id, None),
+        Target::LocalPin(end) | Target::ChildPin(end) => (end.instance, Some(sheet.port(end)?)),
+        Target::Port(_) => unreachable!(),
+    };
+    let inst = sheet.instances.get(&id)?;
+    let def = &sheet.definitions[&inst.definition];
+    let (label, detail) = if let Some(pin) = pin {
+        (
+            format!(
+                "{}.{}.{}",
+                KEYWORDS[usize::from(pin.output)],
+                inst.name,
+                pin.name
+            ),
+            format!("{} bit", pin.width),
+        )
+    } else {
+        (
+            format!("{}.{}", block_namespace(def.kind), inst.name),
+            def.name.clone(),
+        )
+    };
+    Some(Symbol {
+        target,
+        label,
+        detail,
+    })
+}
 pub fn symbols(p: &Project, owner: Id) -> Vec<Symbol> {
     let def = &p.definitions[&p.instances[&owner].definition];
     let mut result: Vec<_> = def
         .ports
         .iter()
-        .map(|q| Symbol {
-            target: Target::Port(q.id),
-            label: format!("{}.{}", if q.output { "outputs" } else { "inputs" }, q.name),
-            detail: format!("{} · {} bit", if q.output { "OUT" } else { "IN" }, q.width),
-        })
+        .filter_map(|q| resolve(p, owner, Target::Port(q.id)))
         .collect();
-    if let Some(child) = def.rtl_type.as_ref().and_then(|k| p.modules.get(k)) {
-        for (&id, inst) in &child.instances {
-            if child.definitions[&inst.definition]
-                .boundary_output
-                .is_some()
-            {
-                continue;
-            }
-            result.push(Symbol {
-                target: Target::Child(id),
-                label: format!("modules.{}", inst.name),
-                detail: child.definitions[&inst.definition].name.clone(),
-            });
+    let child = def.rtl_type.as_ref().and_then(|k| p.modules.get(k));
+    let sheet = child.unwrap_or(p);
+    for (&id, inst) in &sheet.instances {
+        if sheet.definitions[&inst.definition]
+            .boundary_output
+            .is_some()
+        {
+            continue;
+        }
+        let target = if child.is_some() {
+            Target::Child(id)
+        } else {
+            Target::LocalInstance(id)
+        };
+        if let Some(symbol) = resolve(p, owner, target) {
+            result.push(symbol);
         }
     }
     result
 }
 fn display<'a>(part: &'a Part, syms: &'a [Symbol]) -> &'a str {
     match part {
-        Part::Text(t) => t,
+        Part::Text(t) | Part::Pending(t) => t,
         Part::Reference { target, label } => syms
             .iter()
             .find(|s| s.target == *target)
@@ -235,19 +322,38 @@ pub fn migrate(p: &mut Project) {
     p.notes = seed(p, &p.modules, &mut Default::default());
 }
 
+pub struct Suggestion<'a> {
+    pub pending: bool,
+    pub label: std::borrow::Cow<'a, str>,
+    pub detail: &'a str,
+    pub target: Option<Target>,
+}
+impl Suggestion<'_> {
+    pub fn part(&self) -> Part {
+        match self.target {
+            Some(target) => Part::Reference {
+                target,
+                label: self.label.to_string(),
+            },
+            None if self.pending => Part::Pending(self.label.to_string()),
+            None => Part::Text(self.label.to_string()),
+        }
+    }
+}
 pub fn completion<'a>(
     text: &str,
     caret: usize,
     parts: &[Part],
     symbols: &'a [Symbol],
-) -> Option<(std::ops::Range<usize>, Vec<&'a Symbol>)> {
+    allow_pending: bool,
+) -> Option<(std::ops::Range<usize>, Vec<Suggestion<'a>>)> {
     // A reference is a token boundary even without intervening whitespace.
     let mut left = 0;
     let mut right = text.len();
     let mut at = 0;
     for part in parts {
         let end = at + display(part, symbols).len();
-        if matches!(part, Part::Reference { .. }) {
+        if matches!(part, Part::Reference { .. } | Part::Pending(_)) {
             if end <= caret {
                 left = end;
             } else if at >= caret {
@@ -263,23 +369,67 @@ pub fn completion<'a>(
     let word = |c: char| c.is_alphanumeric() || "_.[]:$".contains(c);
     let token = prefix.rsplit(|c| !word(c)).next()?;
     let start = caret - token.len();
+    if token.is_empty() {
+        return None;
+    }
+    if !token.contains('.') {
+        let tail = &text[caret..right];
+        let suffix = tail
+            .chars()
+            .take_while(|&c| c != '.' && word(c))
+            .map(char::len_utf8)
+            .sum::<usize>();
+        let end = caret + suffix + usize::from(tail[suffix..].starts_with('.'));
+        let options: Vec<_> = KEYWORDS
+            .iter()
+            .filter(|keyword| keyword.starts_with(token))
+            .map(|keyword| Suggestion {
+                pending: false,
+                label: format!("{keyword}.").into(),
+                detail: "Keyword",
+                target: None,
+            })
+            .collect();
+        return (!options.is_empty()).then_some((start..end, options));
+    }
     let (namespace, name) = token.split_once('.')?;
     let namespace = match namespace {
         "input" | "inputs" => "inputs",
         "output" | "outputs" => "outputs",
         "module" | "modules" => "modules",
+        "combi" => "combi",
+        "sequential" => "sequential",
         _ => return None,
     };
     let token = format!("{namespace}.{name}");
-    let options: Vec<_> = symbols
+    let mut options: Vec<_> = symbols
         .iter()
         .filter(|s| s.label.starts_with(&token))
+        .map(|s| Suggestion {
+            pending: false,
+            label: s.label.as_str().into(),
+            detail: &s.detail,
+            target: Some(s.target),
+        })
         .collect();
     let rest = text[caret..right]
         .chars()
         .take_while(|&c| word(c))
         .map(char::len_utf8)
         .sum::<usize>();
+    if allow_pending
+        && rest == 0
+        && !name.is_empty()
+        && !name.ends_with('.')
+        && !options.iter().any(|s| s.label == token)
+    {
+        options.push(Suggestion {
+            label: token.into(),
+            detail: "Create unimplemented reference",
+            pending: true,
+            target: None,
+        });
+    }
     (!options.is_empty()).then_some((start..caret + rest, options))
 }
 
@@ -287,6 +437,51 @@ pub fn completion<'a>(
 mod tests {
     use super::*;
     use crate::model::Kind;
+    #[test]
+    fn pending_names_are_explicit_function_note_parts_and_resolve_per_occurrence() {
+        let text = "sequential.rx_error_latch";
+        let plain = vec![Part::Text(text.into())];
+        assert!(completion(text, text.len(), &plain, &[], false).is_none());
+        let (_, candidates) = completion(text, text.len(), &plain, &[], true).unwrap();
+        let pending = candidates[0].part();
+        assert!(matches!(&pending, Part::Pending(s) if s == text));
+        let mut notes = Notes {
+            functions: vec![vec![pending.clone()].into(); 2],
+            checks: vec![plain.into()],
+            ..Default::default()
+        };
+        let copy: Notes = serde_json::from_str(&serde_json::to_string(&notes).unwrap()).unwrap();
+        let target = Target::Child(42);
+        assert!(notes.resolve_pending(text, target, "sequential.error_ff"));
+        for e in notes.functions {
+            assert_eq!(
+                e.body,
+                [Part::Reference {
+                    target,
+                    label: "sequential.error_ff".into()
+                }]
+            );
+        }
+        assert_eq!(copy.functions[0].body, [pending]);
+        assert_eq!(notes.checks[0].body, [Part::Text(text.into())]);
+        assert!(serde_json::from_str::<Notes>(
+            r#"{"checks":[{"title":"test","body":[{"Pending":"modules.future"}]}]}"#
+        )
+        .is_err());
+    }
+    #[test]
+    fn keyword_completion_needs_no_design_objects() {
+        for keyword in KEYWORDS {
+            let text = format!("설계 {}", &keyword[..1]);
+            let mut body = vec![Part::Text(text.clone())];
+            let (range, candidates) = completion(&text, text.len(), &body, &[], false).unwrap();
+            replace(&mut body, &[], range, candidates[0].part());
+            assert_eq!(body, [Part::Text(format!("설계 {keyword}."))]);
+            let complete = render(&body, &[]);
+            assert!(completion(&complete, complete.len(), &body, &[], false).is_none());
+        }
+        assert!(completion("signal", 6, &[Part::Text("signal".into())], &[], false).is_none());
+    }
     #[test]
     fn old_and_titled_notes_round_trip_without_losing_references() {
         let legacy = r#"{"function":[{"Reference":{"target":{"Child":7},"label":"module.regs"}}],"checks":[[{"Text":"check"}],[]]}"#;
@@ -358,17 +553,10 @@ mod tests {
         let s = symbols(&p, owner);
         let original = "확인 inputs.c 이후";
         let mut parts = vec![Part::Text(original.into())];
-        let (range, items) = completion(original, "확인 inputs.c".len(), &parts, &s).unwrap();
-        assert_eq!(items[0].target, Target::Port(pin));
-        replace(
-            &mut parts,
-            &s,
-            range,
-            Part::Reference {
-                target: items[0].target,
-                label: items[0].label.clone(),
-            },
-        );
+        let (range, items) =
+            completion(original, "확인 inputs.c".len(), &parts, &s, false).unwrap();
+        assert_eq!(items[0].target, Some(Target::Port(pin)));
+        replace(&mut parts, &s, range, items[0].part());
         p.definitions.get_mut(&def).unwrap().ports[0].name = "clock".into();
         let s = symbols(&p, owner);
         let text = render(&parts, &s);

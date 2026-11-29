@@ -38,6 +38,7 @@ impl HierarchyTree {
 
 struct Row {
     path: Vec<Id>,
+    kind: Kind,
     name: String,
     definition: String,
     expandable: bool,
@@ -71,9 +72,21 @@ impl Editor {
         }
         self.tree.expand_path(&target.module);
         if let Some(id) = target.block {
-            self.selected = Some(id);
-            self.line = None;
-            self.navigation = Some(Navigate::Instance(id));
+            self.locate_block(id);
+        }
+    }
+
+    fn locate_block(&mut self, id: Id) {
+        self.selected = Some(id);
+        self.line = None;
+        self.focus_port = None;
+        if self.project.review.hidden_blocks.contains(&id) {
+            self.message = format!(
+                "{} is hidden in this drawing",
+                self.project.instances[&id].name
+            );
+        } else {
+            self.navigation = Some(Navigate::Reveal(id));
         }
     }
 
@@ -112,6 +125,7 @@ impl Editor {
         }
         let mut rows = vec![Row {
             path: vec![],
+            kind: Kind::Module,
             name: root.project.name.clone(),
             definition: String::new(),
             expandable: false,
@@ -134,13 +148,31 @@ impl Editor {
         let current = self.module_path();
         for row in self.tree_rows(query) {
             let open = self.tree.expanded.contains(&row.path);
+            let (icon, kind_name) = match row.kind {
+                Kind::Module => (Icon::Chip, "Module"),
+                Kind::Combi => (Icon::Gate, "Combinational logic"),
+                Kind::Sequential => (Icon::Register, "FF / latch"),
+            };
             let response = ui
                 .push_id(&row.path, |ui| {
                     let inner = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
-                        ui.add_space(12. * row.path.len() as f32);
+                        let right = ui.clip_rect().right().min(ui.max_rect().right()) - 2.;
+                        let indent = (12. * row.path.len() as f32)
+                            .min((right - ui.cursor().left() - 96.).max(0.));
+                        ui.add_space(indent);
                         let (arrow, _) = ui.allocate_exact_size(vec2(12., 16.), Sense::hover());
                         if row.expandable {
+                            if ui
+                                .interact(arrow, ui.id().with("disclosure"), Sense::click())
+                                .clicked()
+                            {
+                                if open {
+                                    self.tree.expanded.remove(&row.path);
+                                } else {
+                                    self.tree.expanded.insert(row.path.clone());
+                                }
+                            }
                             let offsets = if open {
                                 [vec2(-4., -2.5), vec2(4., -2.5), vec2(0., 3.5)]
                             } else {
@@ -155,31 +187,61 @@ impl Editor {
                         }
                         let active = row.path == current;
                         let title = RichText::new(&row.name);
-                        ui.label(if active {
+                        let title = if active {
                             title.strong().underline()
                         } else {
                             title
-                        });
-                        if !row.definition.is_empty() && row.name != row.definition {
-                            ui.small(RichText::new(&row.definition).weak());
-                        }
+                        };
+                        let text_width = (right - ui.cursor().left() - 22.).max(1.);
+                        ui.allocate_ui_with_layout(
+                            vec2(text_width, 18.),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(Label::new(title).truncate());
+                                if ui.available_width() > 16.
+                                    && !row.definition.is_empty()
+                                    && row.name != row.definition
+                                {
+                                    ui.add(
+                                        Label::new(RichText::new(&row.definition).small().weak())
+                                            .truncate(),
+                                    );
+                                }
+                            },
+                        );
+                        ui.add_space((right - ui.cursor().left() - 18.).max(0.));
+                        icon.mark(ui, 16.);
+                        arrow.right()
                     });
-                    ui.interact(inner.response.rect, ui.id().with("row"), Sense::click())
+                    let mut name_rect = inner.response.rect;
+                    name_rect.min.x = inner.inner + 2.;
+                    ui.interact(name_rect, ui.id().with("row"), Sense::click())
                 })
-                .inner;
-            if response.double_clicked() {
-                let mut path = row.path;
-                let block = if row.opens_module { None } else { path.pop() };
-                self.tree.target = Some(Target {
-                    module: path,
-                    block,
-                });
-            } else if response.clicked() && row.expandable {
-                if open {
-                    self.tree.expanded.remove(&row.path);
+                .inner
+                .on_hover_text(if row.definition.is_empty() {
+                    format!("{kind_name} · {}", row.name)
                 } else {
-                    self.tree.expanded.insert(row.path);
+                    format!("{kind_name} · {} ({})", row.name, row.definition)
+                });
+            if let Some((&instance, parent)) = row.path.split_last() {
+                response.context_menu(|ui| {
+                    if ui.button("Find in parent drawing").clicked() {
+                        self.tree.target = Some(Target {
+                            module: parent.to_vec(),
+                            block: Some(instance),
+                        });
+                        ui.close_menu();
+                    }
+                });
+                if response.clicked() && !response.double_clicked() && parent == current {
+                    self.locate_block(instance);
                 }
+            }
+            if response.double_clicked() && row.opens_module {
+                self.tree.target = Some(Target {
+                    module: row.path,
+                    block: None,
+                });
             }
         }
     }
@@ -231,6 +293,7 @@ impl HierarchyTree {
             if emit {
                 rows.push(Row {
                     path: path.clone(),
+                    kind: def.kind,
                     name: inst.name.clone(),
                     definition: def.name.clone(),
                     opens_module: child.is_some(),
@@ -270,7 +333,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn module_row_clicks_expand_then_open_the_drawing() {
+    fn module_name_selects_then_opens_and_disclosure_only_expands() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
         let mut editor = Editor::with_project(Project::load(&dir).unwrap());
         let ctx = Context::default();
@@ -294,7 +357,45 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        for (time, pressed) in [(0.1, true), (0.15, false), (0.2, true), (0.25, false)] {
+        let regs = editor
+            .tree_rows("")
+            .into_iter()
+            .find(|r| r.name == "regs")
+            .unwrap()
+            .path;
+        let arrow_pos = draw
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Path(p)
+                    if p.points.len() == 3
+                        && p.closed
+                        && (p.points[1].y - pos.y).abs() < 8.
+                        && p.points[1].x < pos.x =>
+                {
+                    Some((p.points[0] + (p.points[1] - p.points[0]) * 0.5) + vec2(0., 1.))
+                }
+                _ => None,
+            })
+            .unwrap();
+        for (time, pressed) in [(0.01, true), (0.02, false)] {
+            frame(
+                &mut editor,
+                time,
+                vec![
+                    Event::PointerMoved(arrow_pos),
+                    Event::PointerButton {
+                        pos: arrow_pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(editor.tree.expanded.contains(&regs));
+        assert!(editor.module_path().is_empty());
+        for (time, pressed) in [(1.1, true), (1.15, false), (1.2, true), (1.25, false)] {
             frame(
                 &mut editor,
                 time,
@@ -308,7 +409,8 @@ mod tests {
                     },
                 ],
             );
-            if time == 0.15 {
+            if time == 1.15 {
+                assert_eq!(editor.selected, regs.last().copied());
                 assert!(editor.tree_rows("").iter().any(|r| r.name == "receiver"));
                 assert!(editor.tree.target.is_none());
                 assert!(editor.module_path().is_empty());
@@ -322,6 +424,34 @@ mod tests {
         editor.open_tree_target(target);
         assert_eq!(editor.project.name, "uart_regs");
         assert!(editor.tree.expanded.contains(&editor.module_path()));
+        let sync = *editor
+            .project
+            .instances
+            .iter()
+            .find(|(_, i)| i.name == "i_uart_sync_flops")
+            .unwrap()
+            .0;
+        let viewport = Rect::from_min_size(pos2(210., 60.), vec2(700., 550.));
+        editor.zoom = 0.5;
+        let centered =
+            viewport.size() * 0.5 - editor.block_rect(sync).center().to_vec2() * editor.zoom;
+        editor.pan = centered + vec2(30., 20.);
+        let visible_pan = editor.pan;
+        editor.locate_block(sync);
+        editor.navigate(viewport);
+        assert_eq!(editor.pan, visible_pan);
+        editor.pan += vec2(10000., 10000.);
+        editor.locate_block(sync);
+        editor.navigate(viewport);
+        assert_eq!(editor.pan, centered);
+        assert_eq!(editor.zoom, 0.5);
+        editor.enter_module(sync, None);
+        editor.open_tree_target(Target {
+            module: regs,
+            block: Some(sync),
+        });
+        assert_eq!(editor.project.name, "uart_regs");
+        assert_eq!(editor.selected, Some(sync));
     }
     #[test]
     fn uart_tree_expansion_filters_and_drawing_navigation() {
@@ -363,15 +493,12 @@ mod tests {
                 .iter()
                 .filter(|r| r.path.len() == 2 && r.path.starts_with(&wb))
                 .collect();
-            let kind = |r: &Row| {
-                e.project.definitions[&e.project.instances[r.path.last().unwrap()].definition].kind
-            };
             assert_eq!(
                 rows.iter().find(|r| r.path == wb).unwrap().expandable,
                 ff || logic
             );
-            assert_eq!(children.iter().any(|r| kind(r) == Kind::Sequential), ff);
-            assert_eq!(children.iter().any(|r| kind(r) == Kind::Combi), logic);
+            assert_eq!(children.iter().any(|r| r.kind == Kind::Sequential), ff);
+            assert_eq!(children.iter().any(|r| r.kind == Kind::Combi), logic);
             assert!(!rows
                 .iter()
                 .any(|r| matches!(r.name.as_str(), "$inputs" | "$outputs")));

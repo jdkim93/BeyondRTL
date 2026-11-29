@@ -2,6 +2,8 @@ mod hierarchy;
 mod hierarchy_tree;
 mod inspector;
 mod inspector_style;
+mod note_pick;
+mod note_view;
 mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
@@ -56,6 +58,7 @@ enum Line {
 enum Navigate {
     Fit,
     Instance(Id),
+    Reveal(Id),
 }
 
 struct History {
@@ -102,6 +105,8 @@ impl History {
 }
 
 pub struct Editor {
+    note_pick: Option<note_pick::Pick>,
+    note_view: Option<note_view::NoteView>,
     descend: Option<(Id, Option<End>)>,
     ascend: bool,
     section: inspector::Section,
@@ -182,6 +187,8 @@ impl Editor {
         let selected = project.instances.keys().next().copied();
         Self {
             tree: Default::default(),
+            note_pick: None,
+            note_view: None,
             descend: None,
             ascend: false,
             parent: None,
@@ -323,6 +330,7 @@ impl Editor {
         }
     }
     fn choose(&mut self, tool: Tool) {
+        self.note_pick = None;
         self.tool = tool;
         self.group_start = None;
         self.first = None;
@@ -608,7 +616,9 @@ impl Editor {
             });
     }
     fn history_step(&mut self, redo: bool) {
+        self.note_pick = None;
         if let Some(p) = self.history.step(redo) {
+            self.note_view = None;
             self.project = p;
             self.dirty = self.project != self.history.saved;
             self.selected = self
@@ -803,7 +813,12 @@ impl Editor {
     }
     fn navigate(&mut self, rect: Rect) {
         match self.navigation.take() {
-            Some(Navigate::Instance(id)) if self.project.instances.contains_key(&id) => {
+            Some(Navigate::Reveal(id))
+                if self.project.instances.contains_key(&id)
+                    && rect.intersects(self.screen_block(id, rect.min + self.pan)) => {}
+            Some(Navigate::Instance(id) | Navigate::Reveal(id))
+                if self.project.instances.contains_key(&id) =>
+            {
                 self.pan = rect.size() * 0.5 - self.block_rect(id).center().to_vec2() * self.zoom;
             }
             Some(Navigate::Fit) => {
@@ -889,6 +904,9 @@ impl Editor {
     }
 
     fn canvas(&mut self, ui: &mut Ui) {
+        self.draw_canvas(ui, false);
+    }
+    fn draw_canvas(&mut self, ui: &mut Ui, picking: bool) -> Option<note_pick::Hit> {
         self.index.sync(&self.project.connections);
         let rect = ui.max_rect();
         let bg = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -1168,6 +1186,7 @@ impl Editor {
         let mut add = None;
         let mut group_pair = None;
         let mut clicked_pin = None;
+        let mut picked_block = None;
         let snapped = self.first.and_then(|a| {
             pointer
                 .filter(|p| rect.contains(*p))
@@ -1184,14 +1203,17 @@ impl Editor {
             let top = origin + vec2(x, y) * self.zoom;
             let r = Rect::from_min_size(top, self.block_rect(id).size() * self.zoom);
             let response = ui.interact(r, ui.id().with(("node", id)), Sense::click_and_drag());
-            if response.clicked() || response.drag_started() {
+            if picking && response.clicked() {
+                picked_block = Some(id);
+            }
+            if !picking && (response.clicked() || response.drag_started()) {
                 self.selected = Some(id);
                 if !self.properties_manual {
                     self.properties = true;
                 }
                 self.line = None;
             }
-            if response.clicked() && self.tool == Tool::Group {
+            if !picking && response.clicked() && self.tool == Tool::Group {
                 if let Some(first) = self.group_start.take() {
                     group_pair = Some((first, id));
                 } else {
@@ -1199,13 +1221,13 @@ impl Editor {
                     self.message = "Choose the second block".into();
                 }
             }
-            if response.clicked() && self.tool == Tool::Port {
+            if !picking && response.clicked() && self.tool == Tool::Port {
                 add = Some((
                     id,
                     response.interact_pointer_pos().unwrap().x >= r.center().x,
                 ))
             }
-            if response.dragged() && self.tool == Tool::Select {
+            if !picking && response.dragged() && self.tool == Tool::Select {
                 let d = ui.input(|i| i.pointer.delta());
                 let xy = self.project.layout.get_mut(&id).unwrap();
                 xy[0] += d.x / self.zoom;
@@ -1273,6 +1295,17 @@ impl Editor {
                 FontId::monospace(17. * self.zoom),
                 colors.text,
             );
+            if !picking && r.intersects(rect) {
+                if let Some(notes) = self.project.notes.get(&id) {
+                    if let Some(view) = note_view::badges(ui, &painter, r, self.zoom, id, notes) {
+                        self.selected = Some(id);
+                        self.line = None;
+                        self.properties = true;
+                        self.section = inspector::Section::Notes;
+                        self.note_view = Some(view);
+                    }
+                }
+            }
             for p in &def.ports {
                 let e = End {
                     instance: id,
@@ -1361,7 +1394,7 @@ impl Editor {
                 } else {
                     hit.clone().on_hover_text(hint);
                 }
-                if hit.drag_started() {
+                if !picking && hit.drag_started() {
                     self.first = Some(e);
                     self.selected = Some(id);
                 }
@@ -1379,6 +1412,33 @@ impl Editor {
                     clicked_pin = Some(e)
                 }
             }
+        }
+        if picking {
+            return clicked_pin
+                .map(note_pick::Hit::Pin)
+                .or_else(|| picked_block.map(note_pick::Hit::Block))
+                .or_else(|| {
+                    if bg.clicked() {
+                        hits.iter()
+                            .filter_map(|(d, line)| match line {
+                                Line::Signal(end) => Some((d, *end)),
+                                _ => None,
+                            })
+                            .min_by(|a, b| a.0.total_cmp(b.0))
+                            .map(|(_, end)| note_pick::Hit::Pin(end))
+                    } else {
+                        None
+                    }
+                });
+        }
+        self.note_curves(&painter, origin);
+        if self.note_view.is_some_and(|v| {
+            self.selected != Some(v.owner)
+                || self.section != inspector::Section::Notes
+                || !self.properties
+                || self.line.is_some()
+        }) {
+            self.note_view = None;
         }
         if let Some((a, b)) = group_pair {
             match self.project.create_group(a, b) {
@@ -1504,6 +1564,7 @@ impl Editor {
                 }
             }
         }
+        None
     }
 }
 impl eframe::App for Editor {
@@ -1591,8 +1652,12 @@ impl eframe::App for Editor {
         self.inspector(ctx);
         CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
             let rect = ui.max_rect();
-            self.canvas(ui);
-            self.palette(ui, rect);
+            if self.note_pick.is_some() {
+                self.note_pick_canvas(ui);
+            } else {
+                self.canvas(ui);
+                self.palette(ui, rect);
+            }
         });
         if self.dirty {
             self.history
@@ -1605,6 +1670,7 @@ impl eframe::App for Editor {
             self.history.dragging = false;
         }
         if let Some(target) = self.tree.target.take() {
+            self.note_pick = None;
             self.open_tree_target(target);
         } else if self.ascend {
             self.ascend = false;

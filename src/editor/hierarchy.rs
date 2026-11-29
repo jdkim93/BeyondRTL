@@ -40,6 +40,7 @@ impl Editor {
         let mut path = self.module_path();
         path.push(id);
         child.tree.expand_path(&path);
+        self.note_pick = None;
         let parent = std::mem::replace(self, child);
         self.parent = Some((Box::new(parent), key, name, id));
     }
