@@ -89,6 +89,7 @@ fn read_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<NoteEntry>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
+    Rdl(Id),
     Port(Id),
     Child(Id),
     LocalInstance(Id),
@@ -106,7 +107,15 @@ pub struct Symbol {
     pub label: String,
     pub detail: String,
 }
-pub const KEYWORDS: [&str; 5] = ["inputs", "outputs", "modules", "combi", "sequential"];
+pub const KEYWORDS: [&str; 7] = [
+    "inputs",
+    "outputs",
+    "modules",
+    "combi",
+    "sequential",
+    "regs",
+    "fields",
+];
 
 fn block_namespace(kind: Kind) -> &'static str {
     match kind {
@@ -117,6 +126,14 @@ fn block_namespace(kind: Kind) -> &'static str {
 }
 
 pub fn resolve(p: &Project, owner: Id, target: Target) -> Option<Symbol> {
+    if let Target::Rdl(id) = target {
+        let (source, item) = p.rdl.lookup(id)?;
+        return Some(Symbol {
+            target,
+            label: item.label(),
+            detail: format!("{} · {}", item.detail(), source.file.display()),
+        });
+    }
     let owner_def = &p.definitions[&p.instances.get(&owner)?.definition];
     if let Target::Port(id) = target {
         let port = owner_def.ports.iter().find(|q| q.id == id)?;
@@ -137,7 +154,7 @@ pub fn resolve(p: &Project, owner: Id, target: Target) -> Option<Symbol> {
     let (id, pin) = match target {
         Target::Child(id) | Target::LocalInstance(id) => (id, None),
         Target::LocalPin(end) | Target::ChildPin(end) => (end.instance, Some(sheet.port(end)?)),
-        Target::Port(_) => unreachable!(),
+        Target::Port(_) | Target::Rdl(_) => unreachable!(),
     };
     let inst = sheet.instances.get(&id)?;
     let def = &sheet.definitions[&inst.definition];
@@ -186,6 +203,15 @@ pub fn symbols(p: &Project, owner: Id) -> Vec<Symbol> {
         };
         if let Some(symbol) = resolve(p, owner, target) {
             result.push(symbol);
+        }
+    }
+    for source in &p.rdl.sources {
+        for (&id, item) in &source.items {
+            result.push(Symbol {
+                target: Target::Rdl(id),
+                label: item.label(),
+                detail: format!("{} · {}", item.detail(), source.file.display()),
+            });
         }
     }
     result
@@ -399,6 +425,8 @@ pub fn completion<'a>(
         "module" | "modules" => "modules",
         "combi" => "combi",
         "sequential" => "sequential",
+        "regs" | "reg" => "regs",
+        "fields" | "field" => "fields",
         _ => return None,
     };
     let token = format!("{namespace}.{name}");
@@ -418,6 +446,7 @@ pub fn completion<'a>(
         .map(char::len_utf8)
         .sum::<usize>();
     if allow_pending
+        && !matches!(namespace, "regs" | "fields")
         && rest == 0
         && !name.is_empty()
         && !name.ends_with('.')

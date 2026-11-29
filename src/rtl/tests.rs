@@ -144,3 +144,32 @@ fn full_uart16550_saved_hierarchy_matches_every_netlist_sink() {
     }
     println!("UART16550 verified {total} scalar sink bits");
 }
+
+#[test]
+#[ignore = "requires Yosys"]
+fn recursive_folder_import_resolves_headers_and_retains_roots() {
+    let temp = tempfile::tempdir().unwrap();
+    for dir in ["sub dir", "inc"] {
+        std::fs::create_dir(temp.path().join(dir)).unwrap();
+    }
+    std::fs::write(temp.path().join("inc/width.svh"), "`define DATA_BITS 4\n").unwrap();
+    std::fs::write(temp.path().join("sub dir/child.sv"),"`include \"width.svh\"\nmodule child(input [`DATA_BITS-1:0] a, output [3:0] b);assign b=a;endmodule").unwrap();
+    std::fs::write(temp.path().join("top.v"),"module top(input [3:0] a,output [3:0] b);child u(a,b);endmodule\nmodule other(input a,output b);assign b=a;endmodule").unwrap();
+    let netlist = Netlist::folder(temp.path()).unwrap();
+    assert!(netlist.project("other").is_ok());
+    let p = netlist.project("top").unwrap();
+    assert!(p.modules.contains_key("child"));
+    assert!(p.connections.iter().any(|w| w.width == 4));
+}
+
+#[test]
+#[ignore = "requires Yosys"]
+fn full_uart_from_source_folder() {
+    let n = Netlist::folder(&fixture().with_file_name("uart16550").join("rtl")).unwrap();
+    let p = n.project("uart_top").unwrap();
+    assert!(p.modules.len() >= 9);
+    assert!(verify_module(&n, "uart_top", &p) > 0);
+    for (key, m) in &p.modules {
+        verify_module(&n, key, m);
+    }
+}

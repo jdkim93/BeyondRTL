@@ -93,6 +93,8 @@ pub struct SignalGroup {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "crate::rdl::Catalog::empty")]
+    pub rdl: crate::rdl::Catalog,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: crate::notes::NoteTree,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -115,6 +117,7 @@ impl Project {
     pub fn empty() -> Self {
         Self {
             version: 1,
+            rdl: Default::default(),
             notes: Default::default(),
             note_drafts: Default::default(),
             modules: Default::default(),
@@ -433,6 +436,7 @@ impl Project {
         p
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.rdl.validate()?;
         if self.version != 1 {
             return Err("Unsupported project version.".into());
         }
@@ -504,14 +508,22 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, dir: &Path) -> Result<(), String> {
+        self.write_json(dir, false)
+    }
+    pub(crate) fn write_json(&self, dir: &Path, create: bool) -> Result<(), String> {
         self.validate()?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         serde_json::to_writer_pretty(&mut temp, self).map_err(|e| e.to_string())?;
         temp.flush()
             .and_then(|_| temp.as_file().sync_all())
             .map_err(|e| e.to_string())?;
-        temp.persist(dir.join("project.json"))
-            .map_err(|e| e.to_string())?;
+        let path = dir.join("project.json");
+        if create {
+            temp.persist_noclobber(path)
+        } else {
+            temp.persist(path)
+        }
+        .map_err(|e| e.to_string())?;
         Ok(())
     }
     pub fn load(dir: &Path) -> Result<Self, String> {

@@ -4,7 +4,7 @@ Alex Forencich의 [verilog-uart 원본 커밋](https://github.com/alexforencich/
 
 ## 도면 열기
 
-**File → Open folder…**에서 `views/uart`, `views/uart_rx`, `views/uart_tx` 중 하나를 선택한다. 처음부터 분석하려면 **File → Import Verilog files…**에서 `rtl`의 세 파일을 함께 선택한다. `netlist.json`은 Yosys가 생성한 중간 결과다.
+**File → Open Project**에서 `views/uart`, `views/uart_rx`, `views/uart_tx` 중 하나를 선택한다. 처음부터 분석하려면 **File → Import RTL Folder**에서 `rtl` 폴더를 선택한다. `netlist.json`은 Yosys가 생성한 중간 결과다.
 
 | 도면 | 표시 블록 | 표시 연결 | 수신 비트 연결 | 다중 비트 포함 FF 셀 |
 |---|---:|---:|---:|---:|

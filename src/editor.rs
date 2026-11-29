@@ -4,6 +4,7 @@ mod inspector;
 mod inspector_style;
 mod note_pick;
 mod note_view;
+mod projects;
 mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
@@ -118,6 +119,11 @@ pub struct Editor {
     theme: CanvasTheme,
     properties: bool,
     rtl: Option<crate::rtl::Netlist>,
+    rdl_job: Option<projects::RdlJob>,
+    rdl_detail: Option<Id>,
+    changes: Vec<crate::rtl_changes::Change>,
+    compare_open: bool,
+    review_source: Option<Box<Editor>>,
     import_job: Option<std::thread::JoinHandle<Result<crate::rtl::Netlist, String>>>,
     properties_manual: bool,
     grid: bool,
@@ -130,6 +136,7 @@ pub struct Editor {
     tool: Tool,
     first: Option<End>,
     pan: Vec2,
+    middle_panning: bool,
     zoom: f32,
     navigation: Option<Navigate>,
     line: Option<Line>,
@@ -199,6 +206,11 @@ impl Editor {
             theme: CanvasTheme::default(),
             properties: false,
             rtl: None,
+            rdl_job: None,
+            rdl_detail: None,
+            changes: Vec::new(),
+            compare_open: false,
+            review_source: None,
             import_job: None,
             properties_manual: false,
             grid: true,
@@ -219,6 +231,7 @@ impl Editor {
             tool: Tool::Select,
             first: None,
             pan: Vec2::ZERO,
+            middle_panning: false,
             dirty: false,
             message: String::new(),
             allow_close: false,
@@ -265,8 +278,8 @@ impl Editor {
         }
     }
     pub fn open_project(&mut self, dir: PathBuf) {
-        match Project::load(&dir) {
-            Ok(p) if self.discard() => self.reset(p, Some(dir)),
+        match crate::project_files::load(&dir) {
+            Ok(p) if self.discard_workspace() => self.reset(p, Some(dir)),
             Ok(_) => {}
             Err(e) => self.message = e,
         }
@@ -288,12 +301,7 @@ impl Editor {
             });
         if let Some(key) = choice {
             match netlist.project(&key) {
-                Ok(project) if self.discard() => {
-                    self.reset(project, None);
-                    self.dirty = true;
-                    self.message = "RTL view imported · Save to a new folder".into();
-                }
-                Ok(_) => {}
+                Ok(project) => self.begin_review(project),
                 Err(e) => {
                     self.message = e;
                     self.rtl = None;
@@ -304,30 +312,7 @@ impl Editor {
         }
     }
     fn save(&mut self) {
-        while self.parent.is_some() {
-            self.leave_module();
-        }
-        let Some(dir) = self.directory.clone().or_else(|| {
-            rfd::FileDialog::new()
-                .set_title("Choose a project folder")
-                .pick_folder()
-        }) else {
-            return;
-        };
-        if self.directory.is_none() && dir.join("project.json").exists() {
-            self.message =
-                "That folder already contains a project. Choose an empty project folder.".into();
-            return;
-        }
-        match self.project.save(&dir) {
-            Ok(()) => {
-                self.directory = Some(dir);
-                self.history.saved = self.project.clone();
-                self.message = "Project saved".into();
-                self.dirty = false
-            }
-            Err(e) => self.message = e,
-        }
+        self.save_project(false)
     }
     fn choose(&mut self, tool: Tool) {
         self.note_pick = None;
@@ -347,64 +332,12 @@ impl Editor {
                 ui.horizontal(|ui| {
                     Icon::Chip.mark(ui, 21.);
                     ui.label(RichText::new("SiliconWorks").size(16.).strong());
+                    if self.root().review_source.is_some() {
+                        ui.label("RTL review");
+                    }
                     ui.separator();
                     ui.menu_button("File", |ui| {
-                        if ui.button("New project").clicked() {
-                            ui.close_menu();
-                            if self.discard() {
-                                self.reset(Project::empty(), None)
-                            }
-                        }
-                        if ui.button("Open UART16550 example").clicked() {
-                            ui.close_menu();
-                            let relative=std::path::Path::new("examples/uart16550/view");
-                            let mut roots=Vec::new();
-                            if let Ok(exe)=std::env::current_exe(){
-                                roots.extend(exe.ancestors().skip(1).take(2).map(std::path::Path::to_owned));
-                            }
-                            if let Ok(cwd)=std::env::current_dir(){roots.push(cwd);}
-                            if let Some(dir)=roots.into_iter().map(|r|r.join(relative)).find(|d|d.join("project.json").is_file()){
-                                self.open_project(dir);
-                            }else{self.message="Could not locate examples/uart16550/view beside the application or in the project folder".into();}
-                        }
-                        if ui.button("Open folder…").clicked() {
-                            ui.close_menu();
-                            self.open()
-                        }
-                        if ui
-                            .add_enabled(
-                                self.import_job.is_none(),
-                                Button::new("Import Verilog files…"),
-                            )
-                            .clicked()
-                        {
-                            ui.close_menu();
-                            if let Some(files) = rfd::FileDialog::new()
-                                .add_filter("Verilog", &["v", "sv"])
-                                .pick_files()
-                            {
-                                self.message = "Reading Verilog with Yosys…".into();
-                                self.import_job = Some(std::thread::spawn(move || {
-                                    crate::rtl::Netlist::verilog(&files)
-                                }));
-                            }
-                        }
-                        if ui.button("Import RTL netlist…").clicked() {
-                            ui.close_menu();
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Yosys JSON", &["json"])
-                                .pick_file()
-                            {
-                                match crate::rtl::Netlist::read(&path) {
-                                    Ok(netlist) => self.rtl = Some(netlist),
-                                    Err(e) => self.message = e,
-                                }
-                            }
-                        }
-                        if ui.button("Save     Ctrl+S").clicked() {
-                            ui.close_menu();
-                            self.save()
-                        }
+                        self.project_menu(ui);
                     });
                     ui.menu_button("Edit", |ui| {
                         if ui
@@ -910,8 +843,15 @@ impl Editor {
         self.index.sync(&self.project.connections);
         let rect = ui.max_rect();
         let bg = ui.allocate_rect(rect, Sense::click_and_drag());
-        if bg.dragged_by(PointerButton::Middle) {
-            self.pan += ui.input(|i| i.pointer.delta())
+        let middle = PointerButton::Middle;
+        if ui.input(|i| i.pointer.button_pressed(middle)) {
+            self.middle_panning = ui.rect_contains_pointer(rect);
+        } else if self.middle_panning {
+            self.pan += ui.input(|i| i.pointer.delta());
+        }
+        self.middle_panning &= ui.input(|i| i.pointer.button_down(middle));
+        if self.middle_panning {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         self.navigate(rect);
         if let Some(cursor) = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p)) {
@@ -1206,7 +1146,8 @@ impl Editor {
             if picking && response.clicked() {
                 picked_block = Some(id);
             }
-            if !picking && (response.clicked() || response.drag_started()) {
+            if !picking && (response.clicked() || response.drag_started_by(PointerButton::Primary))
+            {
                 self.selected = Some(id);
                 if !self.properties_manual {
                     self.properties = true;
@@ -1227,7 +1168,8 @@ impl Editor {
                     response.interact_pointer_pos().unwrap().x >= r.center().x,
                 ))
             }
-            if !picking && response.dragged() && self.tool == Tool::Select {
+            if !picking && response.dragged_by(PointerButton::Primary) && self.tool == Tool::Select
+            {
                 let d = ui.input(|i| i.pointer.delta());
                 let xy = self.project.layout.get_mut(&id).unwrap();
                 xy[0] += d.x / self.zoom;
@@ -1394,11 +1336,11 @@ impl Editor {
                 } else {
                     hit.clone().on_hover_text(hint);
                 }
-                if !picking && hit.drag_started() {
+                if !picking && hit.drag_started_by(PointerButton::Primary) {
                     self.first = Some(e);
                     self.selected = Some(id);
                 }
-                if hit.drag_stopped() {
+                if hit.drag_stopped_by(PointerButton::Primary) {
                     finished_drag = true;
                 }
                 if ui
@@ -1570,7 +1512,7 @@ impl Editor {
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if self.discard() {
+            if self.discard_workspace() {
                 self.allow_close = true
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose)
@@ -1591,7 +1533,16 @@ impl eframe::App for Editor {
             self.history_step(false)
         }
         self.header(ctx);
-        if self.import_job.as_ref().is_some_and(|j| j.is_finished()) {
+        self.review_comparison(ctx);
+        self.poll_rdl(ctx);
+        self.rdl_details(ctx);
+        if self
+            .root()
+            .import_job
+            .as_ref()
+            .is_some_and(|j| j.is_finished())
+        {
+            self.return_to_root();
             match self.import_job.take().unwrap().join() {
                 Ok(Ok(netlist)) => {
                     self.message.clear();
@@ -1600,7 +1551,7 @@ impl eframe::App for Editor {
                 Ok(Err(e)) => self.message = e,
                 Err(_) => self.message = "Import worker stopped".into(),
             }
-        } else if self.import_job.is_some() {
+        } else if self.root().import_job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
         self.import_dialog(ctx);
@@ -1880,6 +1831,60 @@ mod tests {
         editor.history_step(true);
         assert!(editor.project.connections.iter().all(|w| w.width == 8));
         assert!(editor.dirty);
+    }
+    #[test]
+    fn middle_drag_over_blocks_and_pins_only_pans_the_canvas() {
+        let mut e = Editor::with_project(Project::starter_design());
+        let original = e.project.clone();
+        let selected = e.selected;
+        let wire = e.project.connections[0].clone();
+        e.line = Some(Line::Signal(wire.from));
+        let ctx = Context::default();
+        let mut starts: Vec<_> = e
+            .project
+            .instances
+            .keys()
+            .map(|&id| e.block_rect(id).center())
+            .collect();
+        starts.push(e.world_pin(wire.to));
+        for start in starts {
+            let initial_pan = e.pan;
+            let pos = start + initial_pan;
+            let delta = vec2(15., 12.);
+            for events in [
+                vec![Event::PointerMoved(pos)],
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Middle,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                vec![Event::PointerMoved(pos + delta)],
+                vec![Event::PointerButton {
+                    pos: pos + delta,
+                    button: PointerButton::Middle,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            ] {
+                let _ = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 900.))),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default()
+                            .frame(Frame::NONE)
+                            .show(ctx, |ui| e.canvas(ui));
+                    },
+                );
+            }
+            assert_eq!(e.pan, initial_pan + delta);
+            assert_eq!(e.selected, selected);
+            assert_eq!(e.line, Some(Line::Signal(wire.from)));
+            assert!(e.first.is_none() && e.project == original);
+        }
     }
     #[test]
     fn canvas_places_block_and_connects_pins() {

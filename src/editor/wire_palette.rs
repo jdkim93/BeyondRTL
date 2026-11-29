@@ -1,5 +1,5 @@
 //! Recent wire colors are shared by every drawing in the current UI session.
-use eframe::egui::{self, *};
+use eframe::egui::*;
 
 #[derive(Clone, Default)]
 struct RecentColors(Vec<[u8; 3]>);
@@ -14,73 +14,142 @@ impl RecentColors {
     }
 }
 
+// Eight shades per column. The first column is neutral; the remaining
+// columns follow the hue wheel so a color stays in the same place on every use.
+const fn palette() -> [[[u8; 3]; 16]; 8] {
+    let hues: [[u8; 3]; 15] = [
+        [222, 55, 61],
+        [224, 99, 43],
+        [221, 151, 32],
+        [199, 182, 37],
+        [143, 181, 45],
+        [70, 169, 74],
+        [34, 167, 117],
+        [26, 159, 153],
+        [33, 151, 191],
+        [49, 118, 205],
+        [78, 89, 200],
+        [123, 77, 194],
+        [161, 66, 180],
+        [197, 63, 149],
+        [210, 62, 107],
+    ];
+    let gray = [244, 213, 181, 149, 116, 84, 53, 26];
+    let mut result = [[[0; 3]; 16]; 8];
+    let mut r = 0;
+    while r < 8 {
+        result[r][0] = [gray[r]; 3];
+        let mut c = 0;
+        while c < hues.len() {
+            let mut k = 0;
+            while k < 3 {
+                let v = hues[c][k] as usize;
+                result[r][c + 1][k] = if r < 4 {
+                    (v + (255 - v) * (4 - r) * 18 / 100) as u8
+                } else {
+                    (v * (100 - (r - 4) * 18) / 100) as u8
+                };
+                k += 1;
+            }
+            c += 1;
+        }
+        r += 1;
+    }
+    result
+}
+const COLORS: [[[u8; 3]; 16]; 8] = palette();
+
+fn swatch(ui: &mut Ui, rgb: [u8; 3], current: [u8; 3]) -> bool {
+    let [r, g, b] = rgb;
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(15.), Sense::click());
+    ui.painter()
+        .rect_filled(rect, 2., Color32::from_rgb(r, g, b));
+    if response.hovered() || rgb == current || response.has_focus() {
+        let ink = if 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 135000 {
+            Color32::BLACK
+        } else {
+            Color32::WHITE
+        };
+        ui.painter().rect_stroke(
+            rect.shrink(1.),
+            2.,
+            Stroke::new(2., ink),
+            StrokeKind::Inside,
+        );
+    }
+    response
+        .on_hover_text(format!("#{r:02X}{g:02X}{b:02X}"))
+        .clicked()
+}
+
 pub(super) fn picker(ui: &mut Ui, popup: Id, rgb: &mut [u8; 3]) -> bool {
     let history_id = Id::new("recent-wire-colors");
-    let snapshot_id = popup.with("opening-colors");
-    let mut selected = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+    let [r, g, b] = *rgb;
     let button = ui
-        .add(Button::new("").fill(selected).min_size(vec2(44., 22.)))
+        .add(
+            Button::new("")
+                .fill(Color32::from_rgb(r, g, b))
+                .min_size(vec2(44., 22.)),
+        )
         .on_hover_text("Choose wire color");
     if button.clicked() {
-        ui.data_mut(|data| {
-            let history = data
-                .get_temp::<RecentColors>(history_id)
-                .unwrap_or_default();
-            data.insert_temp(snapshot_id, history);
-        });
         ui.memory_mut(|mem| mem.toggle_popup(popup));
     }
-    let mut changed = false;
+    let mut choice = None;
     popup_below_widget(
         ui,
         popup,
         &button,
         PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
-            ui.spacing_mut().slider_width = 245.;
-            let previous = ui
-                .data_mut(|data| data.get_temp::<RecentColors>(snapshot_id))
+            ui.spacing_mut().item_spacing = vec2(2., 2.);
+            let history = ui
+                .data(|d| d.get_temp::<RecentColors>(history_id))
                 .unwrap_or_default();
-            if !previous.0.is_empty() {
+            if !history.0.is_empty() {
                 ui.label("Recent colors");
-                ui.horizontal_wrapped(|ui| {
-                    for &[r, g, b] in &previous.0 {
-                        let color = Color32::from_rgb(r, g, b);
-                        let swatch = Button::new("").min_size(vec2(20., 20.)).fill(color);
-                        if ui
-                            .add(swatch)
-                            .on_hover_text(format!("#{r:02X}{g:02X}{b:02X}"))
-                            .clicked()
-                        {
-                            selected = color;
-                            changed = true;
-                            ui.memory_mut(|mem| mem.close_popup());
+                ui.horizontal(|ui| {
+                    for color in history.0 {
+                        if swatch(ui, color, *rgb) {
+                            choice = Some(color);
                         }
                     }
                 });
                 ui.separator();
             }
-            if !changed {
-                changed = egui::color_picker::color_picker_color32(
-                    ui,
-                    &mut selected,
-                    egui::color_picker::Alpha::Opaque,
-                );
-            }
-            if changed {
-                *rgb = [selected.r(), selected.g(), selected.b()];
-                // Base every preview on the opening history so dragging a slider
-                // contributes only its final shade to the next picker.
-                ui.data_mut(|data| data.insert_temp(history_id, previous.with_choice(*rgb)));
+            for row in COLORS {
+                ui.horizontal(|ui| {
+                    for color in row {
+                        if swatch(ui, color, *rgb) {
+                            choice = Some(color);
+                        }
+                    }
+                });
             }
         },
     );
-    changed
+    if let Some(color) = choice {
+        ui.data_mut(|d| {
+            let history = d.get_temp::<RecentColors>(history_id).unwrap_or_default();
+            d.insert_temp(history_id, history.with_choice(color));
+        });
+        ui.memory_mut(|mem| mem.close_popup());
+        let changed = *rgb != color;
+        *rgb = color;
+        return changed;
+    }
+    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn palette_has_128_unique_colors() {
+        let colors: std::collections::BTreeSet<_> = COLORS.into_iter().flatten().collect();
+        assert_eq!(colors.len(), 128);
+    }
 
     #[test]
     fn recent_choices_keep_only_distinct_colors_in_last_used_order() {

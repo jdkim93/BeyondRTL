@@ -18,6 +18,7 @@ impl Editor {
             .map(|n| n.children.clone())
             .unwrap_or_default();
         child.section = self.section;
+        child.project.rdl = self.project.rdl.clone();
         child.project.modules = self.project.modules.clone();
         child.project.modules.remove(&key);
         child.history = History::new(&child.project);
@@ -48,6 +49,7 @@ impl Editor {
         let Some((mut parent, key, _, id)) = self.parent.take() else {
             return;
         };
+        self.project.rdl = parent.project.modules[&key].rdl.clone();
         let descendants = std::mem::take(&mut self.project.modules);
         let mut owned = parent.project.notes.remove(&id).unwrap_or_default();
         owned.children = std::mem::replace(

@@ -5,9 +5,12 @@ mod editor;
 mod icons;
 mod model;
 mod notes;
+mod project_files;
+mod rdl;
 mod review;
 mod router;
 mod rtl;
+mod rtl_changes;
 mod theme;
 
 fn main() -> eframe::Result<()> {
@@ -20,11 +23,11 @@ fn main() -> eframe::Result<()> {
             let p = rtl::Netlist::read(std::path::Path::new(&args[1]))?
                 .project(args[2].to_str().ok_or("Invalid module name")?)?;
             let dir = std::path::Path::new(&args[3]);
-            if dir.join("project.json").exists() {
+            if project_files::data_dir(&dir).join("project.json").exists() {
                 return Err("Output already contains project.json".into());
             }
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            p.save(dir)
+            p.write_json(dir, true)
         })();
         if let Err(err) = result {
             eprintln!("{err}");

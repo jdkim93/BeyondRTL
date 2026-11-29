@@ -155,6 +155,12 @@ impl Editor {
             };
             let response = ui
                 .push_id(&row.path, |ui| {
+                    let highlighted = row.path.split_last().is_some_and(|(id, parent)| {
+                        parent == current
+                            && self.selected.as_ref() == Some(id)
+                            && !self.project.review.hidden_blocks.contains(id)
+                    });
+                    let backdrop = highlighted.then(|| ui.painter().add(Shape::Noop));
                     let inner = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
                         let right = ui.clip_rect().right().min(ui.max_rect().right()) - 2.;
@@ -215,6 +221,12 @@ impl Editor {
                     });
                     let mut name_rect = inner.response.rect;
                     name_rect.min.x = inner.inner + 2.;
+                    if let Some(shape) = backdrop {
+                        ui.painter().set(
+                            shape,
+                            Shape::rect_filled(name_rect, 3., Color32::from_rgb(95, 74, 43)),
+                        );
+                    }
                     ui.interact(name_rect, ui.id().with("row"), Sense::click())
                 })
                 .inner

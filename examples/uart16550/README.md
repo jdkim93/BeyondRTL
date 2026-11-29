@@ -1,6 +1,6 @@
 # UART16550 전체 계층 예제
 
-**File → Open UART16550 example** 또는 **File → Open folder… → examples/uart16550/view**로 연다. 왼쪽 프로젝트 트리 상단의 하위 인스턴스 링크를 클릭한다. **← Parent**를 누르면 이전 화면과 선택으로 돌아간다.
+**File → Open Project → examples/uart16550/view**로 연다. 왼쪽 프로젝트 트리 상단의 하위 인스턴스 링크를 클릭한다. **← Parent**를 누르면 이전 화면과 선택으로 돌아간다.
 
 | 인스턴스 경로 | 설계 내용 | 표시 블록 | 연결 |
 |---|---|---:|---:|

@@ -434,6 +434,7 @@ impl Editor {
         }
         notes::put(&mut self.project.notes, id, note);
         match jump {
+            Some(Target::Rdl(key)) => self.rdl_detail = Some(key),
             Some(target @ (Target::Port(_) | Target::LocalPin(_))) => {
                 let end = match target {
                     Target::Port(port) => End { instance: id, port },
@@ -596,7 +597,12 @@ fn note_field(
                         *jump = Some(*target);
                     }
                 } else {
-                    ui.weak(format!("Missing · {label}"));
+                    let status = if matches!(target, Target::Rdl(_)) {
+                        "Missing from RDL"
+                    } else {
+                        "Missing"
+                    };
+                    ui.weak(format!("{status} · {label}"));
                 }
             }
         }
