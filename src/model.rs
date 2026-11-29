@@ -35,6 +35,16 @@ pub struct Definition {
     pub ports: Vec<Port>,
 }
 impl Definition {
+    pub fn boundary_label(&self) -> Option<&'static str> {
+        self.boundary_output.map(|output| {
+            if output {
+                "Output ports"
+            } else {
+                "Input ports"
+            }
+        })
+    }
+
     pub fn diagram_width(&self) -> f32 {
         let outputs = self.ports.iter().filter(|p| p.output).count();
         let counts = [self.ports.len() - outputs, outputs];
@@ -359,7 +369,8 @@ impl Project {
             i.name = name.into();
             let d = p.definitions.get_mut(&i.definition).unwrap();
             d.name = def.into();
-            p.notes.entry(id).or_default().function = vec![crate::notes::Part::Text(note.into())];
+            p.notes.entry(id).or_default().functions =
+                vec![vec![crate::notes::Part::Text(note.into())].into()];
         }
         let start = p.add_port(a, true);
         let end = p.add_port(b, false);
@@ -391,9 +402,10 @@ impl Project {
         i.name = "u_request".into();
         let d = p.definitions.get_mut(&i.definition).unwrap();
         d.name = "request_if".into();
-        p.notes.entry(ingress).or_default().function = vec![crate::notes::Part::Text(
+        p.notes.entry(ingress).or_default().functions = vec![vec![crate::notes::Part::Text(
             "Present a pending request and its priority to the arbiter.".into(),
-        )];
+        )]
+        .into()];
         for (a, b, label, width) in [
             (ingress, arb, "valid", 1),
             (ingress, arb, "priority", 4),

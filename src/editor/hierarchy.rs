@@ -36,6 +36,10 @@ impl Editor {
             child.line = source.map(Line::Signal);
             child.navigation = Some(Navigate::Instance(pin.instance));
         }
+        child.tree = std::mem::take(&mut self.tree);
+        let mut path = self.module_path();
+        path.push(id);
+        child.tree.expand_path(&path);
         let parent = std::mem::replace(self, child);
         self.parent = Some((Box::new(parent), key, name, id));
     }
@@ -59,6 +63,7 @@ impl Editor {
             parent.history.record(&parent.project, false);
             parent.dirty = parent.project != parent.history.saved;
         }
+        parent.tree = std::mem::take(&mut self.tree);
         *self = *parent;
     }
     pub(super) fn instance_path(&self) -> String {
@@ -98,7 +103,7 @@ mod tests {
             .entry(block)
             .or_default()
             .checks
-            .push(vec![Part::Text("RX only".into())]);
+            .push(vec![Part::Text("RX only".into())].into());
         for _ in rx {
             e.leave_module();
         }
@@ -119,7 +124,7 @@ mod tests {
         let mut e = Editor::with_project(Project::load(temp.path()).unwrap());
         descend(&mut e, &rx);
         assert_eq!(
-            e.project.notes[&block].checks[0],
+            e.project.notes[&block].checks[0].body,
             vec![Part::Text("RX only".into())]
         );
     }

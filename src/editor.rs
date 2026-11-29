@@ -1,6 +1,8 @@
 mod hierarchy;
+mod hierarchy_tree;
 mod inspector;
 mod inspector_style;
+mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
 };
@@ -107,7 +109,7 @@ pub struct Editor {
     child_focus: Option<Id>,
     parent: Option<(Box<Editor>, String, String, Id)>,
     router: crate::router::Router,
-    search: String,
+    tree: hierarchy_tree::HierarchyTree,
     theme: CanvasTheme,
     properties: bool,
     rtl: Option<crate::rtl::Netlist>,
@@ -179,7 +181,7 @@ impl Editor {
     fn with_project(project: Project) -> Self {
         let selected = project.instances.keys().next().copied();
         Self {
-            search: String::new(),
+            tree: Default::default(),
             descend: None,
             ascend: false,
             parent: None,
@@ -547,71 +549,12 @@ impl Editor {
             .default_width(209.)
             .width_range(170.0..=320.0)
             .show(ctx, |ui| {
-                Self::panel_heading(ui, "Projects");
-                ui.add_space(5.);
-                ui.horizontal(|ui| {
-                    Icon::Search.mark(ui, 15.);
-                    ui.add(
-                        TextEdit::singleline(&mut self.search)
-                            .hint_text("Find instance or group")
-                            .desired_width(ui.available_width() - 2.),
-                    );
-                });
-                ui.separator();
-                let query = self.search.to_lowercase();
-                ScrollArea::vertical().show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        Icon::Folder.mark(ui, 19.);
-                        ui.strong(&self.project.name);
-                    });
-                    ui.indent("project_sheet", |ui| {
-                        ui.horizontal(|ui| {
-                            Icon::Sheet.mark(ui, 15.);
-                            ui.label("top");
-                        });
-                        // Keep hierarchy navigation reachable even in modules with hundreds of cells.
-                        for (&id, inst) in &self.project.instances {
-                            let def = &self.project.definitions[&inst.definition];
-                            if def
-                                .rtl_type
-                                .as_ref()
-                                .is_some_and(|key| self.project.modules.contains_key(key))
-                                && inst.name.to_lowercase().contains(&query)
-                                && ui
-                                    .link(format!("↳ {}", inst.name))
-                                    .on_hover_text(format!("Open {}", def.name))
-                                    .clicked()
-                            {
-                                self.descend = Some((id, None));
-                            }
-                        }
-                        ui.indent("instances", |ui| {
-                            for (&id, i) in &self.project.instances {
-                                if !i.name.to_lowercase().contains(&query) {
-                                    continue;
-                                }
-                                ui.horizontal(|ui| {
-                                    let icon = match self.project.definitions[&i.definition].kind {
-                                        Kind::Combi => Icon::Gate,
-                                        Kind::Sequential => Icon::Register,
-                                        Kind::Module => Icon::Chip,
-                                    };
-                                    icon.mark(ui, 15.);
-                                    let row =
-                                        ui.selectable_label(self.selected == Some(id), &i.name);
-                                    if row.clicked() {
-                                        self.selected = Some(id);
-                                        self.line = None;
-                                        if !self.properties_manual {
-                                            self.properties = true;
-                                        }
-                                    }
-                                    if row.double_clicked() {
-                                        self.navigation = Some(Navigate::Instance(id))
-                                    }
-                                });
-                            }
-                        });
+                Self::panel_heading(ui, "Hierarchy");
+                let query = self.hierarchy_controls(ui);
+                ScrollArea::both()
+                    .id_salt("hierarchy_scroll")
+                    .show(ui, |ui| {
+                        self.hierarchy_rows(ui, &query);
                         if !self.project.groups.is_empty() {
                             ui.separator();
                             ui.label("Signal groups");
@@ -635,7 +578,6 @@ impl Editor {
                             });
                         }
                     });
-                });
             });
     }
     fn palette(&mut self, parent: &mut Ui, rect: Rect) {
@@ -697,7 +639,13 @@ impl Editor {
                     let [r, g, b, _] = self.theme.palette().wire.to_array();
                     [r, g, b]
                 });
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                let picker_id = ui.make_persistent_id((
+                    "wire-color",
+                    self.module_path(),
+                    source.instance,
+                    source.port,
+                ));
+                if wire_palette::picker(ui, picker_id, &mut rgb) {
                     self.project.review.set_color(source, rgb);
                     self.dirty = true;
                 }
@@ -1265,10 +1213,13 @@ impl Editor {
                 self.dirty = true;
             }
             let selected = self.selected == Some(id);
-            let (symbol, kind, kind_ink, tint) = match def.kind {
-                Kind::Module => (Icon::Chip, "MODULE", colors.module.0, colors.module.1),
-                Kind::Combi => (Icon::Gate, "COMBI", colors.combi.0, colors.combi.1),
-                Kind::Sequential => (Icon::Register, "SEQUENTIAL", colors.seq.0, colors.seq.1),
+            let (symbol, kind, kind_ink, tint) = match (def.boundary_output, def.kind) {
+                (Some(_), _) => (Icon::Port, "MODULE PORTS", colors.combi.0, colors.combi.1),
+                (None, Kind::Module) => (Icon::Chip, "MODULE", colors.module.0, colors.module.1),
+                (None, Kind::Combi) => (Icon::Gate, "COMBI", colors.combi.0, colors.combi.1),
+                (None, Kind::Sequential) => {
+                    (Icon::Register, "SEQUENTIAL", colors.seq.0, colors.seq.1)
+                }
             };
             let radius = (5. * self.zoom).round() as u8;
             painter.rect(
@@ -1318,7 +1269,7 @@ impl Editor {
             painter.with_clip_rect(r.intersect(rect)).text(
                 top + vec2(12., 24.) * self.zoom,
                 Align2::LEFT_TOP,
-                &inst.name,
+                def.boundary_label().unwrap_or(&inst.name),
                 FontId::monospace(17. * self.zoom),
                 colors.text,
             );
@@ -1653,7 +1604,9 @@ impl eframe::App for Editor {
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.history.dragging = false;
         }
-        if self.ascend {
+        if let Some(target) = self.tree.target.take() {
+            self.open_tree_target(target);
+        } else if self.ascend {
             self.ascend = false;
             self.leave_module();
         } else if let Some((id, pin)) = self.descend.take() {

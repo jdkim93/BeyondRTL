@@ -1,0 +1,380 @@
+//! The tree addresses occurrences by their complete instance path. Two instances
+//! of one module can therefore be expanded and opened independently.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) struct Target {
+    module: Vec<Id>,
+    block: Option<Id>,
+}
+
+pub(super) struct HierarchyTree {
+    expanded: BTreeSet<Vec<Id>>,
+    search: String,
+    sequential: bool,
+    logic: bool,
+    pub(super) target: Option<Target>,
+}
+
+impl Default for HierarchyTree {
+    fn default() -> Self {
+        Self {
+            expanded: BTreeSet::from([vec![]]),
+            search: String::new(),
+            sequential: false,
+            logic: false,
+            target: None,
+        }
+    }
+}
+
+impl HierarchyTree {
+    pub(super) fn expand_path(&mut self, path: &[Id]) {
+        for depth in 0..=path.len() {
+            self.expanded.insert(path[..depth].to_vec());
+        }
+    }
+}
+
+struct Row {
+    path: Vec<Id>,
+    name: String,
+    definition: String,
+    expandable: bool,
+    opens_module: bool,
+}
+
+impl Editor {
+    pub(super) fn module_path(&self) -> Vec<Id> {
+        let mut path = vec![];
+        let mut e = self;
+        while let Some((parent, _, _, id)) = &e.parent {
+            path.push(*id);
+            e = parent;
+        }
+        path.reverse();
+        path
+    }
+
+    pub(super) fn open_tree_target(&mut self, target: Target) {
+        let current = self.module_path();
+        let shared = current
+            .iter()
+            .zip(&target.module)
+            .take_while(|(a, b)| a == b)
+            .count();
+        for _ in shared..current.len() {
+            self.leave_module();
+        }
+        for &id in &target.module[shared..] {
+            self.enter_module(id, None);
+        }
+        self.tree.expand_path(&target.module);
+        if let Some(id) = target.block {
+            self.selected = Some(id);
+            self.line = None;
+            self.navigation = Some(Navigate::Instance(id));
+        }
+    }
+
+    pub(super) fn hierarchy_controls(&mut self, ui: &mut Ui) -> String {
+        ui.horizontal(|ui| {
+            Icon::Search.mark(ui, 15.);
+            ui.add(
+                TextEdit::singleline(&mut self.tree.search)
+                    .hint_text("Filter expanded tree or groups"),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.tree.sequential, "FF / latch");
+            ui.checkbox(&mut self.tree.logic, "Logic");
+        });
+        ui.separator();
+        self.tree.search.trim().to_lowercase()
+    }
+
+    fn tree_rows(&self, query: &str) -> Vec<Row> {
+        // Prefer live editors and the deepest library copy, which include edits
+        // that have not yet been merged back into the parent sheet.
+        let mut library = BTreeMap::new();
+        let mut root = self;
+        loop {
+            if let Some((_, key, _, _)) = &root.parent {
+                library.entry(key.as_str()).or_insert(&root.project);
+            }
+            for (key, project) in &root.project.modules {
+                library.entry(key.as_str()).or_insert(project);
+            }
+            let Some((parent, _, _, _)) = &root.parent else {
+                break;
+            };
+            root = parent;
+        }
+        let mut rows = vec![Row {
+            path: vec![],
+            name: root.project.name.clone(),
+            definition: String::new(),
+            expandable: false,
+            opens_module: true,
+        }];
+        let root_open = self.tree.expanded.contains(&Vec::new());
+        rows[0].expandable = self.tree.collect(
+            &root.project,
+            &library,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            query,
+            &mut rows,
+            root_open,
+        );
+        rows
+    }
+
+    pub(super) fn hierarchy_rows(&mut self, ui: &mut Ui, query: &str) {
+        let current = self.module_path();
+        for row in self.tree_rows(query) {
+            let open = self.tree.expanded.contains(&row.path);
+            let response = ui
+                .push_id(&row.path, |ui| {
+                    let inner = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        ui.add_space(12. * row.path.len() as f32);
+                        let (arrow, _) = ui.allocate_exact_size(vec2(12., 16.), Sense::hover());
+                        if row.expandable {
+                            let offsets = if open {
+                                [vec2(-4., -2.5), vec2(4., -2.5), vec2(0., 3.5)]
+                            } else {
+                                [vec2(-2.5, -4.), vec2(3.5, 0.), vec2(-2.5, 4.)]
+                            };
+                            let points = offsets.map(|offset| arrow.center() + offset);
+                            ui.painter().add(Shape::convex_polygon(
+                                points.to_vec(),
+                                ui.visuals().text_color(),
+                                Stroke::NONE,
+                            ));
+                        }
+                        let active = row.path == current;
+                        let title = RichText::new(&row.name);
+                        ui.label(if active {
+                            title.strong().underline()
+                        } else {
+                            title
+                        });
+                        if !row.definition.is_empty() && row.name != row.definition {
+                            ui.small(RichText::new(&row.definition).weak());
+                        }
+                    });
+                    ui.interact(inner.response.rect, ui.id().with("row"), Sense::click())
+                })
+                .inner;
+            if response.double_clicked() {
+                let mut path = row.path;
+                let block = if row.opens_module { None } else { path.pop() };
+                self.tree.target = Some(Target {
+                    module: path,
+                    block,
+                });
+            } else if response.clicked() && row.expandable {
+                if open {
+                    self.tree.expanded.remove(&row.path);
+                } else {
+                    self.tree.expanded.insert(row.path);
+                }
+            }
+        }
+    }
+}
+
+impl HierarchyTree {
+    fn collect<'a>(
+        &self,
+        project: &'a Project,
+        library: &BTreeMap<&'a str, &'a Project>,
+        path: &mut Vec<Id>,
+        ancestors: &mut Vec<&'a str>,
+        query: &str,
+        rows: &mut Vec<Row>,
+        emit: bool,
+    ) -> bool {
+        let mut instances: Vec<_> = project.instances.iter().collect();
+        instances.sort_by_key(|(_, inst)| {
+            (
+                project.definitions[&inst.definition].kind != Kind::Module,
+                &inst.name,
+            )
+        });
+        let mut found = false;
+        for (&id, inst) in instances {
+            let def = &project.definitions[&inst.definition];
+            if def.boundary_output.is_some()
+                || (def.kind == Kind::Sequential && !self.sequential)
+                || (def.kind == Kind::Combi && !self.logic)
+            {
+                continue;
+            }
+            let child = def
+                .rtl_type
+                .as_deref()
+                .filter(|key| !ancestors.contains(key))
+                .and_then(|key| library.get(key).map(|child| (key, *child)));
+            let matches = query.is_empty()
+                || inst.name.to_lowercase().contains(query)
+                || def.name.to_lowercase().contains(query);
+            path.push(id);
+            let open = self.expanded.contains(path);
+            // A collapsed row only needs to know whether opening it would reveal a child.
+            if !emit && matches {
+                path.pop();
+                return true;
+            }
+            let start = rows.len();
+            if emit {
+                rows.push(Row {
+                    path: path.clone(),
+                    name: inst.name.clone(),
+                    definition: def.name.clone(),
+                    opens_module: child.is_some(),
+                    expandable: false,
+                });
+            }
+            let expandable = child.is_some_and(|(key, sheet)| {
+                if !open && !matches {
+                    return false;
+                }
+                ancestors.push(key);
+                let visible =
+                    self.collect(sheet, library, path, ancestors, query, rows, emit && open);
+                ancestors.pop();
+                visible
+            });
+            let visible = matches || (open && expandable);
+            if emit {
+                if visible {
+                    rows[start].expandable = expandable;
+                } else {
+                    rows.truncate(start);
+                }
+            } else if visible {
+                path.pop();
+                return true;
+            }
+            found |= visible;
+            path.pop();
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_row_clicks_expand_then_open_the_drawing() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let mut editor = Editor::with_project(Project::load(&dir).unwrap());
+        let ctx = Context::default();
+        let frame = |e: &mut Editor, time, events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| e.sidebar(ctx),
+            )
+        };
+        let draw = frame(&mut editor, 0., vec![]);
+        let pos = draw
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "regs" => Some(t.pos + vec2(4., 4.)),
+                _ => None,
+            })
+            .unwrap();
+        for (time, pressed) in [(0.1, true), (0.15, false), (0.2, true), (0.25, false)] {
+            frame(
+                &mut editor,
+                time,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+            if time == 0.15 {
+                assert!(editor.tree_rows("").iter().any(|r| r.name == "receiver"));
+                assert!(editor.tree.target.is_none());
+                assert!(editor.module_path().is_empty());
+            }
+        }
+        let target = editor
+            .tree
+            .target
+            .take()
+            .expect("double click opens the module");
+        editor.open_tree_target(target);
+        assert_eq!(editor.project.name, "uart_regs");
+        assert!(editor.tree.expanded.contains(&editor.module_path()));
+    }
+    #[test]
+    fn uart_tree_expansion_filters_and_drawing_navigation() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let mut e = Editor::with_project(Project::load(&dir).unwrap());
+        let rows = e.tree_rows("");
+        assert_eq!(
+            rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["uart_top", "dbg", "regs", "wb_interface"]
+        );
+        assert!(rows[0].expandable && rows[2].expandable);
+        assert!(!rows[3].expandable && rows[3].opens_module);
+        let regs = rows[2].path.clone();
+        let wb = rows[3].path.clone();
+        e.tree.expand_path(&regs);
+        let receiver = e
+            .tree_rows("")
+            .into_iter()
+            .find(|r| r.name == "receiver")
+            .unwrap();
+        assert!(receiver.path.starts_with(&regs));
+        assert!(e.module_path().is_empty());
+        e.open_tree_target(Target {
+            module: receiver.path.clone(),
+            block: None,
+        });
+        assert_eq!(e.module_path(), receiver.path);
+        e.open_tree_target(Target {
+            module: wb.clone(),
+            block: None,
+        });
+        assert_eq!(e.module_path(), wb);
+        assert!(e.tree.expanded.contains(&receiver.path));
+        for (ff, logic) in [(false, false), (true, false), (false, true), (true, true)] {
+            e.tree.sequential = ff;
+            e.tree.logic = logic;
+            let rows = e.tree_rows("");
+            let children: Vec<_> = rows
+                .iter()
+                .filter(|r| r.path.len() == 2 && r.path.starts_with(&wb))
+                .collect();
+            let kind = |r: &Row| {
+                e.project.definitions[&e.project.instances[r.path.last().unwrap()].definition].kind
+            };
+            assert_eq!(
+                rows.iter().find(|r| r.path == wb).unwrap().expandable,
+                ff || logic
+            );
+            assert_eq!(children.iter().any(|r| kind(r) == Kind::Sequential), ff);
+            assert_eq!(children.iter().any(|r| kind(r) == Kind::Combi), logic);
+            assert!(!rows
+                .iter()
+                .any(|r| matches!(r.name.as_str(), "$inputs" | "$outputs")));
+        }
+    }
+}

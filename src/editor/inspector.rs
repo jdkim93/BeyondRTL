@@ -54,26 +54,32 @@ impl Editor {
                             return;
                         };
                         let def = self.project.instances[&id].definition;
-                        ui.small(format!(
-                            "{} / {}",
-                            self.instance_path(),
-                            self.project.instances[&id].name
-                        ));
-                        ui.add_space(3.);
-                        design::caption(ui, "Instance");
-                        self.dirty |= design::name_field(
-                            ui,
-                            &mut self.project.instances.get_mut(&id).unwrap().name,
-                            f32::INFINITY,
-                        )
-                        .changed();
-                        design::caption(ui, "Definition");
-                        self.dirty |= design::name_field(
-                            ui,
-                            &mut self.project.definitions.get_mut(&def).unwrap().name,
-                            f32::INFINITY,
-                        )
-                        .changed();
+                        let boundary = self.project.definitions[&def].boundary_label();
+                        if let Some(label) = boundary {
+                            ui.small(self.instance_path());
+                            ui.strong(label);
+                        } else {
+                            ui.small(format!(
+                                "{} / {}",
+                                self.instance_path(),
+                                self.project.instances[&id].name
+                            ));
+                            ui.add_space(3.);
+                            design::caption(ui, "Instance");
+                            self.dirty |= design::name_field(
+                                ui,
+                                &mut self.project.instances.get_mut(&id).unwrap().name,
+                                f32::INFINITY,
+                            )
+                            .changed();
+                            design::caption(ui, "Definition");
+                            self.dirty |= design::name_field(
+                                ui,
+                                &mut self.project.definitions.get_mut(&def).unwrap().name,
+                                f32::INFINITY,
+                            )
+                            .changed();
+                        }
                         ui.add_space(4.);
                         ui.horizontal_wrapped(|ui| {
                             if self.project.definitions[&def]
@@ -95,6 +101,9 @@ impl Editor {
                                     self.project.review.hidden_blocks.insert(id);
                                 }
                                 self.dirty = true;
+                            }
+                            if boundary.is_some() {
+                                return;
                             }
                             ui.menu_button("More", |ui| {
                                 if ui.button("Reuse definition").clicked() {
@@ -156,6 +165,7 @@ impl Editor {
     }
     fn ports_panel(&mut self, ui: &mut Ui, id: Id) {
         let def = self.project.instances[&id].definition;
+        let boundary = self.project.definitions[&def].boundary_output;
         let mut trim = false;
         for p in &mut self.project.definitions.get_mut(&def).unwrap().ports {
             ui.push_id(p.id, |ui| {
@@ -164,10 +174,14 @@ impl Editor {
                     ui.add_sized(
                         [30., 26.],
                         Label::new(
-                            RichText::new(if p.output { "OUT" } else { "IN" })
-                                .monospace()
-                                .size(11.)
-                                .color(design::MUTED),
+                            RichText::new(if boundary.unwrap_or(p.output) {
+                                "OUT"
+                            } else {
+                                "IN"
+                            })
+                            .monospace()
+                            .size(11.)
+                            .color(design::MUTED),
                         ),
                     );
                     self.dirty |= design::name_field(ui, &mut p.name, name_width)
@@ -190,8 +204,12 @@ impl Editor {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             for (out, label) in [(false, "+ Input"), (true, "+ Output")] {
+                if boundary.is_some_and(|direction| direction != out) {
+                    continue;
+                }
                 if ui.button(label).clicked() {
-                    self.project.add_port(id, out);
+                    self.project
+                        .add_port(id, if boundary.is_some() { !out } else { out });
                     self.dirty = true;
                 }
             }
@@ -242,31 +260,44 @@ impl Editor {
         let symbols = notes::symbols(&self.project, id);
         let mut note = self.project.notes.remove(&id).unwrap_or_default();
         let mut jump = None;
-        ui.strong("Function description");
-        ui.push_id("function", |ui| {
-            note_field(ui, &mut note.function, &symbols, &mut self.dirty, &mut jump)
-        });
-        ui.separator();
-        ui.strong("Verification points");
-        let mut remove = None;
-        for (i, check) in note.checks.iter_mut().enumerate() {
-            ui.push_id(("check", i), |ui| {
-                ui.horizontal(|ui| {
-                    ui.small(format!("Check {}", i + 1));
-                    if ui.small_button("Remove").clicked() {
-                        remove = Some(i);
-                    }
-                });
-                note_field(ui, check, &symbols, &mut self.dirty, &mut jump);
+        for (heading, add, entries) in [
+            ("Function notes", "+ Function note", &mut note.functions),
+            (
+                "Verification notes",
+                "+ Verification note",
+                &mut note.checks,
+            ),
+        ] {
+            ui.push_id(heading, |ui| {
+                ui.strong(heading);
+                let mut remove = None;
+                for (i, entry) in entries.iter_mut().enumerate() {
+                    ui.push_id(i, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Title");
+                            self.dirty |= design::name_field(
+                                ui,
+                                &mut entry.title,
+                                (ui.available_width() - 67.).max(45.),
+                            )
+                            .changed();
+                            if ui.small_button("Remove").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                        note_field(ui, &mut entry.body, &symbols, &mut self.dirty, &mut jump);
+                    });
+                }
+                if let Some(i) = remove {
+                    entries.remove(i);
+                    self.dirty = true;
+                }
+                if ui.button(add).clicked() {
+                    entries.push(notes::NoteEntry::default());
+                    self.dirty = true;
+                }
             });
-        }
-        if let Some(i) = remove {
-            note.checks.remove(i);
-            self.dirty = true;
-        }
-        if ui.button("+ Verification point").clicked() {
-            note.checks.push(vec![]);
-            self.dirty = true;
+            ui.separator();
         }
         notes::put(&mut self.project.notes, id, note);
         match jump {
@@ -312,7 +343,7 @@ fn note_field(
         .desired_width(f32::INFINITY)
         .margin(Margin::symmetric(7, 5))
         .desired_rows(2)
-        .hint_text("inputs.  ·  outputs.  ·  module.")
+        .hint_text("inputs.  ·  outputs.  ·  modules.")
         .show(ui);
     if output.response.changed() {
         notes::edit(parts, symbols, &old, &text);
@@ -392,11 +423,23 @@ mod tests {
     #[test]
     fn editor_accepts_typed_completion_with_tab() {
         let ctx = Context::default();
-        let symbols = [Symbol {
-            target: Target::Port(5),
-            label: "inputs.clk".into(),
-            detail: "IN · 1 bit".into(),
-        }];
+        let symbols = [
+            Symbol {
+                target: Target::Port(5),
+                label: "inputs.clk".into(),
+                detail: "IN · 1 bit".into(),
+            },
+            Symbol {
+                target: Target::Port(6),
+                label: "outputs.done".into(),
+                detail: String::new(),
+            },
+            Symbol {
+                target: Target::Child(7),
+                label: "modules.regs".into(),
+                detail: String::new(),
+            },
+        ];
         let mut parts = vec![];
         let mut dirty = false;
         let mut jump = None;
@@ -430,12 +473,35 @@ mod tests {
             }],
             false,
         );
+        for namespace in ["outputs.", "module."] {
+            frame(vec![Event::Text(namespace.into())], false);
+            frame(
+                vec![Event::Key {
+                    key: Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                false,
+            );
+        }
         assert_eq!(
             parts,
-            [Part::Reference {
-                target: Target::Port(5),
-                label: "inputs.clk".into()
-            }]
+            [
+                Part::Reference {
+                    target: Target::Port(5),
+                    label: "inputs.clk".into()
+                },
+                Part::Reference {
+                    target: Target::Port(6),
+                    label: "outputs.done".into()
+                },
+                Part::Reference {
+                    target: Target::Child(7),
+                    label: "modules.regs".into()
+                }
+            ]
         );
     }
 }
