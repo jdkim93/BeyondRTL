@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/axis_uart")
 }
 
 fn signal(project: &Project, end: End) -> (&str, &str, usize) {
@@ -125,17 +125,45 @@ fn uart_netlist_matches_source_and_every_sink_bit() {
     verify_uart(&Netlist::read(&fixture().join("netlist.json")).unwrap());
 }
 #[test]
-#[ignore = "requires a Yosys installation"]
-fn verilog_files_through_real_frontend() {
-    let files = ["uart.v", "uart_rx.v", "uart_tx.v"].map(|n| fixture().join("rtl").join(n));
-    verify_uart(&Netlist::verilog(&files).unwrap());
-}
-
-#[test]
 fn full_uart16550_saved_hierarchy_matches_every_netlist_sink() {
-    let dir = fixture().with_file_name("uart16550");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550");
     let n = Netlist::read(&dir.join("netlist.json")).unwrap();
-    let root = Project::load(&dir.join("view")).unwrap();
+    let mut root = crate::project_files::load(&dir).unwrap();
+    assert!(!root.notes.is_empty() && !root.rdl.sources.is_empty());
+    fn check_notes(sheet: &Project, tree: &crate::notes::NoteTree) -> usize {
+        let mut count = 0;
+        for (&owner, note) in tree {
+            for entry in note.functions.iter().chain(&note.checks) {
+                assert!(!entry.title.is_empty());
+                let mut refs = 0;
+                for part in &entry.body {
+                    if let crate::notes::Part::Reference { target, label } = part {
+                        assert_eq!(
+                            crate::notes::resolve(sheet, owner, *target).unwrap().label,
+                            *label
+                        );
+                        refs += 1;
+                    }
+                }
+                assert!(refs > 0);
+                count += 1;
+            }
+            if !note.children.is_empty() {
+                let ty = sheet.definitions[&sheet.instances[&owner].definition]
+                    .rtl_type
+                    .as_ref()
+                    .unwrap();
+                let mut child = sheet.modules[ty].clone();
+                child.modules = sheet.modules.clone();
+                child.rdl = sheet.rdl.clone();
+                count += check_notes(&child, &note.children);
+            }
+        }
+        count
+    }
+    assert!(check_notes(&root, &root.notes) >= 29);
+    root.notes.clear();
+    root.rdl = Default::default();
     assert!(root == n.project("uart_top").unwrap());
     let mut total = verify_module(&n, "uart_top", &root);
     assert_eq!(root.modules.len(), 9);
@@ -165,7 +193,12 @@ fn recursive_folder_import_resolves_headers_and_retains_roots() {
 #[test]
 #[ignore = "requires Yosys"]
 fn full_uart_from_source_folder() {
-    let n = Netlist::folder(&fixture().with_file_name("uart16550").join("rtl")).unwrap();
+    let n = Netlist::folder(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550")
+            .join("rtl"),
+    )
+    .unwrap();
     let p = n.project("uart_top").unwrap();
     assert!(p.modules.len() >= 9);
     assert!(verify_module(&n, "uart_top", &p) > 0);

@@ -1643,8 +1643,13 @@ mod tests {
 
     #[test]
     fn uart_fanout_index_and_snap_follow_disconnect() {
-        let project: Project =
-            serde_json::from_str(include_str!("../examples/uart/views/uart/project.json")).unwrap();
+        let project = crate::rtl::Netlist::read(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/axis_uart/netlist.json"),
+        )
+        .unwrap()
+        .project("uart")
+        .unwrap();
         let mut editor = Editor::with_project(project);
         let w = editor
             .project
@@ -1679,7 +1684,8 @@ mod tests {
     #[test]
     fn uart_routes_clear_all_intermediate_blocks_and_preserve_selection() {
         let netlist = crate::rtl::Netlist::read(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart/netlist.json"),
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/axis_uart/netlist.json"),
         )
         .unwrap();
         let mut root = Editor::with_project(netlist.project("uart").unwrap());

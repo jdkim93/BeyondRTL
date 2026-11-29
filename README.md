@@ -4,7 +4,7 @@ Windows용 RTL 설계 편집기 첫 버전. [프로그램 설계 초안](docs/PR
 
 ## 시작
 
-Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/releases/latest)의 **Assets**에서 `SiliconWorks-Windows-x64.zip`을 내려받는다. 전체 압축을 풀고 `SiliconWorks.exe`를 실행한다. 실행과 예제 열기에는 Rust 설치가 필요 없다. **File → Open Project**에서 `examples/uart16550/view`를 선택하면 전체 UART 도면이 열린다. 새 설계는 **File → New Project**에서 시작한다.
+Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/releases/latest)의 **Assets**에서 `SiliconWorks-Windows-x64.zip`을 내려받는다. 전체 압축을 풀고 `SiliconWorks.exe`를 실행한다. 실행과 예제 열기에는 Rust 설치가 필요 없다. **File → Open Project**에서 `examples/uart16550`를 선택하면 전체 UART 도면이 열린다. 새 설계는 **File → New Project**에서 시작한다.
 
 1. 도면 상단의 플로팅 팔레트 또는 **Place** 메뉴에서 **Module**, **Combi**, **Sequential**을 고르고 캔버스를 클릭한다. 선택 도구에서 블록을 끌어 옮기고 마우스 가운데 버튼으로 화면을 이동한다.
 2. **Port**를 고른 뒤 블록의 왼쪽 절반을 누르면 입력, 오른쪽 절반을 누르면 출력이 생긴다. 오른쪽 Properties의 **+ Input / + Output**도 같은 기능이다. 이름·폭·기능 노트를 여기서 편집한다.
@@ -39,7 +39,7 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 
 이 PC의 전용 Yosys 위치는 `%LOCALAPPDATA%/SiliconWorks/tools/yosys/Scripts/yowasp-yosys.exe`다. 다른 PC에서는 PATH의 `yosys` 또는 `yowasp-yosys`를 사용하거나, 환경 변수 `SILICONWORKS_YOSYS`를 실행 파일 경로로 지정한다. 저장된 프로젝트와 넷리스트를 열 때는 Yosys 설치가 필요 없다.
 
-**File → Open Project**에서 `examples/uart16550/view`를 선택해 전체 UART 컨트롤러를 연다. 왼쪽 트리에서 `regs → receiver → fifo_rx → rfifo`를 누르면 RAM 내부까지 내려간다. [전체 UART16550 예제](examples/uart16550/README.md) · [기존 AXI-Stream UART 예제](examples/uart/README.md)
+**File → Open Project**에서 `examples/uart16550`를 선택해 전체 UART 컨트롤러를 연다. 왼쪽 트리에서 `regs → receiver → fifo_rx → rfifo`를 누르면 RAM 내부까지 내려간다. [전체 UART16550 예제](examples/uart16550/README.md)
 
 ## SystemRDL과 노트
 

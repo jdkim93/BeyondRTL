@@ -83,7 +83,8 @@ mod tests {
     #[test]
     fn nested_notes_are_owned_by_each_uart_path_after_reload_and_undo() {
         use crate::notes::Part;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550/siliconworks");
         let mut e = Editor::with_project(Project::load(&dir).unwrap());
         fn descend(e: &mut Editor, path: &[&str]) {
             for name in path {
@@ -133,7 +134,8 @@ mod tests {
     }
     #[test]
     fn full_uart_both_instance_paths_render_down_to_shared_ram() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550/siliconworks");
         let root = Project::load(&dir).unwrap();
         let mut editor = Editor::with_project(root.clone());
         let ctx = Context::default();

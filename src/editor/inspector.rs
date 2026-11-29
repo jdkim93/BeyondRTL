@@ -614,7 +614,8 @@ mod tests {
     use super::*;
     #[test]
     fn regs_input_notes_complete_local_modules_and_keep_panel_width() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550/siliconworks");
         let mut editor = Editor::with_project(Project::load(&dir).unwrap());
         let regs = *editor
             .project

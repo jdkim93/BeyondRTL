@@ -346,7 +346,8 @@ mod tests {
 
     #[test]
     fn module_name_selects_then_opens_and_disclosure_only_expands() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550/siliconworks");
         let mut editor = Editor::with_project(Project::load(&dir).unwrap());
         let ctx = Context::default();
         let frame = |e: &mut Editor, time, events| {
@@ -467,7 +468,8 @@ mod tests {
     }
     #[test]
     fn uart_tree_expansion_filters_and_drawing_navigation() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/view");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples/uart16550/siliconworks");
         let mut e = Editor::with_project(Project::load(&dir).unwrap());
         let rows = e.tree_rows("");
         assert_eq!(

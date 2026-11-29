@@ -5,4 +5,4 @@ delete t:$print
 memory
 opt
 check -assert
-write_json examples/uart16550/netlist.json
+write_json target/uart16550-netlist.json

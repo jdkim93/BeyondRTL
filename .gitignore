@@ -2,8 +2,9 @@
 /target/
 /dist/
 
-# Upstream Verilog source checkouts (prebuilt diagrams are tracked)
+# Keep the complete UART16550 review example in Git
 /examples/*/rtl/
+!/examples/uart16550/rtl/
 
 # Local editor and agent state
 /.vscode/
