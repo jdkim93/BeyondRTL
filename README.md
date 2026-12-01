@@ -12,7 +12,51 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 4. **Reuse definition**으로 같은 정의의 인스턴스를 추가한다. 인스턴스 이름과 위치는 독립적이고, 포트는 정의를 공유하고 노트는 각 인스턴스에서 편집한다.
 5. **Save** 또는 **Ctrl+S**로 현재 프로젝트에 저장한다. **Open Project**에서 같은 폴더를 선택하면 다시 열린다. 캔버스 빈 곳을 클릭한 뒤 **View → Properties panel**에서 프로젝트 이름을 바꿀 수 있다.
 
+## HSR 요구사항과 검증 노트
+
+도면에서 **9** 또는 **Place → HSR**을 선택하고 빈 곳을 클릭한다. 블록을 선택하면 Properties에서 제목과 Requirements를 편집할 수 있다. **+ Criterion**으로 판정 기준을 추가하고, 각 기준에 확인 내용과 Verification note를 첨부한다. **Satisfied**는 사용자가 직접 체크한다. 첨부한 노트를 클릭하면 원본 노트가 열린다. 원본을 삭제하면 기존 링크에 누락 표시가 남는다.
+
+**Link module or port…**로 현재 도면의 모듈이나 포트를 연결하면 점선으로 관계가 표시된다. 관련 포트 옆 **From / To**로 Trace를 연다. **Ctrl+P**에서 HSR 제목, 요구사항, 판정 기준과 확인 내용을 검색할 수 있다.
+
+## 설계 전체 검색
+
+상단 돋보기 또는 **Ctrl+P**로 인스턴스·모듈 정의명, 로직, 포트·신호, 와이어 그룹, 레지스터·필드, 기능·검증 노트의 제목과 본문을 검색한다. 결과에는 인스턴스 경로가 함께 표시된다. 위·아래 키로 고른 뒤 Enter를 누르거나 결과를 클릭하면 해당 위치로 이동한다. Esc로 닫으면 원래 화면을 유지한다. 모듈 결과는 부모 도면에서 블록을 선택하고, 노트 결과는 Properties에서 해당 노트를 연다. 포트나 레지스터·필드를 우클릭하고 **Find referencing notes**를 선택하면 그 항목을 직접 참조한 노트만 조회한다.
+
+## Copilot 및 읽기 전용 CLI
+
+프로젝트 루트를 VS Code에서 열면 `.github/copilot-instructions.md`가 설계 탐색의 시작점이 된다. `.github/instructions/`에는 설계 JSON, RTL, SystemRDL용 경로별 지침이 있다. 새 프로젝트 생성·Save As·기존 프로젝트 열기에서 누락된 파일만 추가한다. 사용자 RTL 규칙은 `rtl.instructions.md`에 작성한다.
+
+PowerShell에서 아래의 실행 파일 경로를 실제 위치로 바꾼다. 인자에는 프로젝트 폴더를 지정하고, 출력의 경로 또는 ID 키를 다음 조회에 사용한다. 모든 조회는 디스크에 저장된 설계에서 실행된다.
+
+```powershell
+$sw = 'C:/tools/SiliconWorks.exe'
+& $sw validate . | Out-String
+& $sw validate './draft.json' | Out-String
+& $sw inspect . | Out-String
+& $sw inspect . 'uart_top/regs' | Out-String
+& $sw connections . 'uart_top/$inputs.wb_clk_i' | Out-String
+& $sw trace . 'FROM_PORT' 'TO_PORT' | Out-String
+```
+
+**File → Validate Design…**은 저장 전 편집을 포함해 설계를 검사한다. CLI의 `validate`는 프로젝트 폴더 또는 임의의 설계 JSON 파일을 읽고, 오류를 `errors`, 미연결 포트나 빈 Logic Block을 `incomplete`에 기록한다. 구조 오류나 읽기 실패는 종료 코드 1, 정상 설계와 미완성 항목만 있는 설계는 0을 반환한다.
+
+외부 파일은 약 1초 간격으로 확인한다. 연속 두 번 같은 내용이 관측되고 유효한 설계 변경이 있으면 로컬 편집이 없을 때 자동 반영한다. 공백·들여쓰기만 바뀌면 도면을 유지한다. JSON 작성이 끝나지 않았거나 검증에 실패하면 마지막 정상 도면을 유지한다. 양쪽에 변경이 있으면 **Save local copy…**로 로컬 작업을 다른 프로젝트에 보관하거나 **Reload disk version**으로 외부 버전을 채택한다. 일반 저장은 처음 읽은 디스크 버전과 일치할 때만 진행한다.
+
+## Trace와 가상 로직 블록
+
+도면에서 포트를 우클릭해 **Trace from this port** 또는 **Trace to this port**를 선택한다. Trace 탭에서 전체 인스턴스 경로와 포트 이름으로 검색할 수도 있다. From만 지정하면 도달 가능한 포트 목록이 나타난다. To부터 지정하면 From을 고를 때까지 기다린다. 두 포트를 지정하면 둘 사이의 경로가 표시된다. **Export .txt**로 현재 조회의 전체 포트와 경로를 저장한다.
+
+계층 박스에서 블록 본체를 한 번 클릭하면 모든 포트의 이웃이 펼쳐진다. 포트에 붙은 짧은 선을 더블클릭하면 해당 쪽만 펼쳐진다. 안쪽 선은 내부 로직, 바깥쪽 선은 외부 연결을 보여준다. 청록색은 추적 경로, 회색은 추가로 펼친 이웃, 주황색 점선은 내부 미완성으로 포함한 출력이다. 입력에서 출발한 가지 하나라도 내부에서 끊기면 그 입력이 해당 블록의 모든 출력에 영향을 줄 수 있다고 본다.
+
+`3`을 누르고 도면을 클릭하면 그 자리에 빈 Logic Block이 생긴다. **Place → Group existing logic…**에서는 같은 도면의 Combi·Sequential 로직을 골라 묶는다. 외부로 이어지는 기존 배선에는 경계 포트가 생긴다. 처음부터 설계할 때는 Properties에서 포트와 노트를 작성하고, **Edit members**로 내부 로직을 지정한 뒤 **Internal port bindings**에서 각 경계 포트와 내부 포트를 연결한다. 하이라키뷰와 도면에는 그룹 이름 앞에 `$`가 표시된다. Properties에서는 이름만 입력한다. 그룹을 더블클릭하면 같은 도면에서 경계 안에 멤버와 배선이 펼쳐진다. 하이라키뷰의 Logic 및 FF 필터로 멤버 표시를 조절한다.
+
 ## 작업 환경
+
+도면에서는 툴바 순서대로 `1` 선택, `2` 모듈, `3` Logic Block, `4` 조합 로직, `5` 순차 로직, `6` 포트, `7` 와이어, `8` Signal Group을 사용한다. 신호선을 선택하고 `C`를 누르면 최근 사용 색상이 포함된 팔레트가 열린다.
+
+일반 탐색에서 `F2`는 선택한 모듈 내부, `F3`은 레지스터 뷰를 연다. `F1`은 레지스터 뷰에서는 현재 도면으로 돌아가고, 도면에서는 상위 모듈로 한 단계 올라간다.
+
+노트를 선택하거나 편집하는 동안 `F1`은 현재 도면, `F2`는 해당 모듈의 내부 도면, `F3`은 레지스터 뷰에서 참조를 고른다. 고른 참조는 본문의 커서 위치에 들어가며, 선택한 텍스트가 있으면 그 범위를 대체한다. `Esc`로 선택을 취소하고 본문으로 돌아간다.
 
 **View → Canvas theme**에서 밝은 Porcelain 또는 어두운 Midnight를 고른다. 선택은 Windows 사용자별로 저장되어 다음 실행에도 적용된다. **Drawing grid**와 **Use ruled grid**에서 격자의 표시 여부와 형태를 바꿀 수 있다.
 
@@ -35,7 +79,11 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 
 **File → Import RTL Folder**는 현재 프로젝트의 `rtl/`에서 폴더 선택 창을 연다. 외부 폴더도 선택할 수 있다. 하위 폴더의 Verilog와 SystemVerilog 소스를 함께 읽고 헤더를 포함 경로에 추가한다. 전개 후 표시할 모듈을 선택하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
 
-리뷰 중 **Compare with original project**에서 모듈별 블록·포트·배선 차이를 확인한다. 추가할 블록과 배선은 **Apply**로 하나씩 원래 프로젝트에 반영한다. 새 블록에 연결된 배선은 블록을 먼저 추가한다. 기존 입력의 드라이버 변경, 삭제, 이름·폭 변경은 직접 확인하고 편집한다. **Return to original project**로 돌아가 **Save**해야 디스크에 반영된다. 리뷰 자체를 보관하려면 **Save As Project**를 사용한다.
+**Compare with original project**를 열면 현재 설계와 처음 가져온 RTL 구조를 비교한다. 항목을 선택하고 **Preview RTL changes**에서 추가·삭제·폭 축소·배선 교체의 영향과 관련 노트를 확인한 후 **Apply**한다. 새 블록과 그 배선은 함께 선택할 수 있다. **Keep project**는 현재 설계를 유지한 결정을 기록한다. **Decide later**는 검토 기준을 변경하지 않는다. 이름만으로 대응이 모호한 항목은 직접 확인한다.
+
+검토 기준은 프로젝트 JSON의 `rtlReview`에 원본 경로·선택한 모듈별로 저장된다. **Record matching items**는 일치하는 항목의 기준만 기록한다. 반영·유지 결정 때도 일치 항목의 기준이 함께 갱신된다. 이미 유지하기로 한 차이는 **Include reviewed**로 다시 볼 수 있다. 프로젝트나 RTL 값이 달라지면 다시 검토 대상으로 나타난다. 비교 창의 Undo/Redo는 원래 프로젝트의 결정을 되돌리거나 재적용한다. **Return to original project → Save**로 디스크에 기록한다.
+
+**Follow-ups** 버튼은 변경으로 확인이 필요한 노트 수를 표시한다. 같은 노트에서 여러 참조가 바뀌어도 한 건으로 묶인다. 내용을 검토하면 **Mark reviewed**, 대상이 사라졌다면 **Open note → Replace reference** 또는 **Unlink**를 사용한다. Unlink는 표시 이름을 일반 텍스트로 남긴다. 작업이 남아 있어도 저장할 수 있다.
 
 이 PC의 전용 Yosys 위치는 `%LOCALAPPDATA%/SiliconWorks/tools/yosys/Scripts/yowasp-yosys.exe`다. 다른 PC에서는 PATH의 `yosys` 또는 `yowasp-yosys`를 사용하거나, 환경 변수 `SILICONWORKS_YOSYS`를 실행 파일 경로로 지정한다. 저장된 프로젝트와 넷리스트를 열 때는 Yosys 설치가 필요 없다.
 
@@ -43,7 +91,11 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 
 ## SystemRDL과 노트
 
-**File → Import SystemRDL**에서 최상위 주소 맵을 정의하는 `.rdl` 파일을 선택한다. 기능 노트와 검증 노트에서 `regs.` 또는 `fields.`를 입력하고 Tab으로 가져온 항목을 선택한다. 예를 들어 `fields.fctrl.ctrl.enable` 링크를 누르면 주소, 비트 범위, SW 접근 속성이 표시된다. 같은 경로의 원본을 다시 가져오면 같은 종류·계층 이름의 참조가 유지된다. 삭제된 항목은 노트에서 **Missing from RDL**로 표시된다. **Save**하면 다른 컴퓨터에서도 원본이나 컴파일러 없이 저장한 정보를 사용할 수 있다.
+**File → Import SystemRDL**에서 최상위 주소 맵을 정의하는 `.rdl` 파일을 선택한다. 가져오기 미리보기에서 해당 맵의 변경 전후 값과 영향을 받는 노트를 확인하고 **Apply**하면 맵과 작업함이 함께 갱신된다. 취소하면 기존 상태가 유지된다. 기능 노트와 검증 노트에서 `regs.` 또는 `fields.`를 입력하고 Tab으로 가져온 항목을 선택한다. 예를 들어 `fields.fctrl.ctrl.enable` 링크를 누르면 주소, 비트 범위, SW 접근 속성이 표시된다. 같은 경로의 원본을 다시 가져오면 같은 종류·계층 이름의 참조가 유지된다. 삭제된 항목은 노트에서 **Missing from RDL**로 표시된다. **Save**하면 다른 컴퓨터에서도 원본이나 컴파일러 없이 저장한 정보를 사용할 수 있다.
+
+**Registers** 탭에서 맵을 고르고 이름·필드명·16진 주소로 검색한다. 같은 주소의 읽기·쓰기 레지스터는 개별 행으로 표시된다. 행을 누르면 비트 배치와 필드 목록이 열리고, 오른쪽 **Properties**에서 선택 항목의 속성과 **Referenced by** 노트를 확인한다. 설명과 리셋값은 RDL에서 제공하는 경우 표시한다. 이전 프로젝트도 그대로 열리며 같은 원본을 다시 가져오면 새 속성이 채워진다.
+
+노트 안의 레지스터·필드 참조를 누르면 해당 맵과 비트로 이동한다. **← Diagram**으로 읽던 도면으로 돌아가고, **Referenced by**에서 다른 노트를 선택하면 그 인스턴스와 노트가 열린다. 노트 편집 중 **Pick from registers**로 들어가면 선택한 필드가 커서 위치에 삽입된다. 레지스터 전체를 삽입하려면 행을 선택하고 **Insert in note**를 누른다.
 
 RDL을 새로 가져올 컴퓨터에는 Python과 `systemrdl-compiler`가 필요하다. 예를 들어 PowerShell에서 다음처럼 설치한다.
 

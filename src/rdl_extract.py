@@ -23,6 +23,15 @@ def read_catalog(filename):
                        msb=node.msb, lsb=node.lsb, access=node.get_property("sw").name)
         else:
             continue
+        description = node.get_property("desc")
+        if description:
+            row["description"] = description
+        if isinstance(node, FieldNode):
+            reset = node.get_property("reset")
+            if isinstance(reset, int):
+                row["reset"] = hex(reset)
+            elif reset is not None and hasattr(reset, "get_path"):
+                row["reset"] = reset.get_path()
         rows.append(dict(row, path=node.get_path()))
     return rows
 

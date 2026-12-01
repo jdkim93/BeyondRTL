@@ -37,13 +37,14 @@ impl Editor {
             dialog
         }
     }
-    pub(super) fn begin_review(&mut self, project: Project) {
+    pub(super) fn begin_review(&mut self, project: Project) -> bool {
         self.rtl = None;
         self.return_to_root();
         if self.review_source.is_some() && !self.discard() {
-            return;
+            return false;
         }
-        let review = Self::with_project(project);
+        let mut review = Self::with_project(project.clone());
+        review.import_review.imported = Some(Box::new(project));
         let mut previous = std::mem::replace(self, review);
         self.theme = previous.theme;
         self.grid = previous.grid;
@@ -56,6 +57,7 @@ impl Editor {
         );
         self.navigation = Some(Navigate::Fit);
         self.message = "RTL review · Save As Project to keep a separate copy".into();
+        true
     }
     pub(super) fn save_project(&mut self, as_new: bool) {
         self.return_to_root();
@@ -74,19 +76,51 @@ impl Editor {
                 source.file = rdl::source_path(&dir, &source.file);
             }
         }
+        for (key, records) in std::mem::take(&mut saved.rtl_review) {
+            let normalized = serde_json::from_str::<(PathBuf, String)>(&key)
+                .ok()
+                .filter(|(path, _)| path.is_absolute())
+                .map(|(path, module)| {
+                    serde_json::to_string(&(rdl::source_path(&dir, &path), module)).unwrap()
+                })
+                .unwrap_or(key);
+            if saved.rtl_review.insert(normalized, records).is_some() {
+                self.message = "Two review sources resolve to the same location".into();
+                return;
+            }
+        }
         let result = if new {
-            project_files::create(&dir, &saved)
+            project_files::create(&dir, &saved).and_then(|_| {
+                serde_json::to_vec_pretty(&saved)
+                    .map(|b| {
+                        (
+                            crate::disk::Watch::new(
+                                project_files::data_dir(&dir).join("project.json"),
+                                b.into(),
+                            ),
+                            None,
+                        )
+                    })
+                    .map_err(|e| e.to_string())
+            })
+        } else if let Some(d) = self.disk.as_ref() {
+            crate::disk::save(&d.path, &d.baseline, &saved)
+                .map(|(bytes, backup)| (crate::disk::Watch::new(d.path.clone(), bytes), backup))
         } else {
-            project_files::save(&dir, &saved)
+            Err("No disk baseline. Use Save As Project.".into())
         };
         match result {
-            Ok(()) => {
+            Ok((watch, backup)) => {
+                self.disk = Some(watch);
                 self.directory = Some(dir);
                 self.project = saved;
                 self.history.current = self.project.clone();
                 self.history.saved = self.project.clone();
                 self.dirty = false;
-                self.message = "Project saved".into()
+                self.message = backup.map_or_else(
+                    || "Project saved".into(),
+                    |p| format!("Concurrent external version preserved at {}", p.display()),
+                );
             }
             Err(e) => self.message = e,
         }
@@ -107,7 +141,16 @@ impl Editor {
             project.name = name.to_string_lossy().into_owned();
         }
         match project_files::create(&dir, &project) {
-            Ok(()) => self.reset(project, Some(dir)),
+            Ok(()) => {
+                let bytes =
+                    serde_json::to_vec_pretty(&project).expect("project already serialized");
+                let watch = crate::disk::Watch::new(
+                    project_files::data_dir(&dir).join("project.json"),
+                    bytes.into(),
+                );
+                self.reset(project, Some(dir));
+                self.disk = Some(watch);
+            }
             Err(e) => self.message = e,
         }
     }
@@ -149,34 +192,49 @@ impl Editor {
             .directory
             .as_ref()
             .map_or_else(|| file.clone(), |dir| rdl::source_path(dir, &file));
-        let count = rows.len();
-        match self.project.rdl.update(source, rows) {
-            Ok(()) => {
-                self.history.record(&self.project, false);
-                self.dirty = self.project != self.history.saved;
-                self.message =
-                    format!("Imported {count} registers and fields · Save to keep changes");
-            }
+        match super::import_review::rdl_plan(&self.project, source, rows) {
+            Ok(Some(plan)) => self.stage_plan(plan, false),
+            Ok(None) => self.message = "Register map is up to date".into(),
             Err(e) => self.message = e,
         }
     }
-    pub(super) fn rdl_details(&mut self, ctx: &Context) {
-        let Some(id) = self.rdl_detail else { return };
-        let Some((source, item)) = self.project.rdl.lookup(id) else {
-            self.rdl_detail = None;
+    pub(super) fn diagnostics_window(&mut self, ctx: &Context) {
+        let Some(report) = &self.diagnostics else {
             return;
         };
         let mut open = true;
-        Window::new("SystemRDL reference")
+        let mut rerun = false;
+        Window::new("Design diagnostics")
             .open(&mut open)
             .resizable(true)
             .show(ctx, |ui| {
-                ui.strong(&item.path);
-                ui.label(item.detail());
-                ui.weak(source.file.display().to_string());
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "{} errors · {} incomplete",
+                        report.errors.len(),
+                        report.incomplete.len()
+                    ));
+                    rerun = ui.button("Run again").clicked();
+                });
+                ScrollArea::vertical().max_height(450.).show(ui, |ui| {
+                    for (label, items) in [
+                        ("Error", &report.errors),
+                        ("Incomplete", &report.incomplete),
+                    ] {
+                        for item in items {
+                            ui.label(format!(
+                                "{label} · {} · {}",
+                                item.instance_path, item.message
+                            ));
+                            ui.weak(&item.field);
+                        }
+                    }
+                });
             });
         if !open {
-            self.rdl_detail = None;
+            self.diagnostics = None
+        } else if rerun {
+            self.diagnostics = Some(crate::diagnostics::design(&self.design_snapshot()));
         }
     }
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {
@@ -203,6 +261,7 @@ impl Editor {
                 .pick_folder()
             {
                 self.return_to_root();
+                self.remember_import_path(&dir);
                 self.message = "Reading RTL with Yosys…".into();
                 self.import_job = Some(std::thread::spawn(move || {
                     crate::rtl::Netlist::folder(&dir)
@@ -219,6 +278,7 @@ impl Editor {
                 match crate::rtl::Netlist::read(&path) {
                     Ok(n) => {
                         self.return_to_root();
+                        self.remember_import_path(&path);
                         self.rtl = Some(n)
                     }
                     Err(e) => self.message = e,
@@ -236,6 +296,10 @@ impl Editor {
             self.import_rdl();
         }
         ui.separator();
+        if ui.button("Validate Design…").clicked() {
+            ui.close_menu();
+            self.diagnostics = Some(crate::diagnostics::design(&self.design_snapshot()));
+        }
         if ui.button("Save     Ctrl+S").clicked() {
             ui.close_menu();
             self.save()
@@ -250,10 +314,7 @@ impl Editor {
                 ui.close_menu();
                 self.return_to_root();
                 self.compare_open = true;
-                self.changes = crate::rtl_changes::compare(
-                    &self.review_source.as_ref().unwrap().project,
-                    &self.project,
-                );
+                self.refresh_comparison();
             }
             if ui.button("Return to original project").clicked() {
                 ui.close_menu();
@@ -263,56 +324,6 @@ impl Editor {
                 }
             }
         }
-    }
-    pub(super) fn review_comparison(&mut self, ctx: &Context) {
-        if !self.compare_open {
-            return;
-        }
-        let Some(source) = self.review_source.as_mut() else {
-            return;
-        };
-        let mut open = true;
-        Window::new("Compare RTL review with original project")
-            .open(&mut open)
-            .resizable(true)
-            .show(ctx, |ui| {
-                let changes = &self.changes;
-                let mut applied = false;
-                ui.label(format!(
-                    "{} → {}   ·   {} differences",
-                    self.project.name,
-                    source.project.name,
-                    changes.len()
-                ));
-                ScrollArea::vertical().max_height(400.).show_rows(
-                    ui,
-                    20.,
-                    changes.len(),
-                    |ui, range| {
-                        for change in &changes[range] {
-                            ui.horizontal(|ui| {
-                                if change.can_apply() && ui.small_button("Apply").clicked() {
-                                    match change.apply(&mut source.project, &self.project) {
-                                        Ok(()) => {
-                                            source.history.record(&source.project, false);
-                                            source.dirty = true;
-                                            applied = true;
-                                            self.message =
-                                                "Applied to the original project in memory".into();
-                                        }
-                                        Err(e) => self.message = e,
-                                    }
-                                }
-                                ui.label(change.label());
-                            });
-                        }
-                    },
-                );
-                if applied {
-                    self.changes = crate::rtl_changes::compare(&source.project, &self.project);
-                }
-            });
-        self.compare_open = open;
     }
 }
 

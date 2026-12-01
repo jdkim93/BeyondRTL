@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub type NoteTree = BTreeMap<Id, Notes>;
 #[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Notes {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hsr: crate::hsr::Blocks,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde(alias = "function", deserialize_with = "read_functions")]
     pub functions: Vec<NoteEntry>,
@@ -18,6 +20,10 @@ pub struct Notes {
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NoteEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followups: Vec<crate::followup::Issue>,
     pub title: String,
     pub body: Vec<Part>,
 }
@@ -39,9 +45,22 @@ impl Notes {
     }
 }
 
+impl NoteEntry {
+    pub fn verification_id(&mut self) -> Result<&str, String> {
+        if self.note_id.is_none() {
+            let mut random = [0u8; 16];
+            getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+            self.note_id = Some(format!("{:032x}", u128::from_le_bytes(random)));
+        }
+        Ok(self.note_id.as_deref().unwrap())
+    }
+}
+
 impl From<Vec<Part>> for NoteEntry {
     fn from(body: Vec<Part>) -> Self {
         Self {
+            note_id: None,
+            followups: vec![],
             title: String::new(),
             body,
         }
@@ -83,6 +102,16 @@ fn read_checks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<NoteEntry>,
     {
         return Err(serde::de::Error::custom(
             "Verification notes may only reference implemented items",
+        ));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    if entries
+        .iter()
+        .filter_map(|e| e.note_id.as_ref())
+        .any(|id| id.is_empty() || !ids.insert(id))
+    {
+        return Err(serde::de::Error::custom(
+            "Verification note IDs must be nonempty and unique within an occurrence",
         ));
     }
     Ok(entries)
@@ -291,7 +320,10 @@ pub fn edit(parts: &mut Vec<Part>, syms: &[Symbol], old: &str, new: &str) {
         Part::Text(new[prefix..new.len() - suffix].into()),
     );
 }
-pub fn put(tree: &mut NoteTree, id: Id, note: Notes) {
+pub fn put(tree: &mut NoteTree, id: Id, mut note: Notes) {
+    for e in note.functions.iter_mut().chain(&mut note.checks) {
+        e.prune_followups();
+    }
     if note == Notes::default() {
         tree.remove(&id);
     } else {
@@ -526,6 +558,8 @@ mod tests {
         ));
         notes.functions[0].title = "First".into();
         notes.functions.push(NoteEntry {
+            note_id: None,
+            followups: vec![],
             title: "Second".into(),
             body: vec![],
         });

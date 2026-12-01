@@ -5,6 +5,7 @@ pub enum Icon {
     Cursor,
     Chip,
     Gate,
+    LogicBlock,
     Register,
     Port,
     Wire,
@@ -23,7 +24,7 @@ impl Icon {
     pub fn color(self) -> Color32 {
         match self {
             Self::Chip | Self::Folder | Self::Sheet => Color32::from_rgb(231, 186, 110),
-            Self::Gate | Self::Wire => Color32::from_rgb(120, 198, 216),
+            Self::LogicBlock | Self::Gate | Self::Wire => Color32::from_rgb(120, 198, 216),
             Self::Register | Self::Bundle => Color32::from_rgb(181, 165, 227),
             Self::Port => Color32::from_rgb(156, 207, 151),
             _ => Color32::from_rgb(200, 211, 222),
@@ -67,6 +68,12 @@ impl Icon {
                     line(&[(t, 2.), (t, 6.)]);
                     line(&[(t, 18.), (t, 22.)]);
                 }
+            }
+            Self::LogicBlock => {
+                box_at(2., 4., 22., 20.);
+                box_at(5., 8., 10., 15.);
+                line(&[(10., 11.), (14., 11.)]);
+                box_at(14., 8., 19., 15.);
             }
             Self::Gate => {
                 line(&[(2., 8.), (6., 8.)]);

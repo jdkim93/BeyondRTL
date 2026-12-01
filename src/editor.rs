@@ -1,10 +1,19 @@
+mod external;
 mod hierarchy;
 mod hierarchy_tree;
+mod hover;
+mod hsr;
+mod import_review;
 mod inspector;
 mod inspector_style;
+mod logic;
 mod note_pick;
 mod note_view;
 mod projects;
+mod registers;
+mod search;
+mod shortcuts;
+mod trace_view;
 mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
@@ -26,24 +35,28 @@ const ROW: f32 = 24.;
 enum Tool {
     Select,
     Place(Kind),
+    LogicBlock,
+    Hsr,
     Port,
     Wire,
     Group,
 }
-const TOOLS: [(Tool, Icon, &str); 7] = [
+const TOOLS: [(Tool, Icon, &str); 9] = [
     (Tool::Select, Icon::Cursor, "Select"),
     (Tool::Place(Kind::Module), Icon::Chip, "Module"),
+    (Tool::LogicBlock, Icon::LogicBlock, "Logic Block"),
     (Tool::Place(Kind::Combi), Icon::Gate, "Combi"),
     (Tool::Place(Kind::Sequential), Icon::Register, "Sequential"),
     (Tool::Port, Icon::Port, "Port"),
     (Tool::Wire, Icon::Wire, "Connect"),
-    (Tool::Group, Icon::Bundle, "Group"),
+    (Tool::Group, Icon::Bundle, "Signal Group"),
+    (Tool::Hsr, Icon::Sheet, "HSR"),
 ];
 impl Tool {
     fn hint(self) -> &'static str {
         match self {
             Self::Select => "Drag blocks to move  ·  Middle-drag to pan",
-            Self::Place(_) => "Click the canvas to place a block",
+            Self::Hsr | Self::LogicBlock | Self::Place(_) => "Click the canvas to place a block",
             Self::Port => "Click the left side of a block for input, right side for output",
             Self::Group => "Click the first block, then the second block",
             Self::Wire => "Click an output and an input to connect them",
@@ -57,6 +70,7 @@ enum Line {
 }
 #[derive(Clone, Copy)]
 enum Navigate {
+    Hsr(Id),
     Fit,
     Instance(Id),
     Reveal(Id),
@@ -106,6 +120,11 @@ impl History {
 }
 
 pub struct Editor {
+    hsr_selection: Option<Id>,
+    hsr_filter: String,
+    trace_view: trace_view::TraceView,
+    logic_dialog: logic::LogicDialog,
+    menu_open: bool,
     note_pick: Option<note_pick::Pick>,
     note_view: Option<note_view::NoteView>,
     descend: Option<(Id, Option<End>)>,
@@ -120,9 +139,12 @@ pub struct Editor {
     properties: bool,
     rtl: Option<crate::rtl::Netlist>,
     rdl_job: Option<projects::RdlJob>,
-    rdl_detail: Option<Id>,
+    registers: registers::RegisterView,
+    scroll_note: bool,
     changes: Vec<crate::rtl_changes::Change>,
     compare_open: bool,
+    import_review: import_review::State,
+    inbox_open: bool,
     review_source: Option<Box<Editor>>,
     import_job: Option<std::thread::JoinHandle<Result<crate::rtl::Netlist, String>>>,
     properties_manual: bool,
@@ -131,6 +153,9 @@ pub struct Editor {
     index: ConnectionIndex,
     lanes: crate::canvas::Lanes,
     project: Project,
+    search: search::Search,
+    diagnostics: Option<crate::diagnostics::Report>,
+    disk: Option<crate::disk::Watch>,
     directory: Option<PathBuf>,
     selected: Option<Id>,
     tool: Tool,
@@ -167,6 +192,7 @@ impl Editor {
         cc.egui_ctx.set_fonts(fonts);
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = Visuals::dark();
+        style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
         style.visuals.panel_fill = SURFACE;
         style.visuals.selection.bg_fill = BLUE;
         style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(56, 61, 67);
@@ -194,6 +220,9 @@ impl Editor {
         let selected = project.instances.keys().next().copied();
         Self {
             tree: Default::default(),
+            trace_view: Default::default(),
+            logic_dialog: Default::default(),
+            menu_open: false,
             note_pick: None,
             note_view: None,
             descend: None,
@@ -207,9 +236,12 @@ impl Editor {
             properties: false,
             rtl: None,
             rdl_job: None,
-            rdl_detail: None,
+            registers: Default::default(),
+            scroll_note: false,
             changes: Vec::new(),
             compare_open: false,
+            import_review: Default::default(),
+            inbox_open: false,
             review_source: None,
             import_job: None,
             properties_manual: false,
@@ -226,6 +258,11 @@ impl Editor {
             member_reverse: false,
             member_width: 1,
             project,
+            search: Default::default(),
+            hsr_selection: None,
+            hsr_filter: String::new(),
+            diagnostics: None,
+            disk: None,
             directory: None,
             selected,
             tool: Tool::Select,
@@ -278,10 +315,8 @@ impl Editor {
         }
     }
     pub fn open_project(&mut self, dir: PathBuf) {
-        match crate::project_files::load(&dir) {
-            Ok(p) if self.discard_workspace() => self.reset(p, Some(dir)),
-            Ok(_) => {}
-            Err(e) => self.message = e,
+        if let Err(e) = self.open_disk(dir) {
+            self.message = e;
         }
     }
     fn import_dialog(&mut self, ctx: &Context) {
@@ -301,7 +336,12 @@ impl Editor {
             });
         if let Some(key) = choice {
             match netlist.project(&key) {
-                Ok(project) => self.begin_review(project),
+                Ok(project) => {
+                    let path = self.import_review.pending_source.take().unwrap_or_default();
+                    if self.begin_review(project) {
+                        self.import_review.source = serde_json::to_string(&(path, key)).unwrap();
+                    }
+                }
                 Err(e) => {
                     self.message = e;
                     self.rtl = None;
@@ -322,6 +362,7 @@ impl Editor {
         self.message.clear()
     }
     fn header(&mut self, ctx: &Context) {
+        self.menu_open = false;
         TopBottomPanel::top("commands")
             .frame(
                 Frame::NONE
@@ -336,13 +377,21 @@ impl Editor {
                         ui.label("RTL review");
                     }
                     ui.separator();
+                    if Icon::Search
+                        .button(ui, "Search design (Ctrl+P)", self.search.open, true)
+                        .clicked()
+                    {
+                        self.start_search(None);
+                    }
                     ui.menu_button("File", |ui| {
+                        self.menu_open = true;
                         self.project_menu(ui);
                     });
                     ui.menu_button("Edit", |ui| {
+                        self.menu_open = true;
                         if ui
                             .add_enabled(
-                                !self.history.undo.is_empty(),
+                                !self.command_history().undo.is_empty(),
                                 Button::new("Undo     Ctrl+Z"),
                             )
                             .clicked()
@@ -352,7 +401,7 @@ impl Editor {
                         }
                         if ui
                             .add_enabled(
-                                !self.history.redo.is_empty(),
+                                !self.command_history().redo.is_empty(),
                                 Button::new("Redo     Ctrl+Y"),
                             )
                             .clicked()
@@ -361,79 +410,89 @@ impl Editor {
                             ui.close_menu()
                         }
                     });
-                    ui.menu_button("View", |ui| {
-                        if ui
-                            .checkbox(&mut self.properties, "Properties panel")
-                            .changed()
-                        {
-                            self.properties_manual = true;
-                        }
-                        ui.menu_button("Canvas theme", |ui| {
-                            for (theme, name) in [
-                                (CanvasTheme::Porcelain, "Porcelain · Light"),
-                                (CanvasTheme::Midnight, "Midnight · Dark"),
-                            ] {
-                                if ui.radio(self.theme == theme, name).clicked() {
-                                    self.theme = theme;
-                                    let saved = CanvasTheme::settings_path()
-                                        .ok_or_else(|| "Settings directory unavailable".to_string())
-                                        .and_then(|path| {
-                                            theme.save(&path).map_err(|e| e.to_string())
-                                        });
-                                    if let Err(e) = saved {
-                                        self.message =
-                                            format!("Theme applied for this session. {e}");
+                    if !self.registers.open {
+                        ui.menu_button("View", |ui| {
+                            self.menu_open = true;
+                            if ui
+                                .checkbox(&mut self.properties, "Properties panel")
+                                .changed()
+                            {
+                                self.properties_manual = true;
+                            }
+                            ui.menu_button("Canvas theme", |ui| {
+                                for (theme, name) in [
+                                    (CanvasTheme::Porcelain, "Porcelain · Light"),
+                                    (CanvasTheme::Midnight, "Midnight · Dark"),
+                                ] {
+                                    if ui.radio(self.theme == theme, name).clicked() {
+                                        self.theme = theme;
+                                        let saved = CanvasTheme::settings_path()
+                                            .ok_or_else(|| {
+                                                "Settings directory unavailable".to_string()
+                                            })
+                                            .and_then(|path| {
+                                                theme.save(&path).map_err(|e| e.to_string())
+                                            });
+                                        if let Err(e) = saved {
+                                            self.message =
+                                                format!("Theme applied for this session. {e}");
+                                        }
+                                        ui.close_menu();
                                     }
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-                        if ui
-                            .add_enabled(
-                                !self.project.review.hidden_blocks.is_empty()
-                                    || !self.project.review.hidden_signals.is_empty(),
-                                Button::new("Show all hidden items"),
-                            )
-                            .clicked()
-                        {
-                            self.project.review.hidden_blocks.clear();
-                            self.project.review.hidden_signals.clear();
-                            self.dirty = true;
-                            self.history.record(&self.project, false);
-                            ui.close_menu();
-                        }
-                        ui.checkbox(&mut self.grid, "Drawing grid");
-                        ui.menu_button("Grid pattern", |ui| {
-                            for (pattern, name) in [
-                                (Grid::Dots, "Dots"),
-                                (Grid::Lines, "Lines"),
-                                (Grid::Crosses, "Crosses"),
-                            ] {
-                                if ui
-                                    .selectable_value(&mut self.grid_pattern, pattern, name)
-                                    .clicked()
-                                {
-                                    self.grid = true;
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-                        if ui.button("Fit drawing").clicked() {
-                            self.navigation = Some(Navigate::Fit);
-                            ui.close_menu()
-                        }
-                    });
-                    ui.menu_button("Place", |ui| {
-                        for (t, icon, name) in TOOLS.iter().skip(1) {
-                            ui.horizontal(|ui| {
-                                icon.mark(ui, 16.);
-                                if ui.selectable_label(self.tool == *t, *name).clicked() {
-                                    self.choose(*t);
-                                    ui.close_menu()
                                 }
                             });
-                        }
-                    });
+                            if ui
+                                .add_enabled(
+                                    !self.project.review.hidden_blocks.is_empty()
+                                        || !self.project.review.hidden_signals.is_empty(),
+                                    Button::new("Show all hidden items"),
+                                )
+                                .clicked()
+                            {
+                                self.project.review.hidden_blocks.clear();
+                                self.project.review.hidden_signals.clear();
+                                self.dirty = true;
+                                self.history.record(&self.project, false);
+                                ui.close_menu();
+                            }
+                            ui.checkbox(&mut self.grid, "Drawing grid");
+                            ui.menu_button("Grid pattern", |ui| {
+                                for (pattern, name) in [
+                                    (Grid::Dots, "Dots"),
+                                    (Grid::Lines, "Lines"),
+                                    (Grid::Crosses, "Crosses"),
+                                ] {
+                                    if ui
+                                        .selectable_value(&mut self.grid_pattern, pattern, name)
+                                        .clicked()
+                                    {
+                                        self.grid = true;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            if ui.button("Fit drawing").clicked() {
+                                self.navigation = Some(Navigate::Fit);
+                                ui.close_menu()
+                            }
+                        });
+                        ui.menu_button("Place", |ui| {
+                            self.menu_open = true;
+                            if ui.button("Group existing logic…").clicked() {
+                                self.edit_logic(None);
+                                ui.close_menu();
+                            }
+                            for (t, icon, name) in TOOLS.iter().skip(1) {
+                                ui.horizontal(|ui| {
+                                    icon.mark(ui, 16.);
+                                    if ui.selectable_label(self.tool == *t, *name).clicked() {
+                                        self.choose(*t);
+                                        ui.close_menu()
+                                    }
+                                });
+                            }
+                        });
+                    }
                     ui.separator();
                     ui.spacing_mut().item_spacing.x = 3.;
                     if Icon::Folder
@@ -449,16 +508,35 @@ impl Editor {
                         self.save()
                     }
                     if Icon::Undo
-                        .button(ui, "Undo (Ctrl+Z)", false, !self.history.undo.is_empty())
+                        .button(
+                            ui,
+                            "Undo (Ctrl+Z)",
+                            false,
+                            !self.command_history().undo.is_empty(),
+                        )
                         .clicked()
                     {
                         self.history_step(false)
                     }
                     if Icon::Redo
-                        .button(ui, "Redo (Ctrl+Y)", false, !self.history.redo.is_empty())
+                        .button(
+                            ui,
+                            "Redo (Ctrl+Y)",
+                            false,
+                            !self.command_history().redo.is_empty(),
+                        )
                         .clicked()
                     {
                         self.history_step(true)
+                    }
+                    if ui
+                        .button(format!("Follow-ups  {}", self.note_links(None).len()))
+                        .clicked()
+                    {
+                        self.inbox_open = true;
+                    }
+                    if self.registers.open {
+                        return;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if Icon::Properties
@@ -522,36 +600,63 @@ impl Editor {
             });
     }
     fn palette(&mut self, parent: &mut Ui, rect: Rect) {
-        let anchor = pos2(rect.center().x - 128., rect.top() + 12.);
+        let anchor = pos2(rect.center().x - 165., rect.top() + 12.);
         let mut palette = parent.new_child(
             UiBuilder::new()
                 .id_salt("palette")
-                .max_rect(Rect::from_min_size(anchor, vec2(256., 37.)))
+                .max_rect(Rect::from_min_size(anchor, vec2(330., 37.)))
                 .layout(Layout::top_down(Align::Min)),
         );
         let ui = &mut palette;
-        Frame::NONE
+        let panel = Frame::NONE
             .fill(CHROME)
             .corner_radius(5)
             .inner_margin(Margin::symmetric(6, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 3.;
-                    for (t, icon, name) in TOOLS {
+                    for (index, (t, icon, name)) in TOOLS.into_iter().enumerate() {
                         if t == Tool::Place(Kind::Module) || t == Tool::Wire {
                             ui.separator();
                         }
-                        if icon.button(ui, name, self.tool == t, true).clicked() {
+                        let response = icon.button(ui, name, self.tool == t, true);
+                        ui.painter().text(
+                            response.rect.right_bottom() - vec2(1., 0.),
+                            Align2::RIGHT_BOTTOM,
+                            (index + 1).to_string(),
+                            FontId::monospace(9.),
+                            Color32::LIGHT_GRAY,
+                        );
+                        if response.clicked() {
                             self.choose(t);
                         }
                     }
                 });
             });
+        parent.data_mut(|d| {
+            d.insert_temp(parent.id().with("tool_palette_bounds"), panel.response.rect)
+        });
+    }
+    fn command_history(&self) -> &History {
+        if self.compare_open {
+            if let Some(s) = &self.review_source {
+                return &s.history;
+            }
+        }
+        &self.history
     }
     fn history_step(&mut self, redo: bool) {
+        if self.compare_open {
+            if let Some(source) = self.review_source.as_mut() {
+                source.history_step(redo);
+                self.refresh_comparison();
+                return;
+            }
+        }
         self.note_pick = None;
         if let Some(p) = self.history.step(redo) {
             self.note_view = None;
+            self.trace_view.stale = true;
             self.project = p;
             self.dirty = self.project != self.history.saved;
             self.selected = self
@@ -739,13 +844,33 @@ impl Editor {
         let d = &self.project.definitions[&self.project.instances[&id].definition];
         let outputs = d.ports.iter().filter(|p| p.output).count();
         let rows = outputs.max(d.ports.len() - outputs).max(1);
-        Rect::from_min_size(
+        let mut r = Rect::from_min_size(
             pos2(x, y),
             vec2(d.diagram_width(), FIRST_PIN + 18. + ROW * (rows - 1) as f32),
-        )
+        );
+        if let Some(g) = self
+            .project
+            .logic_owner(id)
+            .and_then(|owner| self.project.logic_blocks.get(&owner))
+            .filter(|g| g.expanded)
+        {
+            r = r.translate(vec2(g.member_offset[0], g.member_offset[1]));
+        }
+        if let Some(g) = self.project.logic_blocks.get(&id).filter(|g| g.expanded) {
+            for m in &g.members {
+                r = r.union(self.block_rect(*m).expand2(vec2(36., 18.)));
+            }
+        }
+        r
     }
     fn navigate(&mut self, rect: Rect) {
         match self.navigation.take() {
+            Some(Navigate::Hsr(id)) => {
+                if let Some(b) = self.project.hsr.get(&id) {
+                    self.pan = rect.size() * 0.5
+                        - (vec2(b.position[0], b.position[1]) + vec2(117., 32.)) * self.zoom;
+                }
+            }
             Some(Navigate::Reveal(id))
                 if self.project.instances.contains_key(&id)
                     && rect.intersects(self.screen_block(id, rect.min + self.pan)) => {}
@@ -759,7 +884,7 @@ impl Editor {
                     .project
                     .instances
                     .keys()
-                    .fold(Rect::NOTHING, |r, id| r.union(self.block_rect(*id)));
+                    .fold(self.hsr_bounds(), |r, id| r.union(self.block_rect(*id)));
                 if bounds.is_positive() {
                     let size = bounds.expand(50.).size();
                     self.zoom = (rect.width() / size.x)
@@ -776,19 +901,19 @@ impl Editor {
         }
     }
     fn world_pin(&self, e: End) -> Pos2 {
-        let [x, y] = self.project.layout[&e.instance];
+        let bounds = self.block_rect(e.instance);
         let definition = &self.project.definitions[&self.project.instances[&e.instance].definition];
         let ports = &definition.ports;
         let row = ports.iter().position(|p| p.id == e.port).unwrap();
         let output = ports[row].output;
         let column_row = ports[..row].iter().filter(|p| p.output == output).count();
         pos2(
-            x + if output {
-                definition.diagram_width()
+            if output {
+                bounds.right()
             } else {
-                0.
+                bounds.left()
             },
-            y + FIRST_PIN + column_row as f32 * ROW,
+            bounds.top() + FIRST_PIN + column_row as f32 * ROW,
         )
     }
     fn pin(&self, e: End, origin: Pos2) -> Pos2 {
@@ -804,7 +929,9 @@ impl Editor {
         let mut nearest = None;
         let mut radius = 16.;
         for (&instance, block) in &self.project.instances {
-            if self.project.review.hidden_blocks.contains(&instance) {
+            if self.project.review.hidden_blocks.contains(&instance)
+                || self.project.folded_member(instance)
+            {
                 continue;
             }
             if !self
@@ -843,9 +970,16 @@ impl Editor {
         self.index.sync(&self.project.connections);
         let rect = ui.max_rect();
         let bg = ui.allocate_rect(rect, Sense::click_and_drag());
+        let palette_bounds = ui.data(|d| d.get_temp::<Rect>(ui.id().with("tool_palette_bounds")));
+        let over_canvas = ui.rect_contains_pointer(rect)
+            && (picking
+                || !ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .is_some_and(|p| palette_bounds.is_some_and(|r| r.contains(p))));
         let middle = PointerButton::Middle;
         if ui.input(|i| i.pointer.button_pressed(middle)) {
-            self.middle_panning = ui.rect_contains_pointer(rect);
+            self.middle_panning = over_canvas;
         } else if self.middle_panning {
             self.pan += ui.input(|i| i.pointer.delta());
         }
@@ -854,7 +988,7 @@ impl Editor {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         self.navigate(rect);
-        if let Some(cursor) = ui.ctx().pointer_hover_pos().filter(|p| rect.contains(*p)) {
+        if let Some(cursor) = ui.ctx().pointer_hover_pos().filter(|_| over_canvas) {
             let wheel = ui.input(|i| i.smooth_scroll_delta.y);
             if wheel != 0. {
                 let old = self.zoom;
@@ -888,7 +1022,7 @@ impl Editor {
             .project
             .instances
             .keys()
-            .fold(Rect::NOTHING, |r, id| r.union(self.block_rect(*id)));
+            .fold(self.hsr_bounds(), |r, id| r.union(self.block_rect(*id)));
         let sheet = if content.is_positive() {
             content.expand2(vec2(48., 86.))
         } else {
@@ -923,8 +1057,23 @@ impl Editor {
             FontId::proportional(14. * self.zoom),
             colors.text,
         );
+        for (&id, g) in &self.project.logic_blocks {
+            if g.expanded && !self.project.review.hidden_blocks.contains(&id) {
+                let r = self.screen_block(id, origin);
+                painter.rect(
+                    r,
+                    5.,
+                    colors.combi.1.gamma_multiply(0.24),
+                    Stroke::new(1., colors.combi.0),
+                    StrokeKind::Inside,
+                );
+            }
+        }
         let mut hits: Vec<(f32, Line)> = Vec::new();
-        let pointer = bg.interact_pointer_pos().or(ui.ctx().pointer_hover_pos());
+        let pointer = ui
+            .ctx()
+            .pointer_hover_pos()
+            .filter(|_| over_canvas && !self.middle_panning);
         // Keep the visible paths grouped by their actual driver. Crossings between
         // unrelated nets never participate in junction detection.
         let mut branches = std::collections::BTreeMap::<(Id, Id), Vec<Vec<Pos2>>>::new();
@@ -942,7 +1091,15 @@ impl Editor {
             self.project
                 .instances
                 .keys()
-                .filter(|id| !self.project.review.hidden_blocks.contains(id))
+                .filter(|id| {
+                    !self.project.review.hidden_blocks.contains(id)
+                        && !self.project.folded_member(**id)
+                        && !self
+                            .project
+                            .logic_blocks
+                            .get(id)
+                            .is_some_and(|g| g.expanded)
+                })
                 .map(|&id| (id, self.block_rect(id)))
                 .collect(),
         );
@@ -1025,10 +1182,9 @@ impl Editor {
             if count == 0 && self.project.connections.iter().any(|w| w.group == Some(id)) {
                 continue;
             }
-            if g.blocks
-                .iter()
-                .any(|id| self.project.review.hidden_blocks.contains(id))
-            {
+            if g.blocks.iter().any(|id| {
+                self.project.review.hidden_blocks.contains(id) || self.project.folded_member(*id)
+            }) {
                 continue;
             }
             if g.collapsed || count == 0 {
@@ -1069,18 +1225,61 @@ impl Editor {
             {
                 continue;
             }
-            let marked = self.line == Some(Line::Signal(w.from));
-            if !marked && w.group.is_some_and(|id| self.project.groups[&id].collapsed) {
+            let marked = self.line == Some(Line::Signal(w.from))
+                || w.group.is_some_and(|id| {
+                    self.line == Some(Line::Group(id)) && !self.project.groups[&id].collapsed
+                });
+            if !marked
+                && w.group.is_some_and(|id| {
+                    self.project.groups[&id].collapsed
+                        && !self.project.groups[&id]
+                            .blocks
+                            .iter()
+                            .any(|b| self.project.folded_member(*b))
+                })
+            {
                 continue;
             }
+            let Some((src, dst)) = self.project.display_wire(w) else {
+                continue;
+            };
             draw(
-                self.world_pin(w.from),
-                self.world_pin(w.to),
+                self.world_pin(src),
+                self.world_pin(dst),
                 Line::Signal(w.from),
                 None,
                 marked,
-                (w.from.instance, w.to.instance),
+                (src.instance, dst.instance),
             );
+        }
+        for (&host, g) in &self.project.logic_blocks {
+            if !g.expanded || self.project.review.hidden_blocks.contains(&host) {
+                continue;
+            }
+            for (&port, ends) in &g.bindings {
+                let outer = End {
+                    instance: host,
+                    port,
+                };
+                for &inner in ends {
+                    if self.project.review.hidden_blocks.contains(&inner.instance) {
+                        continue;
+                    }
+                    let (a, b) = if self.project.port(outer).is_some_and(|p| p.output) {
+                        (inner, outer)
+                    } else {
+                        (outer, inner)
+                    };
+                    draw(
+                        self.world_pin(a),
+                        self.world_pin(b),
+                        Line::Signal(a),
+                        Some("Port binding".into()),
+                        false,
+                        (a.instance, b.instance),
+                    );
+                }
+            }
         }
         for (src, dst) in crate::review::bypasses(&self.project) {
             draw(
@@ -1123,10 +1322,33 @@ impl Editor {
                 }
             }
         }
+        if let Some(mouse) = pointer.filter(|_| bg.hovered()) {
+            if picking {
+                if !hits.is_empty() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+            } else {
+                match self.tool {
+                    tool @ (Tool::Place(_) | Tool::LogicBlock | Tool::Hsr) => {
+                        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                        hover::placement(&painter, mouse, self.zoom, tool, &colors);
+                    }
+                    Tool::Port | Tool::Group => ui.ctx().set_cursor_icon(CursorIcon::NotAllowed),
+                    Tool::Wire => ui.ctx().set_cursor_icon(CursorIcon::Crosshair),
+                    Tool::Select if !hits.is_empty() => {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
+                    }
+                    _ => {}
+                }
+            }
+        }
         let mut add = None;
         let mut group_pair = None;
+        let mut trace_pick = None;
+        let mut find_refs = None;
         let mut clicked_pin = None;
         let mut picked_block = None;
+        let mut toggle_group = None;
         let snapped = self.first.and_then(|a| {
             pointer
                 .filter(|p| rect.contains(*p))
@@ -1135,18 +1357,40 @@ impl Editor {
         let mut direct_target = None;
         let mut finished_drag = false;
         for (&id, inst) in &self.project.instances {
-            if self.project.review.hidden_blocks.contains(&id) {
+            if self.project.review.hidden_blocks.contains(&id) || self.project.folded_member(id) {
                 continue;
             }
             let def = &self.project.definitions[&inst.definition];
-            let [x, y] = self.project.layout[&id];
-            let top = origin + vec2(x, y) * self.zoom;
-            let r = Rect::from_min_size(top, self.block_rect(id).size() * self.zoom);
-            let response = ui.interact(r, ui.id().with(("node", id)), Sense::click_and_drag());
+            let r = self.screen_block(id, origin);
+            let top = r.min;
+            let expanded = self
+                .project
+                .logic_blocks
+                .get(&id)
+                .is_some_and(|g| g.expanded);
+            let body = if expanded {
+                Rect::from_min_max(top, pos2(r.right(), top.y + 51. * self.zoom))
+            } else {
+                r
+            };
+            let response = ui.interact(body, ui.id().with(("node", id)), Sense::click_and_drag());
+            if !picking
+                && self.tool == Tool::Select
+                && response.double_clicked()
+                && self.project.logic_blocks.contains_key(&id)
+            {
+                toggle_group = Some((id, !expanded));
+            }
             if picking && response.clicked() {
                 picked_block = Some(id);
             }
-            if !picking && (response.clicked() || response.drag_started_by(PointerButton::Primary))
+            if !picking
+                && over_canvas
+                && !matches!(
+                    self.tool,
+                    Tool::Place(_) | Tool::LogicBlock | Tool::Hsr | Tool::Wire
+                )
+                && (response.clicked() || response.drag_started_by(PointerButton::Primary))
             {
                 self.selected = Some(id);
                 if !self.properties_manual {
@@ -1154,7 +1398,7 @@ impl Editor {
                 }
                 self.line = None;
             }
-            if !picking && response.clicked() && self.tool == Tool::Group {
+            if !picking && over_canvas && response.clicked() && self.tool == Tool::Group {
                 if let Some(first) = self.group_start.take() {
                     group_pair = Some((first, id));
                 } else {
@@ -1162,7 +1406,7 @@ impl Editor {
                     self.message = "Choose the second block".into();
                 }
             }
-            if !picking && response.clicked() && self.tool == Tool::Port {
+            if !picking && over_canvas && response.clicked() && self.tool == Tool::Port {
                 add = Some((
                     id,
                     response.interact_pointer_pos().unwrap().x >= r.center().x,
@@ -1174,6 +1418,11 @@ impl Editor {
                 let xy = self.project.layout.get_mut(&id).unwrap();
                 xy[0] += d.x / self.zoom;
                 xy[1] += d.y / self.zoom;
+                if expanded {
+                    let g = self.project.logic_blocks.get_mut(&id).unwrap();
+                    g.member_offset[0] += d.x / self.zoom;
+                    g.member_offset[1] += d.y / self.zoom;
+                }
                 self.dirty = true;
             }
             let selected = self.selected == Some(id);
@@ -1185,9 +1434,34 @@ impl Editor {
                     (Icon::Register, "SEQUENTIAL", colors.seq.0, colors.seq.1)
                 }
             };
+            let counts = self.project.logic_blocks.get(&id).map(|g| {
+                let ff = g
+                    .members
+                    .iter()
+                    .filter(|id| {
+                        self.project.definitions[&self.project.instances[id].definition].kind
+                            == Kind::Sequential
+                    })
+                    .count();
+                format!(
+                    "LOGIC GROUP  ·  Combi {}  ·  FF {}",
+                    g.members.len() - ff,
+                    ff
+                )
+            });
+            let (symbol, kind, kind_ink, tint) = if let Some(ref title) = counts {
+                (
+                    Icon::LogicBlock,
+                    title.as_str(),
+                    colors.combi.0,
+                    colors.combi.1,
+                )
+            } else {
+                (symbol, kind, kind_ink, tint)
+            };
             let radius = (5. * self.zoom).round() as u8;
             painter.rect(
-                r,
+                body,
                 radius,
                 colors.body,
                 Stroke::new(1., colors.wire),
@@ -1233,11 +1507,33 @@ impl Editor {
             painter.with_clip_rect(r.intersect(rect)).text(
                 top + vec2(12., 24.) * self.zoom,
                 Align2::LEFT_TOP,
-                def.boundary_label().unwrap_or(&inst.name),
+                def.boundary_label()
+                    .unwrap_or(&self.project.display_name(id)),
                 FontId::monospace(17. * self.zoom),
                 colors.text,
             );
-            if !picking && r.intersects(rect) {
+            if let Some(mouse) = pointer.filter(|_| response.hovered()) {
+                let cursor = if picking {
+                    CursorIcon::PointingHand
+                } else {
+                    match self.tool {
+                        Tool::Select => CursorIcon::Grab,
+                        Tool::Port => {
+                            hover::port(&painter, r, mouse, self.zoom, def, &colors);
+                            CursorIcon::Crosshair
+                        }
+                        Tool::Group => CursorIcon::PointingHand,
+                        Tool::Wire => CursorIcon::Crosshair,
+                        Tool::Hsr | Tool::LogicBlock | Tool::Place(_) => CursorIcon::NotAllowed,
+                    }
+                };
+                ui.ctx().set_cursor_icon(cursor);
+            }
+            if !picking && self.tool == Tool::Select && response.dragged_by(PointerButton::Primary)
+            {
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
+            if !picking && self.tool == Tool::Select && r.intersects(rect) {
                 if let Some(notes) = self.project.notes.get(&id) {
                     if let Some(view) = note_view::badges(ui, &painter, r, self.zoom, id, notes) {
                         self.selected = Some(id);
@@ -1319,11 +1615,31 @@ impl Editor {
                         if traced { colors.trace } else { colors.text },
                     );
                 }
+                if !picking && !matches!(self.tool, Tool::Select | Tool::Wire) {
+                    continue;
+                }
                 let hit = ui.interact(
                     Rect::from_center_size(pos, vec2(18., 18.) * self.zoom),
                     ui.id().with(("pin", id, p.id)),
                     Sense::click_and_drag(),
                 );
+                if !picking {
+                    hit.context_menu(|ui| {
+                        if ui.button("Find referencing notes").clicked() {
+                            find_refs = Some(e);
+                            ui.close_menu();
+                        }
+                        for (start, label) in [
+                            (true, "Trace from this port"),
+                            (false, "Trace to this port"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                trace_pick = Some((e, start));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                }
                 let hint = match candidate {
                     Some(Ok(w)) => format!("{}  ·  Connect [{}:0]", name, w.width - 1),
                     Some(Err(reason)) => format!("{}  ·  {}", name, reason),
@@ -1336,24 +1652,64 @@ impl Editor {
                 } else {
                     hit.clone().on_hover_text(hint);
                 }
-                if !picking && hit.drag_started_by(PointerButton::Primary) {
+                let available = picking
+                    || self
+                        .first
+                        .map_or(p.output || self.index.driver(e).is_none(), |a| {
+                            self.project.connection_candidate(a, e).is_ok()
+                        });
+                let inspect_only = !available && self.tool == Tool::Select && self.first.is_none();
+                if pointer.is_some() && hit.hovered() && snapped.is_none() {
+                    ui.ctx().set_cursor_icon(if available || inspect_only {
+                        CursorIcon::PointingHand
+                    } else {
+                        CursorIcon::NotAllowed
+                    });
+                    painter.circle_stroke(
+                        pos,
+                        radius + 3.,
+                        Stroke::new(
+                            2.,
+                            if available {
+                                colors.combi.0
+                            } else {
+                                colors.trace
+                            },
+                        ),
+                    );
+                }
+                if !picking && available && hit.drag_started_by(PointerButton::Primary) {
                     self.first = Some(e);
                     self.selected = Some(id);
                 }
                 if hit.drag_stopped_by(PointerButton::Primary) {
                     finished_drag = true;
                 }
-                if ui
-                    .ctx()
-                    .pointer_hover_pos()
-                    .is_some_and(|mouse| hit.rect.contains(mouse))
-                {
+                if pointer.is_some_and(|mouse| hit.rect.contains(mouse)) {
                     direct_target = Some(e);
                 }
-                if hit.clicked() {
+                if inspect_only && hit.clicked() {
+                    self.selected = Some(id);
+                    self.focus_port = Some(e);
+                    self.line = self.index.driver(e).map(Line::Signal);
+                    if !self.properties_manual {
+                        self.properties = true;
+                    }
+                }
+                if hit.clicked() && pointer.is_some() && (available || self.first.is_some()) {
                     clicked_pin = Some(e)
                 }
             }
+        }
+        if let Some((host, open)) = toggle_group {
+            self.set_group_open(host, open);
+        }
+        if let Some(end) = find_refs {
+            self.start_search(Some(search::Reference::Port(self.module_path(), end)));
+        }
+        if let Some(pick) = trace_pick {
+            self.begin_trace(Some(pick));
+            return None;
         }
         if picking {
             return clicked_pin
@@ -1398,7 +1754,10 @@ impl Editor {
         }
         let snap_click = snapped.is_some()
             && ui.input(|i| i.pointer.button_clicked(PointerButton::Primary))
-            && ui.rect_contains_pointer(rect);
+            && over_canvas;
+        if snapped.is_some() && pointer.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
         if snap_click {
             clicked_pin = snapped;
         }
@@ -1434,7 +1793,7 @@ impl Editor {
             }
         }
         if let Some(a) = self.first {
-            if let Some(mouse) = ui.ctx().pointer_hover_pos() {
+            if let Some(mouse) = pointer {
                 let target = release_target.filter(|e| *e != a);
                 let start = self.world_pin(a);
                 let end = target.map_or_else(
@@ -1461,13 +1820,27 @@ impl Editor {
                 }
             }
         }
-        if bg.clicked() && !snap_click {
+        if self.selected.is_some() || self.line.is_some() {
+            self.hsr_selection = None;
+        }
+        self.draw_hsrs(ui, &painter, origin, picking);
+        if bg.clicked() && over_canvas && !snap_click {
+            self.hsr_selection = None;
             if let Some(pos) = bg.interact_pointer_pos() {
                 match self.tool {
-                    Tool::Place(kind) => {
+                    Tool::Hsr => {
+                        let at = (pos - origin) / self.zoom;
+                        self.place_hsr([at.x, at.y]);
+                    }
+                    tool @ (Tool::Place(_) | Tool::LogicBlock) => {
                         let local = (pos - origin) / self.zoom;
                         self.line = None;
-                        self.selected = Some(self.project.place(kind, [local.x, local.y]));
+                        let at = [local.x, local.y];
+                        self.selected = Some(if let Tool::Place(kind) = tool {
+                            self.project.place(kind, at)
+                        } else {
+                            self.project.place_logic_block(at)
+                        });
                         if !self.properties_manual {
                             self.properties = true;
                         }
@@ -1518,24 +1891,42 @@ impl eframe::App for Editor {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose)
             }
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.choose(Tool::Select)
+        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::P))
+            && !self.search.open
+            && !ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            self.start_search(None);
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && self.shortcuts_available(ctx) {
+            if self.note_pick.is_some() {
+                self.cancel_note_pick(ctx);
+            } else if self.registers.open {
+                self.close_registers();
+            } else {
+                self.choose(Tool::Select)
+            }
+        }
+        if !self.search.open && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)) {
             self.save()
         }
-        if ctx.input_mut(|i| {
-            i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
-                || i.consume_key(Modifiers::CTRL, Key::Y)
-        }) {
-            self.history_step(true)
-        } else if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z)) {
-            self.history_step(false)
+        if !self.search.open && !(self.registers.open && ctx.wants_keyboard_input()) {
+            if ctx.input_mut(|i| {
+                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::CTRL, Key::Y)
+            }) {
+                self.history_step(true)
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z)) {
+                self.history_step(false)
+            }
         }
+        self.poll_external(ctx);
         self.header(ctx);
+        self.diagnostics_window(ctx);
         self.review_comparison(ctx);
         self.poll_rdl(ctx);
-        self.rdl_details(ctx);
+        self.import_preview(ctx);
+        self.inbox_window(ctx);
+
         if self
             .root()
             .import_job
@@ -1557,23 +1948,41 @@ impl eframe::App for Editor {
         self.import_dialog(ctx);
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(if self.message.is_empty() {
-                    self.tool.hint()
+                if self.note_pick.is_some() {
+                    let prompt = if self.registers.open {
+                        "Note reference · Click a register or field to insert · Esc to cancel"
+                            .into()
+                    } else {
+                        format!(
+                            "Note reference · {} · Esc to cancel",
+                            self.pick_prompt().unwrap_or_default()
+                        )
+                    };
+                    ui.strong(prompt);
+                } else if !self.message.is_empty() {
+                    ui.label(&self.message);
+                } else if self.trace_view.open {
+                    ui.label("Click a block to expand its neighbors · Double-click a port stub for one side");
+                } else if self.registers.open {
+                    ui.label("Register map");
                 } else {
-                    &self.message
-                });
+                    ui.label(self.tool.hint());
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.small(format!(
-                        "{} blocks   ·   {} connections",
-                        self.project.instances.len(),
-                        self.project.connections.len()
-                    ));
+                    if self.registers.open {
+                        ui.small(format!("{} register maps", self.project.rdl.sources.len()));
+                    } else {
+                        ui.small(format!(
+                            "{} blocks   ·   {} connections",
+                            self.project.instances.len(),
+                            self.project.connections.len()
+                        ));
+                    }
                 });
             });
         });
         let was_dirty = self.dirty;
         self.dirty = false;
-        self.sidebar(ctx);
         TopBottomPanel::top("sheet_tab")
             .frame(
                 Frame::NONE
@@ -1582,12 +1991,37 @@ impl eframe::App for Editor {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(!self.registers.open && !self.trace_view.open, "Diagram")
+                        .clicked()
+                    {
+                        self.trace_view.open = false;
+                        self.close_registers();
+                    }
+                    if ui
+                        .selectable_label(self.registers.open, "Registers")
+                        .clicked()
+                        && !self.registers.open
+                    {
+                        self.note_pick = None;
+                        self.trace_view.open = false;
+                        self.registers.open = true;
+                    }
+                    if ui.selectable_label(self.trace_view.open, "Trace").clicked()
+                        && !self.trace_view.open
+                    {
+                        self.begin_trace(None);
+                    }
                     Frame::NONE
                         .fill(SURFACE)
                         .inner_margin(Margin::symmetric(9, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                if self.parent.is_some() && ui.button("← Parent").clicked() {
+                                if !self.registers.open
+                                    && !self.trace_view.open
+                                    && self.parent.is_some()
+                                    && ui.button("← Parent").clicked()
+                                {
                                     self.ascend = true;
                                 }
                                 Icon::Sheet.mark(ui, 16.);
@@ -1600,25 +2034,46 @@ impl eframe::App for Editor {
                         });
                 });
             });
-        self.inspector(ctx);
-        CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-            let rect = ui.max_rect();
-            if self.note_pick.is_some() {
-                self.note_pick_canvas(ui);
-            } else {
-                self.canvas(ui);
-                self.palette(ui, rect);
-            }
-        });
+        self.logic_window(ctx);
+        if self.registers.open {
+            self.navigation_shortcuts(ctx);
+        }
+        if self.trace_view.open {
+            self.trace_workspace(ctx);
+        } else if self.registers.open {
+            self.register_workspace(ctx);
+        } else {
+            self.sidebar(ctx);
+            self.inspector(ctx);
+            // The active note gets first use of F1–F3.
+            self.navigation_shortcuts(ctx);
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                let rect = ui.max_rect();
+                if self.registers.open {
+                    ctx.request_repaint();
+                } else if self.note_pick.is_some() {
+                    self.note_pick_canvas(ui);
+                } else {
+                    self.diagram_shortcuts(ui);
+                    self.canvas(ui);
+                    self.palette(ui, rect);
+                }
+            });
+        }
         if self.dirty {
+            self.trace_view.stale = true;
             self.history
                 .record(&self.project, ctx.input(|i| i.pointer.primary_down()));
             self.dirty = self.project != self.history.saved;
         } else {
             self.dirty = was_dirty;
         }
+        hover::click_cursor(ctx);
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.history.dragging = false;
+        }
+        if let Some(link) = self.registers.jump.take() {
+            self.open_register_note(link);
         }
         if let Some(target) = self.tree.target.take() {
             self.note_pick = None;
@@ -1634,6 +2089,7 @@ impl eframe::App for Editor {
                 self.navigation = Some(Navigate::Instance(child));
             }
         }
+        self.design_search_window(ctx);
     }
 }
 
@@ -1942,6 +2398,21 @@ mod tests {
         editor.choose(Tool::Place(Kind::Module));
         click(&ctx, &mut editor, pos2(600., 200.));
         assert_eq!(editor.project.instances.len(), 3);
+        editor.choose(TOOLS[2].0);
+        click(&ctx, &mut editor, pos2(540., 460.));
+        let logic = editor.selected.unwrap();
+        assert!(editor.project.logic_blocks[&logic].members.is_empty());
+        assert_eq!(editor.project.layout[&logic], [540., 460.]);
+        assert!(editor.tool == Tool::Select && !editor.logic_dialog.open);
+        editor.choose(Tool::Hsr);
+        click(&ctx, &mut editor, pos2(40., 470.));
+        assert!(editor.hsr_active());
+        let hsr = editor.hsr_selection.unwrap();
+        assert_eq!(editor.project.hsr[&hsr].position, [40., 470.]);
+        click(&ctx, &mut editor, pos2(420., 510.));
+        assert!(!editor.hsr_active());
+        click(&ctx, &mut editor, pos2(110., 502.));
+        assert!(editor.hsr_active() && editor.properties);
         let wire = editor.project.connections[0].clone();
         click(
             &ctx,

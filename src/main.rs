@@ -1,20 +1,50 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod canvas;
+mod cli;
 mod connection_index;
+mod diagnostics;
+mod disk;
 mod editor;
+mod followup;
+mod hsr;
 mod icons;
+mod logic_block;
 mod model;
 mod notes;
 mod project_files;
+mod project_guides;
 mod rdl;
 mod review;
 mod router;
 mod rtl;
 mod rtl_changes;
 mod theme;
+mod trace;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(
+        args.first().and_then(|v| v.to_str()),
+        Some("validate" | "inspect" | "connections" | "trace" | "--help" | "-h")
+    ) {
+        if args[0] == "--help" || args[0] == "-h" {
+            println!("{}", cli::HELP);
+            return Ok(());
+        }
+        match cli::run(&args) {
+            Ok(data) => {
+                println!("{}", data);
+                if args[0] == "validate" && data["valid"] == false {
+                    std::process::exit(1)
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", serde_json::json!({"error":e}));
+                std::process::exit(1)
+            }
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--export-rtl-view") {
         let result = (|| -> Result<(), String> {
             if args.len() != 4 {

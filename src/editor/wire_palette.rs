@@ -83,7 +83,6 @@ fn swatch(ui: &mut Ui, rgb: [u8; 3], current: [u8; 3]) -> bool {
 }
 
 pub(super) fn picker(ui: &mut Ui, popup: Id, rgb: &mut [u8; 3]) -> bool {
-    let history_id = Id::new("recent-wire-colors");
     let [r, g, b] = *rgb;
     let button = ui
         .add(
@@ -91,15 +90,20 @@ pub(super) fn picker(ui: &mut Ui, popup: Id, rgb: &mut [u8; 3]) -> bool {
                 .fill(Color32::from_rgb(r, g, b))
                 .min_size(vec2(44., 22.)),
         )
-        .on_hover_text("Choose wire color");
+        .on_hover_text("Choose wire color (C)");
     if button.clicked() {
         ui.memory_mut(|mem| mem.toggle_popup(popup));
     }
+    self::popup(ui, popup, &button, rgb)
+}
+
+pub(super) fn popup(ui: &mut Ui, popup: Id, anchor: &Response, rgb: &mut [u8; 3]) -> bool {
+    let history_id = Id::new("recent-wire-colors");
     let mut choice = None;
     popup_below_widget(
         ui,
         popup,
-        &button,
+        anchor,
         PopupCloseBehavior::CloseOnClickOutside,
         |ui| {
             ui.spacing_mut().item_spacing = vec2(2., 2.);

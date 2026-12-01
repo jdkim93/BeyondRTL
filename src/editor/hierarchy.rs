@@ -17,6 +17,12 @@ impl Editor {
             .get(&id)
             .map(|n| n.children.clone())
             .unwrap_or_default();
+        child.project.hsr = self
+            .project
+            .notes
+            .get(&id)
+            .map(|n| n.hsr.clone())
+            .unwrap_or_default();
         child.section = self.section;
         child.project.rdl = self.project.rdl.clone();
         child.project.modules = self.project.modules.clone();
@@ -37,6 +43,9 @@ impl Editor {
             child.line = source.map(Line::Signal);
             child.navigation = Some(Navigate::Instance(pin.instance));
         }
+        child.registers = std::mem::take(&mut self.registers);
+        child.trace_view = std::mem::take(&mut self.trace_view);
+        child.search = std::mem::take(&mut self.search);
         child.tree = std::mem::take(&mut self.tree);
         let mut path = self.module_path();
         path.push(id);
@@ -52,6 +61,10 @@ impl Editor {
         self.project.rdl = parent.project.modules[&key].rdl.clone();
         let descendants = std::mem::take(&mut self.project.modules);
         let mut owned = parent.project.notes.remove(&id).unwrap_or_default();
+        owned.hsr = std::mem::replace(
+            &mut self.project.hsr,
+            parent.project.modules[&key].hsr.clone(),
+        );
         owned.children = std::mem::replace(
             &mut self.project.notes,
             parent.project.modules[&key].notes.clone(),
@@ -66,6 +79,9 @@ impl Editor {
             parent.history.record(&parent.project, false);
             parent.dirty = parent.project != parent.history.saved;
         }
+        parent.registers = std::mem::take(&mut self.registers);
+        parent.trace_view = std::mem::take(&mut self.trace_view);
+        parent.search = std::mem::take(&mut self.search);
         parent.tree = std::mem::take(&mut self.tree);
         *self = *parent;
     }

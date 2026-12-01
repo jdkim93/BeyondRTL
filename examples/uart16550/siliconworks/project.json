@@ -8,7 +8,8 @@
             "path": "uart16550.rbr",
             "kind": "Register",
             "address": 0,
-            "width": 8
+            "width": 8,
+            "description": "Receive FIFO head. Reading with DLAB clear requests a pop."
           },
           "2": {
             "path": "uart16550.rbr.data",
@@ -22,7 +23,8 @@
             "path": "uart16550.thr",
             "kind": "Register",
             "address": 0,
-            "width": 8
+            "width": 8,
+            "description": "Write one transmit byte when DLAB is clear."
           },
           "4": {
             "path": "uart16550.thr.data",
@@ -36,7 +38,8 @@
             "path": "uart16550.ier",
             "kind": "Register",
             "address": 1,
-            "width": 8
+            "width": 8,
+            "description": "Interrupt enables when DLAB is clear."
           },
           "6": {
             "path": "uart16550.ier.rda",
@@ -44,7 +47,8 @@
             "address": 1,
             "msb": 0,
             "lsb": 0,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "7": {
             "path": "uart16550.ier.thre",
@@ -52,7 +56,8 @@
             "address": 1,
             "msb": 1,
             "lsb": 1,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "8": {
             "path": "uart16550.ier.rls",
@@ -60,7 +65,8 @@
             "address": 1,
             "msb": 2,
             "lsb": 2,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "9": {
             "path": "uart16550.ier.modem",
@@ -68,13 +74,15 @@
             "address": 1,
             "msb": 3,
             "lsb": 3,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "10": {
             "path": "uart16550.iir",
             "kind": "Register",
             "address": 2,
-            "width": 8
+            "width": 8,
+            "description": "Interrupt identification on reads. Pending is active low."
           },
           "11": {
             "path": "uart16550.iir.no_irq",
@@ -82,7 +90,8 @@
             "address": 2,
             "msb": 0,
             "lsb": 0,
-            "access": "r"
+            "access": "r",
+            "reset": "0x1"
           },
           "12": {
             "path": "uart16550.iir.cause",
@@ -98,13 +107,15 @@
             "address": 2,
             "msb": 7,
             "lsb": 6,
-            "access": "r"
+            "access": "r",
+            "reset": "0x3"
           },
           "14": {
             "path": "uart16550.fcr",
             "kind": "Register",
             "address": 2,
-            "width": 8
+            "width": 8,
+            "description": "Write-only FIFO reset strobes and receive trigger level."
           },
           "15": {
             "path": "uart16550.fcr.rx_reset",
@@ -128,13 +139,15 @@
             "address": 2,
             "msb": 7,
             "lsb": 6,
-            "access": "w"
+            "access": "w",
+            "reset": "0x3"
           },
           "18": {
             "path": "uart16550.lcr",
             "kind": "Register",
             "address": 3,
-            "width": 8
+            "width": 8,
+            "description": "Serial frame format and divisor latch access."
           },
           "19": {
             "path": "uart16550.lcr.word_length",
@@ -142,7 +155,8 @@
             "address": 3,
             "msb": 1,
             "lsb": 0,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x3"
           },
           "20": {
             "path": "uart16550.lcr.stop",
@@ -150,7 +164,8 @@
             "address": 3,
             "msb": 2,
             "lsb": 2,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "21": {
             "path": "uart16550.lcr.parity_enable",
@@ -158,7 +173,8 @@
             "address": 3,
             "msb": 3,
             "lsb": 3,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "22": {
             "path": "uart16550.lcr.even",
@@ -166,7 +182,8 @@
             "address": 3,
             "msb": 4,
             "lsb": 4,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "23": {
             "path": "uart16550.lcr.stick",
@@ -174,7 +191,8 @@
             "address": 3,
             "msb": 5,
             "lsb": 5,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "24": {
             "path": "uart16550.lcr.break_ctrl",
@@ -182,7 +200,8 @@
             "address": 3,
             "msb": 6,
             "lsb": 6,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "25": {
             "path": "uart16550.lcr.dlab",
@@ -190,13 +209,15 @@
             "address": 3,
             "msb": 7,
             "lsb": 7,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "26": {
             "path": "uart16550.mcr",
             "kind": "Register",
             "address": 4,
-            "width": 8
+            "width": 8,
+            "description": "Low five written bits drive modem control. Normal read decode returns zero."
           },
           "27": {
             "path": "uart16550.mcr.dtr",
@@ -204,7 +225,8 @@
             "address": 4,
             "msb": 0,
             "lsb": 0,
-            "access": "w"
+            "access": "w",
+            "reset": "0x0"
           },
           "28": {
             "path": "uart16550.mcr.rts",
@@ -212,7 +234,8 @@
             "address": 4,
             "msb": 1,
             "lsb": 1,
-            "access": "w"
+            "access": "w",
+            "reset": "0x0"
           },
           "29": {
             "path": "uart16550.mcr.out1",
@@ -220,7 +243,8 @@
             "address": 4,
             "msb": 2,
             "lsb": 2,
-            "access": "w"
+            "access": "w",
+            "reset": "0x0"
           },
           "30": {
             "path": "uart16550.mcr.out2",
@@ -228,7 +252,8 @@
             "address": 4,
             "msb": 3,
             "lsb": 3,
-            "access": "w"
+            "access": "w",
+            "reset": "0x0"
           },
           "31": {
             "path": "uart16550.mcr.loopback",
@@ -236,13 +261,15 @@
             "address": 4,
             "msb": 4,
             "lsb": 4,
-            "access": "w"
+            "access": "w",
+            "reset": "0x0"
           },
           "32": {
             "path": "uart16550.lsr",
             "kind": "Register",
             "address": 5,
-            "width": 8
+            "width": 8,
+            "description": "Receive errors and transmit status. A qualified read acknowledges latched errors."
           },
           "33": {
             "path": "uart16550.lsr.data_ready",
@@ -312,7 +339,8 @@
             "path": "uart16550.msr",
             "kind": "Register",
             "address": 6,
-            "width": 8
+            "width": 8,
+            "description": "Modem deltas in the low nibble and sampled modem inputs in the high nibble."
           },
           "42": {
             "path": "uart16550.msr.delta_cts",
@@ -382,7 +410,8 @@
             "path": "uart16550.scr",
             "kind": "Register",
             "address": 7,
-            "width": 8
+            "width": 8,
+            "description": "Scratch byte for software readback."
           },
           "51": {
             "path": "uart16550.scr.data",
@@ -390,13 +419,15 @@
             "address": 7,
             "msb": 7,
             "lsb": 0,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "52": {
             "path": "uart16550.debug1",
             "kind": "Register",
             "address": 8,
-            "width": 32
+            "width": 32,
+            "description": "Full-word debug read with all four Wishbone byte lanes selected."
           },
           "53": {
             "path": "uart16550.debug1.line_status",
@@ -442,7 +473,8 @@
             "path": "uart16550.debug2",
             "kind": "Register",
             "address": 12,
-            "width": 32
+            "width": 32,
+            "description": "Packed FIFO counts and state encodings, with implicit zero extension at the top."
           },
           "59": {
             "path": "uart16550.debug2.tx_state",
@@ -501,7 +533,8 @@
             "path": "divisor_bank.dll",
             "kind": "Register",
             "address": 0,
-            "width": 8
+            "width": 8,
+            "description": "DLAB set. Low divisor byte write starts the divisor counter."
           },
           "66": {
             "path": "divisor_bank.dll.value",
@@ -509,13 +542,15 @@
             "address": 0,
             "msb": 7,
             "lsb": 0,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           },
           "67": {
             "path": "divisor_bank.dlm",
             "kind": "Register",
             "address": 1,
-            "width": 8
+            "width": 8,
+            "description": "DLAB set. High divisor byte."
           },
           "68": {
             "path": "divisor_bank.dlm.value",
@@ -523,7 +558,8 @@
             "address": 1,
             "msb": 7,
             "lsb": 0,
-            "access": "rw"
+            "access": "rw",
+            "reset": "0x0"
           }
         }
       }

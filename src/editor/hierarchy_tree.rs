@@ -4,8 +4,8 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Target {
-    module: Vec<Id>,
-    block: Option<Id>,
+    pub(super) module: Vec<Id>,
+    pub(super) block: Option<Id>,
 }
 
 pub(super) struct HierarchyTree {
@@ -13,6 +13,7 @@ pub(super) struct HierarchyTree {
     search: String,
     sequential: bool,
     logic: bool,
+    unfold: Option<Id>,
     pub(super) target: Option<Target>,
 }
 
@@ -23,6 +24,7 @@ impl Default for HierarchyTree {
             search: String::new(),
             sequential: false,
             logic: false,
+            unfold: None,
             target: None,
         }
     }
@@ -43,6 +45,8 @@ struct Row {
     definition: String,
     expandable: bool,
     opens_module: bool,
+    group: bool,
+    member: bool,
 }
 
 impl Editor {
@@ -72,11 +76,20 @@ impl Editor {
         }
         self.tree.expand_path(&target.module);
         if let Some(id) = target.block {
-            self.locate_block(id);
+            if self.tree.unfold.take() == Some(id) {
+                self.set_group_open(id, true);
+                self.locate_block(id);
+                self.navigation = Some(Navigate::Instance(id));
+            } else {
+                self.locate_block(id);
+            }
         }
     }
 
     fn locate_block(&mut self, id: Id) {
+        if let Some(host) = self.project.logic_owner(id) {
+            self.set_group_open(host, true);
+        }
         self.selected = Some(id);
         self.line = None;
         self.focus_port = None;
@@ -130,6 +143,8 @@ impl Editor {
             definition: String::new(),
             expandable: false,
             opens_module: true,
+            group: false,
+            member: false,
         }];
         let root_open = self.tree.expanded.contains(&Vec::new());
         rows[0].expandable = self.tree.collect(
@@ -148,19 +163,28 @@ impl Editor {
         let current = self.module_path();
         for row in self.tree_rows(query) {
             let open = self.tree.expanded.contains(&row.path);
-            let (icon, kind_name) = match row.kind {
-                Kind::Module => (Icon::Chip, "Module"),
-                Kind::Combi => (Icon::Gate, "Combinational logic"),
-                Kind::Sequential => (Icon::Register, "FF / latch"),
+            let (icon, kind_name) = if row.group {
+                (Icon::LogicBlock, "Logic group")
+            } else {
+                match row.kind {
+                    Kind::Module => (Icon::Chip, "Module"),
+                    Kind::Combi => (Icon::Gate, "Combinational logic"),
+                    Kind::Sequential => (Icon::Register, "FF / latch"),
+                }
             };
+            let real_parent =
+                &row.path[..row
+                    .path
+                    .len()
+                    .saturating_sub(if row.member { 2 } else { 1 })];
             let response = ui
                 .push_id(&row.path, |ui| {
-                    let highlighted = row.path.split_last().is_some_and(|(id, parent)| {
-                        parent == current
+                    let highlighted = row.path.split_last().is_some_and(|(id, _)| {
+                        real_parent == current
                             && self.selected.as_ref() == Some(id)
                             && !self.project.review.hidden_blocks.contains(id)
                     });
-                    let backdrop = highlighted.then(|| ui.painter().add(Shape::Noop));
+                    let backdrop = ui.painter().add(Shape::Noop);
                     let inner = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.;
                         let right = ui.clip_rect().right().min(ui.max_rect().right()) - 2.;
@@ -171,6 +195,7 @@ impl Editor {
                         if row.expandable {
                             if ui
                                 .interact(arrow, ui.id().with("disclosure"), Sense::click())
+                                .on_hover_cursor(CursorIcon::PointingHand)
                                 .clicked()
                             {
                                 if open {
@@ -221,13 +246,19 @@ impl Editor {
                     });
                     let mut name_rect = inner.response.rect;
                     name_rect.min.x = inner.inner + 2.;
-                    if let Some(shape) = backdrop {
-                        ui.painter().set(
-                            shape,
-                            Shape::rect_filled(name_rect, 3., Color32::from_rgb(95, 74, 43)),
-                        );
+                    let hit = ui
+                        .interact(name_rect, ui.id().with("row"), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if highlighted || hit.hovered() {
+                        let color = match (highlighted, hit.hovered()) {
+                            (true, true) => Color32::from_rgb(115, 89, 50),
+                            (true, false) => Color32::from_rgb(95, 74, 43),
+                            _ => ui.visuals().widgets.hovered.weak_bg_fill,
+                        };
+                        ui.painter()
+                            .set(backdrop, Shape::rect_filled(name_rect, 3., color));
                     }
-                    ui.interact(name_rect, ui.id().with("row"), Sense::click())
+                    hit
                 })
                 .inner
                 .on_hover_text(if row.definition.is_empty() {
@@ -235,7 +266,8 @@ impl Editor {
                 } else {
                     format!("{kind_name} · {} ({})", row.name, row.definition)
                 });
-            if let Some((&instance, parent)) = row.path.split_last() {
+            if let Some(&instance) = row.path.last() {
+                let parent = real_parent;
                 response.context_menu(|ui| {
                     if ui.button("Find in parent drawing").clicked() {
                         self.tree.target = Some(Target {
@@ -249,7 +281,14 @@ impl Editor {
                     self.locate_block(instance);
                 }
             }
-            if response.double_clicked() && row.opens_module {
+            if response.double_clicked() && row.group {
+                self.tree.expand_path(&row.path);
+                self.tree.unfold = row.path.last().copied();
+                self.tree.target = Some(Target {
+                    module: real_parent.to_vec(),
+                    block: self.tree.unfold,
+                });
+            } else if response.double_clicked() && row.opens_module {
                 self.tree.target = Some(Target {
                     module: row.path,
                     block: None,
@@ -280,9 +319,11 @@ impl HierarchyTree {
         let mut found = false;
         for (&id, inst) in instances {
             let def = &project.definitions[&inst.definition];
-            if def.boundary_output.is_some()
+            let group = project.logic_blocks.get(&id);
+            if project.logic_owner(id).is_some()
+                || def.boundary_output.is_some()
                 || (def.kind == Kind::Sequential && !self.sequential)
-                || (def.kind == Kind::Combi && !self.logic)
+                || (group.is_none() && def.kind == Kind::Combi && !self.logic)
             {
                 continue;
             }
@@ -292,7 +333,7 @@ impl HierarchyTree {
                 .filter(|key| !ancestors.contains(key))
                 .and_then(|key| library.get(key).map(|child| (key, *child)));
             let matches = query.is_empty()
-                || inst.name.to_lowercase().contains(query)
+                || project.display_name(id).to_lowercase().contains(query)
                 || def.name.to_lowercase().contains(query);
             path.push(id);
             let open = self.expanded.contains(path);
@@ -306,22 +347,63 @@ impl HierarchyTree {
                 rows.push(Row {
                     path: path.clone(),
                     kind: def.kind,
-                    name: inst.name.clone(),
-                    definition: def.name.clone(),
+                    name: project.display_name(id).into_owned(),
+                    definition: if group.is_some() {
+                        String::new()
+                    } else {
+                        def.name.clone()
+                    },
+                    group: group.is_some(),
+                    member: false,
                     opens_module: child.is_some(),
                     expandable: false,
                 });
             }
-            let expandable = child.is_some_and(|(key, sheet)| {
-                if !open && !matches {
-                    return false;
+            let expandable = if let Some(g) = group {
+                let mut found_member = false;
+                for &member in &g.members {
+                    let inst = &project.instances[&member];
+                    let d = &project.definitions[&inst.definition];
+                    if (d.kind == Kind::Sequential && !self.sequential)
+                        || (d.kind == Kind::Combi && !self.logic)
+                    {
+                        continue;
+                    }
+                    if !matches
+                        && !inst.name.to_lowercase().contains(query)
+                        && !d.name.to_lowercase().contains(query)
+                    {
+                        continue;
+                    }
+                    found_member = true;
+                    if open && emit {
+                        let mut member_path = path.clone();
+                        member_path.push(member);
+                        rows.push(Row {
+                            path: member_path,
+                            kind: d.kind,
+                            name: inst.name.clone(),
+                            definition: d.name.clone(),
+                            expandable: false,
+                            opens_module: false,
+                            group: false,
+                            member: true,
+                        });
+                    }
                 }
-                ancestors.push(key);
-                let visible =
-                    self.collect(sheet, library, path, ancestors, query, rows, emit && open);
-                ancestors.pop();
-                visible
-            });
+                found_member
+            } else {
+                child.is_some_and(|(key, sheet)| {
+                    if !open && !matches {
+                        return false;
+                    }
+                    ancestors.push(key);
+                    let visible =
+                        self.collect(sheet, library, path, ancestors, query, rows, emit && open);
+                    ancestors.pop();
+                    visible
+                })
+            };
             let visible = matches || (open && expandable);
             if emit {
                 if visible {
@@ -344,6 +426,39 @@ impl HierarchyTree {
 mod tests {
     use super::*;
 
+    #[test]
+    fn group_owns_tree_rows_but_not_the_rtl_path_or_member_layout() {
+        let mut p = Project::example();
+        let member = p.connections[0].from.instance;
+        let name = p.instances[&member].name.clone();
+        let layout = p.layout[&member];
+        let host = p.place_logic_block([380., 200.]);
+        p.instances.get_mut(&host).unwrap().name = "RX update".into();
+        p.configure_logic(host, BTreeSet::from([member])).unwrap();
+        let graph = crate::trace::Graph::build(&p);
+        assert_eq!(
+            graph.path_name(&[host, member]),
+            format!("{}/{}", p.name, name)
+        );
+        assert_eq!(graph.names[&vec![host]], "$RX update");
+        let mut e = Editor::with_project(p);
+        e.tree.logic = true;
+        e.tree.expand_path(&[host]);
+        let rows = e.tree_rows("");
+        assert!(rows.iter().any(|r| r.group && r.name == "$RX update"));
+        assert!(rows.iter().any(|r| r.member && r.path == [host, member]));
+        assert!(!rows.iter().any(|r| r.path == [member]));
+        e.tree.unfold = Some(host);
+        e.open_tree_target(Target {
+            module: vec![],
+            block: Some(host),
+        });
+        assert!(e.project.logic_blocks[&host].expanded);
+        assert!(e.block_rect(host).contains_rect(e.block_rect(member)));
+        assert_eq!(e.project.instances[&host].name, "RX update");
+        assert_eq!(e.project.layout[&member], layout);
+        assert!(e.module_path().is_empty());
+    }
     #[test]
     fn module_name_selects_then_opens_and_disclosure_only_expands() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -391,6 +506,13 @@ mod tests {
                 _ => None,
             })
             .unwrap();
+        for (time, point) in [(0.001, pos), (0.002, arrow_pos)] {
+            let hovered = frame(&mut editor, time, vec![Event::PointerMoved(point)]);
+            assert_eq!(
+                hovered.platform_output.cursor_icon,
+                CursorIcon::PointingHand
+            );
+        }
         for (time, pressed) in [(0.01, true), (0.02, false)] {
             frame(
                 &mut editor,

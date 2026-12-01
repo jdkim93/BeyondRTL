@@ -17,6 +17,7 @@ pub(super) struct Pick {
     range: std::ops::Range<usize>,
     inside: Option<Box<Editor>>,
     pub pending: Option<String>,
+    pub replace: Option<Target>,
 }
 
 pub(super) fn extend_symbols(
@@ -37,6 +38,19 @@ pub(super) fn extend_symbols(
 }
 
 impl Editor {
+    fn restore_note_focus(ctx: &Context, field: egui::Id) {
+        ctx.data_mut(|d| d.insert_temp(field.with("restore_focus"), true));
+        ctx.memory_mut(|m| m.request_focus(field));
+        ctx.request_repaint();
+    }
+
+    pub(super) fn cancel_note_pick(&mut self, ctx: &Context) {
+        if let Some(pick) = self.note_pick.take() {
+            self.registers.open = false;
+            Self::restore_note_focus(ctx, pick.field);
+        }
+    }
+
     pub(super) fn pick_prompt(&self) -> Option<String> {
         let pick = self.note_pick.as_ref()?;
         let drawing = if pick.inside.is_some() {
@@ -97,6 +111,7 @@ impl Editor {
             range,
             inside: preview,
             pending: None,
+            replace: None,
         });
     }
 
@@ -127,6 +142,9 @@ impl Editor {
             Hit::Pin(e) if e.instance == pick.owner => Target::Port(e.port),
             Hit::Pin(e) => Target::LocalPin(e),
         };
+        self.finish_note_pick(ui.ctx(), pick, target);
+    }
+    pub(super) fn finish_note_pick(&mut self, ctx: &Context, pick: Pick, target: Target) {
         let Some(symbol) = notes::resolve(&self.project, pick.owner, target) else {
             return;
         };
@@ -159,6 +177,19 @@ impl Editor {
         } else {
             &mut notes.functions
         };
+        if let Some(old) = pick.replace {
+            for part in &mut entries[pick.index].body {
+                if matches!(part,Part::Reference{target,..} if *target==old) {
+                    *part = Part::Reference {
+                        target,
+                        label: symbol.label.clone(),
+                    };
+                }
+            }
+            entries[pick.index].prune_followups();
+            self.dirty = true;
+            return;
+        }
         notes::replace(
             &mut entries[pick.index].body,
             &symbols,
@@ -168,14 +199,15 @@ impl Editor {
                 label: symbol.label,
             },
         );
-        let mut state = TextEdit::load_state(ui.ctx(), pick.field).unwrap_or_default();
+        entries[pick.index].prune_followups();
+        let mut state = TextEdit::load_state(ctx, pick.field).unwrap_or_default();
         state
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::one(
                 egui::text::CCursor::new(next),
             )));
-        state.store(ui.ctx(), pick.field);
-        ui.memory_mut(|m| m.request_focus(pick.field));
+        state.store(ctx, pick.field);
+        Self::restore_note_focus(ctx, pick.field);
         self.dirty = true;
     }
 }

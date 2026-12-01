@@ -2195,9 +2195,10 @@ dependencies = [
 
 [[package]]
 name = "siliconworks"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
+ "getrandom 0.4.3",
  "rfd",
  "serde",
  "serde_json",

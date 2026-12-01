@@ -1,10 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::{BufReader, Write},
-    path::Path,
-};
+use std::{collections::BTreeMap, io::Write, path::Path};
 
 pub type Id = u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +30,7 @@ pub struct Definition {
     pub ports: Vec<Port>,
 }
 impl Definition {
+    pub const MIN_WIDTH: f32 = 234.;
     pub fn boundary_label(&self) -> Option<&'static str> {
         self.boundary_output.map(|output| {
             if output {
@@ -49,7 +45,7 @@ impl Definition {
         let outputs = self.ports.iter().filter(|p| p.output).count();
         let counts = [self.ports.len() - outputs, outputs];
         let mut rows = [0, 0];
-        let mut width = 234.0_f32;
+        let mut width = Self::MIN_WIDTH;
         for port in &self.ports {
             let side = usize::from(port.output);
             let suffix = if port.width > 1 && !port.name.ends_with(']') {
@@ -93,6 +89,14 @@ pub struct SignalGroup {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hsr: crate::hsr::Blocks,
+    #[serde(
+        default,
+        rename = "rtlReview",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub rtl_review: crate::rtl_changes::Baselines,
     #[serde(default, skip_serializing_if = "crate::rdl::Catalog::empty")]
     pub rdl: crate::rdl::Catalog,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -105,17 +109,21 @@ pub struct Project {
     pub review: crate::review::Review,
     pub version: u32,
     pub name: String,
-    next_id: Id,
+    pub(crate) next_id: Id,
     pub definitions: BTreeMap<Id, Definition>,
     pub instances: BTreeMap<Id, Instance>,
     pub connections: Vec<Wire>,
     #[serde(default)]
     pub groups: BTreeMap<Id, SignalGroup>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logic_blocks: BTreeMap<Id, crate::logic_block::LogicBlock>,
     pub layout: BTreeMap<Id, [f32; 2]>,
 }
 impl Project {
     pub fn empty() -> Self {
         Self {
+            hsr: Default::default(),
+            rtl_review: Default::default(),
             version: 1,
             rdl: Default::default(),
             notes: Default::default(),
@@ -128,10 +136,11 @@ impl Project {
             instances: Default::default(),
             connections: vec![],
             groups: Default::default(),
+            logic_blocks: Default::default(),
             layout: Default::default(),
         }
     }
-    fn id(&mut self) -> Id {
+    pub(crate) fn id(&mut self) -> Id {
         let id = self.next_id;
         self.next_id += 1;
         id
@@ -238,7 +247,14 @@ impl Project {
             return Err("Select an output and an input.".into());
         }
         let (from, to) = if pa.output { (a, b) } else { (b, a) };
-        if self.connections.iter().any(|w| w.to == to) {
+        let occupied = self.connections.iter().any(|w| w.to == to)
+            || (!self.logic_blocks.is_empty() && {
+                let sinks = self.bound_sinks(to);
+                self.connections
+                    .iter()
+                    .any(|w| self.bound_sinks(w.to).iter().any(|e| sinks.contains(e)))
+            });
+        if occupied {
             return Err("Input already has a driver.".into());
         }
         Ok(Wire {
@@ -251,6 +267,7 @@ impl Project {
     pub fn connect(&mut self, a: End, b: End) -> Result<(), String> {
         let wire = self.connection_candidate(a, b)?;
         self.connections.push(wire);
+        self.expose_crossings();
         Ok(())
     }
     pub fn trim_connections(&mut self) {
@@ -344,6 +361,13 @@ impl Project {
         Ok(())
     }
     pub fn remove(&mut self, id: Id) {
+        self.logic_blocks.remove(&id);
+        for g in self.logic_blocks.values_mut() {
+            g.members.remove(&id);
+            for v in g.bindings.values_mut() {
+                v.retain(|e| e.instance != id);
+            }
+        }
         self.review.hidden_blocks.remove(&id);
         self.review.hidden_signals.retain(|e| e.instance != id);
         self.review.colors.retain(|(e, _)| e.instance != id);
@@ -436,76 +460,10 @@ impl Project {
         p
     }
     pub fn validate(&self) -> Result<(), String> {
-        self.rdl.validate()?;
-        if self.version != 1 {
-            return Err("Unsupported project version.".into());
-        }
-        let mut ids = BTreeSet::new();
-        for id in self
-            .groups
-            .keys()
-            .chain(self.definitions.keys())
-            .chain(self.instances.keys())
-            .chain(
-                self.definitions
-                    .values()
-                    .flat_map(|d| d.ports.iter().map(|p| &p.id)),
-            )
-        {
-            if *id == 0 || *id >= self.next_id || !ids.insert(*id) {
-                return Err("Invalid object ID.".into());
-            }
-        }
-        if self.next_id == Id::MAX
-            || self
-                .definitions
-                .values()
-                .flat_map(|d| &d.ports)
-                .any(|p| p.width == 0)
-        {
-            return Err("Invalid port width or ID range.".into());
-        }
-        if self.instances.keys().ne(self.layout.keys())
-            || self
-                .instances
-                .values()
-                .any(|i| !self.definitions.contains_key(&i.definition))
-        {
-            return Err("Invalid instance definition or layout.".into());
-        }
-        for g in self.groups.values() {
-            if g.blocks[0] == g.blocks[1]
-                || !g.blocks.iter().all(|i| self.instances.contains_key(i))
-            {
-                return Err("Invalid signal group endpoints.".into());
-            }
-        }
-        for child in self.modules.values() {
-            child.validate()?;
-        }
-        let mut sinks = BTreeSet::new();
-        for w in &self.connections {
-            if let Some(id) = w.group {
-                let g = self.groups.get(&id).ok_or("Unknown signal group")?;
-                if w.from.instance == w.to.instance
-                    || !g.blocks.contains(&w.from.instance)
-                    || !g.blocks.contains(&w.to.instance)
-                {
-                    return Err("Group membership does not match endpoints.".into());
-                }
-            }
-            let a = self.port(w.from).ok_or("Unknown source")?;
-            let b = self.port(w.to).ok_or("Unknown sink")?;
-            if !a.output
-                || b.output
-                || w.width == 0
-                || w.width > a.width.min(b.width)
-                || !sinks.insert((w.to.instance, w.to.port))
-            {
-                return Err("Invalid connection.".into());
-            }
-        }
-        Ok(())
+        crate::diagnostics::errors(self)
+            .into_iter()
+            .next()
+            .map_or(Ok(()), |e| Err(format!("{}: {}", e.field, e.message)))
     }
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         self.write_json(dir, false)
@@ -527,9 +485,13 @@ impl Project {
         Ok(())
     }
     pub fn load(dir: &Path) -> Result<Self, String> {
-        let file = File::open(dir.join("project.json")).map_err(|e| e.to_string())?;
+        let bytes = std::fs::read(dir.join("project.json")).map_err(|e| e.to_string())?;
+        Self::decode(&bytes)
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut p: Self =
-            serde_json::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+            serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes))
+                .map_err(|e| e.to_string())?;
         p.validate()?;
         crate::notes::migrate(&mut p);
         Ok(p)

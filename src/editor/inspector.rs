@@ -37,7 +37,10 @@ impl Editor {
             .show(ctx, |ui| {
                 design::apply(ui);
                 ui.heading("Properties");
-                if self.section == Section::Notes && self.selected.is_some() && self.line.is_none()
+                if !self.hsr_active()
+                    && self.section == Section::Notes
+                    && self.selected.is_some()
+                    && self.line.is_none()
                 {
                     ui.horizontal_wrapped(|ui| {
                         for keyword in notes::KEYWORDS {
@@ -56,6 +59,10 @@ impl Editor {
                     .auto_shrink([false, false])
                     .show(&mut content, |ui| {
                         ui.set_min_width(ui.available_width());
+                        if self.hsr_active() {
+                            self.hsr_properties(ui);
+                            return;
+                        }
                         if let Some(line) = self.line {
                             self.line_inspector(ui, line);
                             return;
@@ -120,7 +127,9 @@ impl Editor {
                                 return;
                             }
                             ui.menu_button("More", |ui| {
-                                if ui.button("Reuse definition").clicked() {
+                                if !self.project.logic_blocks.contains_key(&id)
+                                    && ui.button("Reuse definition").clicked()
+                                {
                                     let [x, y] = self.project.layout[&id];
                                     self.selected =
                                         Some(self.project.reuse_instance(id, [x + 32., y + 56.]));
@@ -137,6 +146,7 @@ impl Editor {
                                 }
                             });
                         });
+                        self.logic_properties(ui, id);
                         if self.selected != Some(id) {
                             return;
                         }
@@ -277,7 +287,7 @@ impl Editor {
                 ui.label(prompt);
             }
             if ui.button("Cancel (Esc)").clicked() {
-                self.note_pick = None;
+                self.cancel_note_pick(ui.ctx());
             }
             return;
         }
@@ -336,8 +346,12 @@ impl Editor {
                         } else {
                             entry.title.clone()
                         };
-                        if ui
-                            .selectable_label(selected, caption)
+                        let caption_response = ui.selectable_label(selected, caption);
+                        if selected && self.scroll_note {
+                            caption_response.scroll_to_me(Some(Align::Min));
+                            self.scroll_note = false;
+                        }
+                        if caption_response
                             .on_hover_text("Show or hide references in this drawing")
                             .clicked()
                         {
@@ -347,18 +361,31 @@ impl Editor {
                                 entry: (!selected).then_some(i),
                             });
                         }
+                        let mut title_focused = false;
                         ui.horizontal(|ui| {
                             ui.label("Title");
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.small_button("Remove").clicked() {
                                     remove = Some(i);
                                 }
-                                self.dirty |=
-                                    design::name_field(ui, &mut entry.title, ui.available_width())
-                                        .changed();
+                                let title = design::name_field(ui, &mut entry.title, ui.available_width());
+                                title_focused = title.has_focus();
+                                self.dirty |= title.changed();
                             });
                         });
                         let field = ui.make_persistent_id("note_text");
+                        if selected {
+                            if let Some(query)=self.search.highlight.take() {
+                                let text=notes::render(&entry.body,&symbols);
+                                if let Some((a,b))=super::search::match_range(&text,&query) {
+                                    let mut state=TextEdit::load_state(ui.ctx(),field).unwrap_or_default();
+                                    use eframe::egui::text::{CCursor,CCursorRange};
+                                    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a),CCursor::new(b))));
+                                    state.store(ui.ctx(),field);
+                                    ui.memory_mut(|m|m.request_focus(field));
+                                }
+                            }
+                        }
                         note_field(
                             ui,
                             &mut entry.body,
@@ -367,6 +394,22 @@ impl Editor {
                             &mut jump,
                             kind == NoteKind::Function,
                         );
+                        for issue in entry.followups.clone(){
+                            if issue.current.is_some(){continue}
+                            ui.label(format!("Missing reference · {}",issue.label));
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.small_button("Replace reference").clicked(){
+                                    let inside=matches!(issue.target,Target::Child(_)|Target::ChildPin(_)) && inside;
+                                    self.start_pick(ui,field,id,kind==NoteKind::Verification,i,entry,&symbols,inside);
+                                    if let Some(p)=&mut self.note_pick{p.replace=Some(issue.target);}
+                                    self.registers.open=matches!(issue.target,Target::Rdl(_));
+                                }
+                                if ui.small_button("Unlink").clicked(){
+                                    for part in &mut entry.body{if matches!(part,Part::Reference{target,..} if *target==issue.target){*part=Part::Text(issue.label.clone());}}
+                                    entry.prune_followups();self.dirty=true;
+                                }
+                            });
+                        }
                         if kind == NoteKind::Function {
                             let pending: std::collections::BTreeSet<_> = entry
                                 .body
@@ -400,20 +443,23 @@ impl Editor {
                             }
                         }
                         ui.horizontal_wrapped(|ui| {
-                            let from_sheet = ui.small_button("Pick from drawing").clicked();
-                            let from_inside =
-                                inside && ui.small_button("Pick inside module").clicked();
-                            if from_sheet || from_inside {
-                                self.start_pick(
-                                    ui,
-                                    field,
-                                    id,
-                                    heading == "Verification notes",
-                                    i,
-                                    entry,
-                                    &symbols,
-                                    from_inside,
-                                );
+                            let active = title_focused || ui.memory(|m| m.has_focus(field))
+                                || (selected && !super::shortcuts::editing_text(ui.ctx()));
+                            let keys = active && self.shortcuts_available(ui.ctx()) && self.note_pick.is_none();
+                            let mut action = None;
+                            for (key, label, enabled) in [
+                                (Key::F1, "F1  Drawing", true),
+                                (Key::F2, "F2  Inside module", inside),
+                                (Key::F3, "F3  Registers", true),
+                            ] {
+                                let clicked = ui.add_enabled(enabled, Button::new(label).small()).clicked();
+                                if clicked || (keys && super::shortcuts::function_pressed(ui.ctx(), key) && enabled) {
+                                    action = Some(key);
+                                }
+                            }
+                            if let Some(key) = action {
+                                self.start_pick(ui, field, id, kind == NoteKind::Verification, i, entry, &symbols, key == Key::F2);
+                                self.registers.open = key == Key::F3;
                             }
                         });
                     });
@@ -426,7 +472,11 @@ impl Editor {
                     self.dirty = true;
                 }
                 if ui.button(add).clicked() {
-                    entries.push(notes::NoteEntry::default());
+                    let mut entry=notes::NoteEntry::default();
+                    if kind==NoteKind::Verification {
+                        if let Err(e)=entry.verification_id(){self.message=e;return}
+                    }
+                    entries.push(entry);
                     self.dirty = true;
                 }
             });
@@ -434,7 +484,7 @@ impl Editor {
         }
         notes::put(&mut self.project.notes, id, note);
         match jump {
-            Some(Target::Rdl(key)) => self.rdl_detail = Some(key),
+            Some(Target::Rdl(key)) => self.show_register(key),
             Some(target @ (Target::Port(_) | Target::LocalPin(_))) => {
                 let end = match target {
                     Target::Port(port) => End { instance: id, port },
@@ -478,6 +528,12 @@ fn note_field(
     allow_pending: bool,
 ) {
     let id = ui.make_persistent_id("note_text");
+    if ui
+        .data_mut(|d| d.remove_temp::<bool>(id.with("restore_focus")))
+        .unwrap_or(false)
+    {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
     let old = notes::render(parts, symbols);
     let mut text = old.clone();
     let active = eframe::egui::Id::new("active_note_field");
@@ -613,6 +669,154 @@ fn note_field(
 mod tests {
     use super::*;
     #[test]
+    fn repeated_note_shortcuts_arm_once_per_click_and_return_to_the_same_note() {
+        for key in [Key::F1, Key::F3] {
+            let mut project = Project::example();
+            let example =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550");
+            project.rdl = crate::project_files::load(&example).unwrap().rdl;
+            let wire = project.connections[0].clone();
+            let owner = wire.to.instance;
+            project.notes.get_mut(&owner).unwrap().functions[0] = Default::default();
+            let mut editor = Editor::with_project(project);
+            editor.selected = Some(owner);
+            editor.properties = true;
+            editor.section = Section::Notes;
+            editor.note_view = Some(NoteView {
+                owner,
+                kind: NoteKind::Function,
+                entry: Some(0),
+            });
+            let ctx = Context::default();
+            let frame = |editor: &mut Editor, events| {
+                ctx.run(
+                    RawInput {
+                        events,
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500., 900.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        if editor.registers.open {
+                            editor.navigation_shortcuts(ctx);
+                            editor.register_workspace(ctx);
+                        } else {
+                            editor.inspector(ctx);
+                            editor.navigation_shortcuts(ctx);
+                            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                                if editor.note_pick.is_some() && !editor.registers.open {
+                                    editor.note_pick_canvas(ui);
+                                }
+                            });
+                        }
+                    },
+                )
+            };
+            let press = |down| Event::Key {
+                key,
+                physical_key: None,
+                pressed: down,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            frame(&mut editor, vec![]);
+            for count in 1..=2 {
+                frame(&mut editor, vec![press(true)]);
+                assert!(editor.note_pick.is_some());
+                frame(&mut editor, vec![press(false)]);
+                frame(&mut editor, vec![press(true)]);
+                let output = frame(&mut editor, vec![press(false)]);
+                assert!(editor.note_pick.is_some());
+                assert_eq!(
+                    editor.project.notes[&owner].functions[0].body.len(),
+                    count - 1
+                );
+                let pos = if key == Key::F3 {
+                    output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            Shape::Text(t)
+                                if t.pos.x < 100. && t.galley.text().starts_with("0x") =>
+                            {
+                                Some(t.pos + vec2(4., 4.))
+                            }
+                            _ => None,
+                        })
+                        .expect("register address cell")
+                } else {
+                    editor.block_rect(wire.from.instance).center() + editor.pan
+                };
+                for pressed in [true, false] {
+                    frame(
+                        &mut editor,
+                        vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ],
+                    );
+                }
+                assert!(
+                    editor.note_pick.is_none(),
+                    "{key:?} insertion {count} click {pos:?}"
+                );
+                assert!(!editor.registers.open);
+                assert_eq!(editor.project.notes[&owner].functions[0].body.len(), count);
+            }
+        }
+    }
+
+    #[test]
+    fn selected_note_function_keys_use_the_requested_reference_scope() {
+        for (key, has_child, should_pick) in [
+            (Key::F1, false, true),
+            (Key::F2, false, false),
+            (Key::F2, true, true),
+            (Key::F3, false, true),
+        ] {
+            let mut project = Project::empty();
+            let owner = project.place(Kind::Module, [0., 0.]);
+            if has_child {
+                let def = project.instances[&owner].definition;
+                project.definitions.get_mut(&def).unwrap().rtl_type = Some("child".into());
+                project.modules.insert("child".into(), Project::example());
+            }
+            project
+                .notes
+                .entry(owner)
+                .or_default()
+                .functions
+                .push(Default::default());
+            let mut editor = Editor::with_project(project);
+            editor.note_view = Some(NoteView {
+                owner,
+                kind: NoteKind::Function,
+                entry: Some(0),
+            });
+            let ctx = Context::default();
+            let input = RawInput {
+                events: vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| editor.notes_panel(ui, owner));
+            });
+            assert_eq!(editor.note_pick.is_some(), should_pick);
+            assert_eq!(editor.registers.open, key == Key::F3);
+        }
+    }
+
+    #[test]
     fn regs_input_notes_complete_local_modules_and_keep_panel_width() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/uart16550/siliconworks");
@@ -684,6 +888,8 @@ mod tests {
             .or_default()
             .functions
             .push(notes::NoteEntry {
+                note_id: None,
+                followups: vec![],
                 title: "long title".repeat(30),
                 body,
             });

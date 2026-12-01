@@ -102,6 +102,7 @@ pub(super) fn badges(
                 ui.id().with(("note_badge", owner, kind.letter())),
                 Sense::click(),
             )
+            .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(hover)
             .clicked()
         {

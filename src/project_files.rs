@@ -26,12 +26,9 @@ pub fn create(root: &Path, project: &Project) -> Result<(), String> {
     for name in ["rtl", "rdl", "siliconworks"] {
         fs::create_dir_all(root.join(name)).map_err(|e| format!("Could not create {name}: {e}"))?;
     }
+    crate::project_guides::ensure(root)?;
     project.write_json(&root.join("siliconworks"), true)
 }
-pub fn save(root: &Path, project: &Project) -> Result<(), String> {
-    project.save(&data_dir(root))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
