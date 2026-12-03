@@ -1,43 +1,155 @@
 # SiliconWorks
 
-SiliconWorks는 **RTL 설계 의도와 실제 신호 경로를 한 도면에서 리뷰하는 Windows 도구**입니다. RTL을 작성하기 전에는 블록·포트·기능 노트로 설계를 시작하고, 구현 후에는 Verilog와 SystemRDL을 가져와 내부 계층, 레지스터 필드, 검증 근거를 연결해 살펴볼 수 있습니다.
+SiliconWorks는 RTL 설계 의도를 블록·포트·노트로 작성하고, 구현된 회로에서 신호 하나가 어디까지 영향을 주는지 추적하는 Windows 설계·리뷰 도구입니다.
 
-[Windows 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [UART16550 예제](examples/uart16550/README.md) · [사용 가이드](docs/USER_GUIDE.md)
+[Windows x64 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [사용 가이드](docs/USER_GUIDE.md)
 
-## RTL을 쓰기 전에 요청 제어기 설계하기
+| 도면 작성 | 설계 리뷰 | 구현 확인 |
+| --- | --- | --- |
+| [01 프로젝트](#step01) · [02 작업 화면](#step02) · [03 모듈 재사용](#step03) | [07 신호와 로직 그룹](#step07) · [08 계층 검색](#step08) · [09 설계 노트](#step09) | [12 영향 추적](#step12) · [13 변경 검토](#step13) |
+| [04 로직 배치](#step04) · [05 포트](#step05) · [06 배선](#step06) | [10 RTL 가져오기](#step10) · [11 레지스터](#step11) | [14 요구사항](#step14) · [15 설계 진단](#step15) |
 
-요청을 받는 `u_request`, 우선순위를 판단하는 조합 로직 `u_arb`, 선택 결과를 보관하는 순차 로직 `u_hold`를 배치한 장면입니다. 4비트 우선순위 입력을 선택하면 도면에서 해당 배선과 양 끝 포트가 강조됩니다. 각 블록의 **F**를 열어 중재 조건이나 grant 유지 조건을 기록할 수 있어, 아직 내부 구현이 정해지지 않은 시점에도 인터페이스를 리뷰할 수 있습니다.
+<a id="step01"></a>
+## 01. 빈 프로젝트에서 시작하기
 
-![요청 제어기의 세 블록과 선택된 4비트 우선순위 배선](docs/screenshots/design.png)
+배포 ZIP을 풀고 **SiliconWorks.exe → File → New Project**에서 빈 폴더를 고릅니다. 이름을 `request-controller`로 지정하고 **Ctrl+S**로 저장합니다. 다시 열 때는 **File → Open Project**에서 같은 폴더를 선택합니다.
 
-## UART 수신 입력이 어느 FF를 거치는지 확인하기
+```text
+request-controller/
+├── .github/                    # 외부 편집기용 작업 지침
+├── rtl/                        # Verilog 원본
+├── rdl/                        # SystemRDL 원본
+└── siliconworks/project.json   # 도면, 연결, 노트와 가져온 설계 정보
+```
 
-UART16550 예제에서 `regs → i_uart_sync_flops`를 열면 동기화 모듈이 개별 플립플롭과 내부 배선으로 펼쳐집니다. 화면 오른쪽에는 선택한 첫 번째 샘플링 FF의 기능 노트가 열려 있습니다. 인스턴스 이름만 아는 경우에는 **Ctrl+P**로 검색해 부모 도면에서 해당 위치를 찾을 수 있습니다.
+![빈 요청 제어기 프로젝트를 다시 연 Diagram](docs/screenshots/tutorial/start.png)
 
-![UART 동기화 모듈의 내부 배선과 선택한 FF의 한국어 기능 노트](docs/screenshots/hierarchy.png)
+<a id="step02"></a>
+## 02. 도면에서 보기와 편집 전환하기
 
-## 포트 두 개 사이의 영향 경로 좁히기
+아래는 배선을 마친 뒤의 전체 화면입니다. 왼쪽 트리에서 인스턴스를 찾고, 가운데 Diagram에서 배치하거나 연결하고, 오른쪽 Properties에서 선택 항목을 편집합니다. **휠**은 커서 위치를 기준으로 확대·축소하고 **가운데 버튼 드래그**는 도면을 이동합니다. **Fit**으로 전체 구성을 다시 봅니다. 툴바의 **1**은 선택 도구입니다.
 
-중재기의 `u_arb.grant`가 레지스터의 `u_hold.next_grant`에 어떻게 이어지는지 **Trace**에서 확인한 장면입니다. **From**만 고르면 도달 가능한 포트를 탐색하고, **To**까지 지정하면 두 지점 사이의 경로를 강조합니다. 미완성 로직을 지나 보수적으로 포함된 경로는 주황색 점선으로 구분합니다.
+![요청 제어기의 하이라키, 배치 툴바, 도면과 속성 패널](docs/screenshots/tutorial/overview.png)
 
-![Trace의 From과 To, 경로 포트 목록 및 강조된 grant 경로](docs/screenshots/trace.png)
+<a id="step03"></a>
+## 03. 모듈 하나를 정의하고 두 곳에 배치하기
 
-## 레지스터의 비트 정의에서 설계 노트로 이동하기
+**2 · Module**을 누르고 도면을 클릭합니다. Properties에서 정의명을 `request_if`, 인스턴스 이름을 `u_request`로 바꿉니다. **Properties → More → Reuse definition**으로 두 번째 인스턴스를 만들고 `u_request_aux`로 이름을 지정합니다. 이후 포트를 정의하면 두 인스턴스에 모두 나타납니다. 각 위치의 노트는 독립적으로 편집할 수 있습니다.
 
-UART의 분주기 접근을 제어하는 **DLAB**가 어느 비트인지 확인하려면 **Registers**에서 `lcr`을 선택합니다. 비트 배치에서 `dlab`을 누르면 오른쪽에 주소 **0x3**, 비트 **[7:7]**, 소프트웨어 접근 권한 **rw**가 표시됩니다. 바로 아래 **Referenced by**의 ‘분주기 프로그래밍’을 누르면 이 필드를 사용하는 인스턴스의 기능 노트로 이동합니다.
+![u_request와 u_request_aux가 같은 request_if 정의를 사용하는 화면](docs/screenshots/tutorial/reuse.png)
 
-![SystemRDL에서 가져온 UART LCR 레지스터와 선택한 DLAB 필드, 이를 참조하는 노트](docs/screenshots/registers.png)
+<a id="step04"></a>
+## 04. 조합 판단과 순차 저장 나누기
 
-## 요구사항을 회로와 검증 노트에 연결하기
+**4 · Combi**를 골라 요청을 판정하는 `u_arb`를 놓습니다. 오른쪽에 **5 · Sequential**로 판정 결과를 저장할 `u_hold`를 놓습니다. 하이라키의 종류 아이콘과 도면의 블록 헤더로 두 로직을 구별할 수 있습니다.
 
-“수신 측이 수락할 때까지 grant가 유지되어야 한다”는 요구사항을 **$HSR** 블록으로 작성한 예시입니다. 점선은 관련 포트를 가리키고, 오른쪽 **Criteria**에는 판정 기준과 ‘Check grant stability’ 검증 노트가 연결되어 있습니다. 이 장면은 검증 계획을 작성한 단계라 **Satisfied**가 비어 있습니다. 검토자는 원본 노트를 열어 확인한 뒤 결과를 기록할 수 있습니다.
+![두 모듈 옆에 배치한 조합 로직 u_arb와 순차 로직 u_hold](docs/screenshots/tutorial/logic.png)
 
-![grant 안정성 HSR 블록의 포트 연결, 판정 기준, 검증 계획과 첨부 노트](docs/screenshots/hsr.png)
+<a id="step05"></a>
+## 05. 포트를 만들고 폭 지정하기
 
-## 직접 열어보기
+**6 · Port**로 블록의 왼쪽 절반을 클릭하면 입력, 오른쪽 절반을 클릭하면 출력이 생깁니다. **Properties → Ports**에서도 추가할 수 있습니다. 아래 포트들을 준비합니다. `data`는 이름과 폭을 한 번 입력하면 재사용한 모듈에도 반영됩니다.
 
-1. [최신 릴리스](https://github.com/jdkim93/SiliconWorks/releases/latest)에서 **SiliconWorks-Windows-x64.zip**을 받아 압축을 풀고 **SiliconWorks.exe**를 실행합니다.
-2. **File → Open Project**에서 압축을 푼 폴더의 `examples/uart16550`을 선택합니다. 저장된 예제는 Rust, Yosys, SystemRDL 컴파일러 설치 없이 열 수 있습니다.
-3. 왼쪽에서 **regs → i_uart_sync_flops**를 더블클릭해 내부 도면을 열거나, **Registers**에서 **lcr → dlab**을 선택해 위 장면을 따라갑니다.
+| 블록 | 입력 | 출력 |
+| --- | --- | --- |
+| u_request | | data (8), valid (1) |
+| u_arb | data_in (8), valid_in (1) | grant (1) |
+| u_hold | upper (4), next_grant (1) | |
 
-새 프로젝트 만들기, RTL 변경 비교, 리뷰 작업함, CLI 조회 및 빌드 방법은 [사용 가이드](docs/USER_GUIDE.md)에 정리되어 있습니다.
+![공통 모듈 정의의 data와 valid 출력 및 폭 편집 화면](docs/screenshots/tutorial/ports.png)
+
+<a id="step06"></a>
+## 06. 한 버스를 전체 폭과 일부 비트로 나누어 연결하기
+
+**7 · Wire**로 `u_request.data`에서 `u_arb.data_in`으로 연결하고, 같은 출력에서 `u_hold.upper`로 한 번 더 연결합니다. 선을 선택한 뒤 **Properties → Receivers**에서 **upper 쪽 Source**를 열고 MSB **7**, LSB **4**를 적용합니다. 이제 첫 수신처는 `data[7:0]`, 둘째 수신처는 `data[7:4]`를 받습니다. 중간 4비트가 필요하면 같은 자리에서 **5**, **2**로 바꿉니다. 나머지는 `valid → valid_in`, `grant → next_grant`를 잇습니다.
+
+![같은 data 출력에 연결된 두 수신처와 서로 다른 Source 범위](docs/screenshots/tutorial/wire.png)
+
+<a id="step07"></a>
+## 07. 신호 묶음과 기능 단위로 도면 정리하기
+
+**8 · Signal Group**에서 `u_request`와 `u_arb`를 선택하고 그룹명을 `request_bus`로 지정합니다. **Include**로 기존 data와 valid를 편입합니다. 묶음을 선택하면 멤버를 확인할 수 있습니다.
+
+![request_bus의 두 끝과 개별 신호 멤버](docs/screenshots/tutorial/bundle.png)
+
+**Place → Group existing logic…**에서 `u_arb`와 `u_hold`를 선택해 `grant_control`로 묶습니다. **$grant_control**을 더블클릭하면 경계 안에서 원래 로직과 배선을 볼 수 있습니다. 처음부터 빈 기능 블록을 설계하려면 **3 · Logic Block**을 사용합니다.
+
+![펼친 grant_control 경계 안의 조합·순차 로직과 내부 배선](docs/screenshots/tutorial/members.png)
+
+<a id="step08"></a>
+## 08. 이름만 아는 인스턴스 찾아 들어가기
+
+여기서는 계층이 깊은 **UART16550** 예제를 엽니다. **Ctrl+P**에서 `i_uart_sync_flops`를 입력하면 결과에 인스턴스 경로가 나옵니다. 모듈 결과를 선택하면 부모 도면에서 해당 블록이 선택됩니다. **더블클릭**하면 내부로 들어갑니다. 현재 도면에서 위치만 찾을 때는 왼쪽 트리의 이름을 **한 번** 누릅니다.
+
+![검색 결과에 나타난 UART 동기화 인스턴스 경로](docs/screenshots/tutorial/search.png)
+
+![regs 아래의 동기화 모듈 내부로 들어간 도면](docs/screenshots/tutorial/inside.png)
+
+<a id="step09"></a>
+## 09. 설계 의도와 검증 조건을 회로에 연결하기
+
+요청 제어기로 돌아와 `u_hold`를 선택합니다. 기능 노트 **F**에 ‘입력된 grant를 수신 측이 수락할 때까지 유지한다’를 쓰고, 검증 노트 **V**에는 ‘수락을 두 클록 동안 지연했을 때 grant가 유지되는지 확인한다’를 기록합니다. 편집 중 **F1**을 누르고 현재 도면의 포트를 선택하면 본문에 링크가 들어갑니다. 내부 도면 참조는 **F2**, 레지스터 참조는 **F3**으로 고릅니다. 키보드로는 `i` 입력 후 **Tab**으로 `inputs`를 완성하고 포트를 선택합니다.
+
+![u_hold의 기능 노트와 next_grant 포트 참조](docs/screenshots/tutorial/note.png)
+
+<a id="step10"></a>
+## 10. RTL 폴더를 가져와 내부 회로 리뷰하기
+
+**File → Import RTL Folder**에서 `examples/uart16550/rtl`을 선택하고 최상위 모듈 **uart_top**을 엽니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새로 가져올 때는 Yosys가 필요합니다. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
+
+![UART RTL 폴더에서 가져온 동기화 모듈의 실제 내부 구조](docs/screenshots/tutorial/rtl.png)
+
+<a id="step11"></a>
+## 11. 레지스터 비트에서 설계 노트까지 이동하기
+
+UART 프로젝트에서 **File → Import SystemRDL**로 `rdl/uart16550.rdl`을 선택합니다. **Registers**에서 `lcr` 행을 고른 뒤 하단의 `dlab` 필드를 누릅니다. 주소 **0x3**, 비트 **7**, SW 접근 **rw**, 리셋 **0**을 확인할 수 있습니다. 오른쪽 **Referenced by**에서 ‘분주기 프로그래밍’을 열면 이 비트를 참조한 설계 노트로 돌아갑니다. 새 원본을 가져오려면 Python과 systemrdl-compiler가 필요합니다.
+
+![LCR 주소, DLAB 비트의 reset과 access, 해당 필드를 참조하는 노트](docs/screenshots/tutorial/register.png)
+
+<a id="step12"></a>
+## 12. 영향을 받는 범위와 두 포트 사이의 경로 추적하기
+
+송신 FIFO에 쓰기가 전달되는 과정을 따라갑니다. **Trace**에서 From을 `uart_top/regs/transmitter.tf_push`로 설정하면 도달 가능한 포트를 확인할 수 있습니다.
+
+![tf_push 하나를 시작점으로 지정한 조회](docs/screenshots/tutorial/from.png)
+
+To에 `uart_top/regs/transmitter/fifo_tx/tfifo.we`를 지정하면 FIFO의 `push`를 지나 RAM 쓰기 허용 포트 `we`로 이어지는 경로가 남습니다. 포트의 짧은 선을 더블클릭하면 그쪽 이웃만 펼칩니다. 두 끝점을 이미 안다면 To부터 선택할 수 있습니다. **Export .txt**로 조회 결과를 저장합니다.
+
+![tf_push에서 FIFO의 push를 거쳐 RAM의 we에 이르는 계층 경로](docs/screenshots/tutorial/path.png)
+
+<a id="step13"></a>
+## 13. 설계 변경을 비교하고 사람이 확인할 노트 찾기
+
+**UART 예제 복사본**에서 진행합니다. 첫 사례는 RTL 쪽 `uart_top`에 1비트 입력 `review_enable`을 추가한 경우입니다. RTL 폴더를 다시 가져와 **Compare with original project → Preview RTL changes**에서 추가될 포트를 확인합니다. 해당 변경을 채택하려면 **Apply**, 현재 설계를 유지하려면 **Keep project**를 선택합니다.
+
+![UART 최상위 입력 review_enable 추가를 적용하기 전 미리보기](docs/screenshots/tutorial/compare.png)
+
+두 번째 사례에서는 RDL의 `lcr.dlab` 리셋값을 **0 → 1**로 바꾸고 다시 가져옵니다. 미리보기를 적용한 뒤 **Follow-ups**를 열면 이 필드를 참조해서 재검토가 필요한 노트가 모입니다. 원본 노트에서 설명을 확인하고 **Mark reviewed**로 완료합니다.
+
+![DLAB 변경 후 검토가 필요한 UART 노트 목록](docs/screenshots/tutorial/follow.png)
+
+<a id="step14"></a>
+## 14. 요구사항에서 검증 근거 열기
+
+요청 제어기에서 **9 · HSR**로 블록을 놓고 **Requirements**에 ‘수신 측이 수락할 때까지 grant를 유지한다’를 작성합니다. **Link module or port…**로 관련 포트를 연결하고, **Criteria**에는 ‘수락 대기 중 연속된 두 클록에서 grant가 같다’를 적습니다. 09장에서 작성한 **Check grant stability**를 첨부하면 기준에서 원본 검증 노트를 열 수 있습니다. 이 실습은 검증 계획을 기록한 단계이므로 **Satisfied**는 비워 둡니다.
+
+![Grant stability 요구사항, 관련 포트, 판정 기준과 첨부 검증 노트](docs/screenshots/tutorial/hsr.png)
+
+<a id="step15"></a>
+## 15. GUI와 CLI로 같은 설계 진단하기
+
+요청 제어기를 저장하고 **File → Validate Design…**을 실행합니다. 예제의 두 번째 인스턴스 `u_request_aux`는 포트를 공유하지만 배선을 추가하지 않았습니다. **Incomplete**에서 해당 포트를 확인합니다. PowerShell에서 같은 저장본에 대해 아래 명령을 실행하면 결과를 JSON으로 받을 수 있습니다. GUI는 편집 중인 설계까지 검사하므로 두 결과를 비교할 때는 먼저 저장합니다.
+
+![요청 제어기의 미연결 포트를 보여주는 설계 진단](docs/screenshots/tutorial/diagnose.png)
+
+```powershell
+$sw = 'C:/tools/SiliconWorks.exe'
+& $sw validate './examples/request-controller' | Out-String
+& $sw inspect './examples/uart16550' 'uart_top/regs' | Out-String
+& $sw connections './examples/uart16550' 'uart_top/regs/transmitter.tf_push' | Out-String
+& $sw trace './examples/uart16550' 'uart_top/regs/transmitter.tf_push' 'uart_top/regs/transmitter/fifo_tx/tfifo.we' | Out-String
+```
+
+실습 저장본의 CLI 결과는 `valid: true`, 구조 오류 0건, 미연결 2건입니다. 두 항목 모두 `Request controller/u_request_aux`이며 메시지는 각각 `No wire for port data`, `No wire for port valid`입니다.
+
+VS Code에서 프로젝트 루트를 열면 `.github/instructions/`에 설계 JSON·RTL·RDL용 지침이 있습니다. 외부 도구가 JSON을 수정할 때의 새로고침, 저장 충돌 처리와 CLI 종료 코드는 [사용 가이드](docs/USER_GUIDE.md)에 정리되어 있습니다.
