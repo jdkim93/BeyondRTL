@@ -7,7 +7,8 @@ use std::{
     collections::{BTreeMap, BinaryHeap},
 };
 
-const CLEAR: f32 = 7.;
+const CLEAR: f32 = 9.;
+const PORT_LEAD: f32 = 12.;
 type Key = (Id, Id, [u32; 4]);
 #[derive(Default)]
 pub struct Router {
@@ -67,27 +68,51 @@ fn solve(
     b: Pos2,
     lane: Option<f32>,
 ) -> Option<Vec<Pos2>> {
-    let direct = canvas::route(
-        a,
-        b,
-        1.,
-        lane,
-        Some((
-            boxes
-                .get(&ids.0)
-                .copied()
-                .unwrap_or(Rect::from_min_max(a, a)),
-            boxes
-                .get(&ids.1)
-                .copied()
-                .unwrap_or(Rect::from_min_max(b, b)),
-        )),
-    );
+    // Fall back to the original clearance in tight layouts.
+    [(CLEAR, PORT_LEAD), (7., 7.)]
+        .into_iter()
+        .find_map(|(gap, lead)| {
+            let channel = (b.x - a.x) * 0.5;
+            let lead = if channel >= gap {
+                lead.min(channel)
+            } else {
+                lead
+            };
+            solve_with_clearance(boxes, ids, a, b, lane, gap, lead)
+        })
+}
+
+fn solve_with_clearance(
+    boxes: &BTreeMap<Id, Rect>,
+    ids: (Id, Id),
+    a: Pos2,
+    b: Pos2,
+    lane: Option<f32>,
+    gap: f32,
+    lead: f32,
+) -> Option<Vec<Pos2>> {
+    let bounds = |id: Id, pin| {
+        boxes
+            .get(&id)
+            .copied()
+            .unwrap_or(Rect::from_min_max(pin, pin))
+    };
+    let direct = canvas::route(a, b, 1., lane, Some((bounds(ids.0, a), bounds(ids.1, b))));
+    let obstacle = |id, r: Rect| {
+        let mut padded = r.expand(gap);
+        if id == ids.0 {
+            padded.max.x = padded.max.x.max(a.x + lead);
+        }
+        if id == ids.1 {
+            padded.min.x = padded.min.x.min(b.x - lead);
+        }
+        padded
+    };
     let clear = |i: usize, n: usize, p: Pos2, q: Pos2| {
-        boxes.iter().all(|(&id, r)| {
-            let own_exit = id == ids.0 && i == 0 && p.y == q.y && q.x >= p.x;
-            let own_entry = id == ids.1 && i + 1 == n && p.y == q.y && q.x >= p.x;
-            own_exit || own_entry || !crosses(p, q, r.expand(CLEAR))
+        boxes.iter().all(|(&id, &r)| {
+            let exit = id == ids.0 && i == 0 && p.y == q.y && q.x >= p.x;
+            let entry = id == ids.1 && i + 1 == n && p.y == q.y && q.x >= p.x;
+            exit || entry || !crosses(p, q, obstacle(id, r))
         })
     };
     if direct
@@ -97,12 +122,12 @@ fn solve(
     {
         return Some(direct);
     }
-    let start = pos2(a.x + CLEAR, a.y);
-    let goal = pos2(b.x - CLEAR, b.y);
+    let start = pos2(a.x + lead, a.y);
+    let goal = pos2(b.x - lead, b.y);
     if !clear(0, 3, a, start) || !clear(2, 3, goal, b) {
         return None;
     }
-    let obstacles: Vec<_> = boxes.values().map(|r| r.expand(CLEAR)).collect();
+    let obstacles: Vec<_> = boxes.iter().map(|(&id, &r)| obstacle(id, r)).collect();
     let mut p = search(start, goal, &obstacles)?;
     p.insert(0, a);
     p.push(b);
@@ -214,6 +239,18 @@ fn search(start: Pos2, goal: Pos2, obs: &[Rect]) -> Option<Vec<Pos2>> {
 mod tests {
     use super::*;
     use eframe::egui::vec2;
+    #[test]
+    fn detour_keeps_pin_approaches_and_body_margins() {
+        let rect = |x, y| Rect::from_min_size(pos2(x, y), vec2(40., 40.));
+        let boxes = BTreeMap::from([(1, rect(0., 0.)), (2, rect(250., 30.)), (3, rect(110., 12.))]);
+        let a = pos2(40., 20.);
+        let b = pos2(250., 50.);
+        let path = solve(&boxes, (1, 2), a, b, None).unwrap();
+        assert!(path[1].x >= a.x + PORT_LEAD && path[1].y == a.y);
+        let before = path[path.len()-2];
+        assert!(before.x <= b.x - PORT_LEAD && before.y == b.y);
+        assert!(!intersects(&path, boxes[&3].expand(CLEAR)));
+    }
     #[test]
     fn reroutes_only_on_collision_and_reports_enclosed_ports() {
         let r = |x, y| Rect::from_min_size(pos2(x, y), vec2(30., 30.));

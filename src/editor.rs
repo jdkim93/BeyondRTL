@@ -15,6 +15,7 @@ mod registers;
 mod search;
 mod shortcuts;
 mod trace_view;
+mod wire_bridges;
 mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
@@ -1130,8 +1131,11 @@ impl Editor {
                             .is_some_and(|g| g.expanded)
                 })
                 .map(|&id| (id, self.block_rect(id)))
+                .chain(self.project.hsr.iter().map(|(&id, block)| (id, hsr::bounds(block))))
                 .collect(),
         );
+        let mut wires = Vec::new();
+        let mut labels = Vec::new();
         let mut blocked = 0;
         let mut draw = |a: Pos2,
                         b: Pos2,
@@ -1175,21 +1179,14 @@ impl Editor {
                     _ => colors.wire,
                 }
             };
-            let mut distance = pointer.map_or(f32::INFINITY, |p| wire_distance(&pts, p));
             if let Some(name) = label {
-                let text = painter.text(
-                    center,
-                    Align2::CENTER_BOTTOM,
-                    name,
-                    FontId::proportional(13.),
-                    color,
-                );
-                if pointer.is_some_and(|p| text.contains(p)) {
-                    distance = 0.;
+                let galley = painter.layout_no_wrap(name, FontId::proportional(13.), color);
+                let above_wire = center - vec2(0., 5. * self.zoom + 4.);
+                let area = Align2::CENTER_BOTTOM.anchor_size(above_wire, galley.size());
+                if pointer.is_some_and(|p| area.contains(p)) {
+                    hits.push((0., line));
                 }
-            }
-            if distance <= WIRE_HIT_RADIUS {
-                hits.push((distance, line));
+                labels.push((area, galley, color));
             }
             if let Line::Signal(src) = line {
                 branches
@@ -1197,7 +1194,7 @@ impl Editor {
                     .or_default()
                     .push(pts.clone());
             }
-            painter.add(Shape::line(pts, Stroke::new(thick, color)));
+            wires.push(wire_bridges::WirePath {line, points: pts, stroke: Stroke::new(thick, color)});
         };
         for (&id, g) in &self.project.groups {
             let count = self
@@ -1320,6 +1317,24 @@ impl Editor {
                 (src.instance, dst.instance),
             );
         }
+        let bridges = wire_bridges::add_bridges(&mut wires, 5. * self.zoom);
+        for wire in wires {
+            if let Some(mouse) = pointer {
+                let d = wire_distance(&wire.points, mouse);
+                if d <= WIRE_HIT_RADIUS { hits.push((d, wire.line)); }
+            }
+            painter.add(Shape::line(wire.points, wire.stroke));
+        }
+        for (arc, stroke) in bridges {
+            painter.add(Shape::line(arc.clone(), Stroke::new(stroke.width + 2., colors.sheet)));
+            painter.add(Shape::line(arc, stroke));
+        }
+        let paint_labels = || {
+            for (area, galley, color) in labels {
+                painter.rect_filled(area.expand2(vec2(2., 1.)), 2., colors.sheet);
+                painter.galley(area.min, galley, color);
+            }
+        };
         self.router = router;
         if blocked > 0 {
             painter.text(
@@ -1678,10 +1693,12 @@ impl Editor {
             self.start_search(Some(search::Reference::Port(self.module_path(), end)));
         }
         if let Some(pick) = trace_pick {
+            paint_labels();
             self.begin_trace(Some(pick));
             return None;
         }
         if picking {
+            paint_labels();
             return clicked_pin
                 .map(note_pick::Hit::Pin)
                 .or_else(|| picked_block.map(note_pick::Hit::Block))
@@ -1796,6 +1813,7 @@ impl Editor {
             self.hsr_selection = None;
         }
         self.draw_hsrs(ui, &painter, origin, picking);
+        paint_labels();
         if bg.clicked() && over_canvas && !snap_click {
             self.hsr_selection = None;
             if let Some(pos) = bg.interact_pointer_pos() {
@@ -2489,11 +2507,11 @@ mod tests {
         click(&ctx, &mut editor, pos2(110., 502.));
         assert!(editor.hsr_active() && editor.properties);
         let wire = editor.project.connections[0].clone();
-        click(
-            &ctx,
-            &mut editor,
-            pos2((pins[0].x + pins[1].x) * 0.5, (pins[0].y + pins[1].y) * 0.5),
-        );
+        let route = editor.router.path(
+            (wire.from.instance, wire.to.instance), pins[0], pins[1], None,
+        ).unwrap();
+        let point_on_wire = label_anchor(route);
+        click(&ctx, &mut editor, point_on_wire);
         assert_eq!(editor.line, Some(Line::Signal(wire.from)));
         editor.choose(Tool::Group);
         click(&ctx, &mut editor, pos2(120., 125.));

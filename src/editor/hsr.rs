@@ -72,7 +72,7 @@ mod tests {
     }
 }
 
-fn bounds(block: &Block) -> Rect {
+pub(super) fn bounds(block: &Block) -> Rect {
     Rect::from_min_size(pos2(block.position[0], block.position[1]), vec2(234., 64.))
 }
 fn note_label(link: &NoteLink) -> String {
