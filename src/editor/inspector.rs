@@ -28,7 +28,7 @@ impl Editor {
         SidePanel::right("properties")
             .frame(
                 Frame::NONE
-                    .fill(design::PANEL)
+                    .fill(ctx.style().visuals.window_fill)
                     .inner_margin(Margin::symmetric(12, 8)),
             )
             .resizable(true)
@@ -77,10 +77,10 @@ impl Editor {
                         let def = self.project.instances[&id].definition;
                         let boundary = self.project.definitions[&def].boundary_label();
                         if let Some(label) = boundary {
-                            ui.small(self.instance_path());
+                            ui.label(self.instance_path());
                             ui.strong(label);
                         } else {
-                            ui.small(format!(
+                            ui.label(format!(
                                 "{} / {}",
                                 self.instance_path(),
                                 self.project.instances[&id].name
@@ -161,16 +161,16 @@ impl Editor {
                                 let tab = ui.selectable_label(
                                     active,
                                     RichText::new(title).color(if active {
-                                        design::ACCENT
+                                        ui.visuals().hyperlink_color
                                     } else {
-                                        design::MUTED
+                                        ui.visuals().text_color()
                                     }),
                                 );
                                 if active {
                                     let r = tab.rect.shrink2(vec2(4., 1.));
                                     ui.painter().line_segment(
                                         [r.left_bottom(), r.right_bottom()],
-                                        Stroke::new(2., design::ACCENT),
+                                        Stroke::new(2., ui.visuals().hyperlink_color),
                                     );
                                 }
                                 if tab.clicked() {
@@ -204,8 +204,8 @@ impl Editor {
                                 "IN"
                             })
                             .monospace()
-                            .size(11.)
-                            .color(design::MUTED),
+                            .size(design::DATA_TEXT_SIZE)
+                            .color(ui.visuals().text_color()),
                         ),
                     );
                     self.dirty |= design::name_field(ui, &mut p.name, name_width)
@@ -215,8 +215,8 @@ impl Editor {
                     ui.label(
                         RichText::new(format!("[{}:0]", p.width - 1))
                             .monospace()
-                            .size(11.)
-                            .color(design::MUTED),
+                            .size(design::DATA_TEXT_SIZE)
+                            .color(ui.visuals().text_color()),
                     );
                 });
             });
@@ -260,8 +260,8 @@ impl Editor {
                     if ui.link(self.end_label(w.to)).clicked() {
                         navigate = Some((w.from, w.to.instance));
                     }
-                    ui.small(format!("{} bit", w.width));
-                    if ui.small_button("Disconnect").clicked() {
+                    ui.label(format!("{} → [{}:0]", w.range_label(),w.width-1));
+                    if ui.button("Disconnect").clicked() {
                         remove = Some(i);
                     }
                 })
@@ -302,7 +302,7 @@ impl Editor {
             .is_some_and(|key| self.project.modules.contains_key(key));
         let mut jump = None;
         let filter = self.note_view.filter(|v| v.owner == id);
-        if filter.is_some() && ui.small_button("All notes").clicked() {
+        if filter.is_some() && ui.button("All notes").clicked() {
             self.note_view = None;
         }
         for (kind, heading, add, entries) in [
@@ -365,7 +365,7 @@ impl Editor {
                         ui.horizontal(|ui| {
                             ui.label("Title");
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Remove").clicked() {
+                                if ui.button("Remove").clicked() {
                                     remove = Some(i);
                                 }
                                 let title = design::name_field(ui, &mut entry.title, ui.available_width());
@@ -398,13 +398,13 @@ impl Editor {
                             if issue.current.is_some(){continue}
                             ui.label(format!("Missing reference · {}",issue.label));
                             ui.horizontal_wrapped(|ui|{
-                                if ui.small_button("Replace reference").clicked(){
+                                if ui.button("Replace reference").clicked(){
                                     let inside=matches!(issue.target,Target::Child(_)|Target::ChildPin(_)) && inside;
                                     self.start_pick(ui,field,id,kind==NoteKind::Verification,i,entry,&symbols,inside);
                                     if let Some(p)=&mut self.note_pick{p.replace=Some(issue.target);}
                                     self.registers.open=matches!(issue.target,Target::Rdl(_));
                                 }
-                                if ui.small_button("Unlink").clicked(){
+                                if ui.button("Unlink").clicked(){
                                     for part in &mut entry.body{if matches!(part,Part::Reference{target,..} if *target==issue.target){*part=Part::Text(issue.label.clone());}}
                                     entry.prune_followups();self.dirty=true;
                                 }
@@ -425,12 +425,12 @@ impl Editor {
                             for label in pending {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.colored_label(
-                                        Color32::from_rgb(237, 159, 75),
+                                        ui.visuals().warn_fg_color,
                                         format!("Unimplemented · {label}"),
                                     );
-                                    let here = ui.small_button("Link in drawing").clicked();
+                                    let here = ui.button("Link in drawing").clicked();
                                     let within =
-                                        inside && ui.small_button("Link inside module").clicked();
+                                        inside && ui.button("Link inside module").clicked();
                                     if here || within {
                                         self.start_pick(
                                             ui, field, id, false, i, entry, &symbols, within,
@@ -452,7 +452,7 @@ impl Editor {
                                 (Key::F2, "F2  Inside module", inside),
                                 (Key::F3, "F3  Registers", true),
                             ] {
-                                let clicked = ui.add_enabled(enabled, Button::new(label).small()).clicked();
+                                let clicked = ui.add_enabled(enabled, Button::new(label)).clicked();
                                 if clicked || (keys && super::shortcuts::function_pressed(ui.ctx(), key) && enabled) {
                                     action = Some(key);
                                 }
@@ -557,7 +557,36 @@ fn note_field(
             }
         });
     }
+    let mut layout = |ui: &Ui, current: &str, wrap_width: f32| {
+        // TextEdit can request a layout after a keystroke, before show() returns.
+        let mut updated;
+        let visible = if current == old {
+            parts.as_slice()
+        } else {
+            updated = parts.clone();
+            notes::edit(&mut updated, symbols, &old, current);
+            &updated
+        };
+        let mut job = eframe::egui::text::LayoutJob::default();
+        job.wrap.max_width = wrap_width;
+        let base = TextFormat {
+            font_id: TextStyle::Body.resolve(ui.style()),
+            color: ui.visuals().text_color(),
+            ..Default::default()
+        };
+        job.append("", 0., base.clone());
+        for part in visible {
+            let (label, linked) = notes::display_part(part, symbols);
+            let mut format = base.clone();
+            if linked {
+                format.color = ui.visuals().hyperlink_color;
+            }
+            job.append(label, 0., format);
+        }
+        ui.fonts(|fonts| fonts.layout_job(job))
+    };
     let output = TextEdit::multiline(&mut text)
+        .layouter(&mut layout)
         .id(id)
         .desired_width(f32::INFINITY)
         .margin(Margin::symmetric(7, 5))

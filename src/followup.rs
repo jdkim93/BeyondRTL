@@ -75,6 +75,9 @@ pub fn signature(root: &Project, sheet: &Project, owner: Id, target: Target) -> 
             " ← {}.{} ({} bit)",
             context.instances[&w.from.instance].name, from.name, w.width
         );
+        if w.source_lsb != 0 {
+            s += &format!(" · source {}", w.range_label());
+        }
     }
     Some(s)
 }

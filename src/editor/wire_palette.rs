@@ -1,4 +1,5 @@
 //! Recent wire colors are shared by every drawing in the current UI session.
+use crate::icons::Icon;
 use eframe::egui::*;
 
 #[derive(Clone, Default)]
@@ -88,7 +89,7 @@ pub(super) fn picker(ui: &mut Ui, popup: Id, rgb: &mut [u8; 3]) -> bool {
         .add(
             Button::new("")
                 .fill(Color32::from_rgb(r, g, b))
-                .min_size(vec2(44., 22.)),
+                .min_size(vec2(44., Icon::BUTTON_HEIGHT)),
         )
         .on_hover_text("Choose wire color (C)");
     if button.clicked() {

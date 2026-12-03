@@ -1,5 +1,7 @@
 //! Register browsing is session state. Occurrence notes and their references
 //! continue to live in the design, including edits on the currently open sheet.
+#[path = "register_bits.rs"]
+mod bits;
 use super::note_view::{NoteKind, NoteView};
 use super::*;
 use crate::{
@@ -250,10 +252,16 @@ impl Editor {
         let mut find_refs = None;
         let mut cancel = false;
         SidePanel::right("register_properties")
-            .default_width(300.)
-            .width_range(210.0..=460.)
+            .frame(
+                Frame::NONE
+                    .fill(ctx.style().visuals.window_fill)
+                    .inner_margin(Margin::symmetric(12, 9)),
+            )
+            .default_width(400.)
+            .width_range(240.0..=620.)
             .show(ctx, |ui| {
-                ui.heading("Properties");
+                inspector_style::apply(ui);
+                ui.strong("Properties");
                 ui.separator();
                 let Some(id) = self.registers.selected else {
                     ui.weak("Select a register or field");
@@ -278,8 +286,11 @@ impl Editor {
                             ui.label(format!("Reset   {value}"));
                         }
                         if let Some(desc) = &item.description {
-                            ui.label(desc);
+                            ui.separator();
+                            ui.add(Label::new(desc).wrap());
                         }
+                        ui.add_space(4.);
+                        inspector_style::caption(ui, "Source");
                         ui.weak(file);
                         if picking && ui.button("Insert in note").clicked() {
                             insert = Some(id);
@@ -297,7 +308,7 @@ impl Editor {
                             } else {
                                 "Verification"
                             };
-                            ui.small(&link.path);
+                            ui.label(&link.path);
                             let title = if link.title.is_empty() {
                                 format!("Note {}", link.index + 1)
                             } else {
@@ -315,237 +326,195 @@ impl Editor {
                         }
                     });
             });
-        CentralPanel::default().show(ctx, |ui| {
-            let sources = &self.project.rdl.sources;
-            if sources.is_empty() {
-                ui.heading("Registers");
-                ui.label("Choose File → Import SystemRDL to load a register map.");
-                return;
-            }
-            let view = &mut self.registers;
-            view.source = view.source.min(sources.len() - 1);
-            ui.horizontal_wrapped(|ui| {
-                ComboBox::from_id_salt("register_map")
-                    .selected_text(map_name(&sources[view.source]))
-                    .show_ui(ui, |ui| {
-                        for (i, s) in sources.iter().enumerate() {
-                            if ui
-                                .selectable_value(&mut view.source, i, map_name(s))
-                                .on_hover_text(s.file.display().to_string())
-                                .changed()
-                            {
-                                view.selected = None;
-                                view.query.clear();
-                                view.reveal = true;
-                            }
-                        }
-                    });
-                ui.add(
-                    TextEdit::singleline(&mut view.query)
-                        .hint_text("Search name, field or 0x address")
-                        .desired_width(240.),
-                );
-                if ui
-                    .button(if picking { "Cancel" } else { "← Diagram" })
-                    .clicked()
-                {
-                    view.open = false;
-                    cancel = picking;
+        CentralPanel::default()
+            .frame(
+                Frame::NONE
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(Margin::symmetric(14, 10)),
+            )
+            .show(ctx, |ui| {
+                inspector_style::apply(ui);
+                let sources = &self.project.rdl.sources;
+                if sources.is_empty() {
+                    ui.heading("Registers");
+                    ui.label("Choose File → Import SystemRDL to load a register map.");
+                    return;
                 }
-            });
-            ui.separator();
-            let all = rows(&sources[view.source]);
-            let query = view.query.trim().to_lowercase();
-            let visible = all.iter().filter(|r| r.matches(&query)).collect::<Vec<_>>();
-            let mut current = visible
-                .iter()
-                .find(|r| {
-                    Some(r.id) == view.selected
-                        || r.fields.iter().any(|(id, _)| Some(*id) == view.selected)
-                })
-                .map(|r| r.id);
-            if current.is_none() {
-                current = visible.first().map(|r| r.id);
-                view.selected = current;
-            }
-            let cols = [0., 0.21, 0.67, 0.86];
-            let row_ui = |ui: &mut Ui, rect: Rect, values: [String; 4], color: Color32| {
-                for (i, v) in values.iter().enumerate() {
-                    let x = rect.left() + rect.width() * cols[i] + 5.;
-                    let right = if i == 3 {
-                        rect.right()
-                    } else {
-                        rect.left() + rect.width() * cols[i + 1]
-                    };
-                    ui.painter()
-                        .with_clip_rect(
-                            Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()))
-                                .intersect(ui.clip_rect()),
-                        )
-                        .text(
-                            pos2(x, rect.center().y),
-                            Align2::LEFT_CENTER,
-                            v,
-                            FontId::monospace(13.),
-                            color,
-                        );
-                }
-            };
-            let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
-            row_ui(
-                ui,
-                head,
-                ["Address", "Register", "SW", "Bits"].map(str::to_owned),
-                ui.visuals().weak_text_color(),
-            );
-            let mut scroll = ScrollArea::vertical()
-                .id_salt(("register_table", view.source))
-                .max_height(ui.available_height() * 0.58)
-                .auto_shrink([false, true]);
-            let reveal_field = view.reveal;
-            if view.reveal {
-                if let Some(i) = visible.iter().position(|r| Some(r.id) == current) {
-                    scroll = scroll
-                        .vertical_scroll_offset(i as f32 * (24. + ui.spacing().item_spacing.y));
-                }
-                view.reveal = false;
-            }
-            scroll.show_rows(ui, 24., visible.len(), |ui, range| {
-                for r in &visible[range] {
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
-                    let mut hit = rect;
-                    if picking && !r.fields.is_empty() {
-                        hit.max.x -= 52.;
-                    }
-                    let response =
-                        ui.interact(hit, ui.id().with(("register_row", r.id)), Sense::click());
-                    if current == Some(r.id) || response.hovered() {
-                        ui.painter().rect_filled(
-                            rect,
-                            3.,
-                            if current == Some(r.id) { BLUE } else { SURFACE },
-                        );
-                    }
-                    row_ui(
-                        ui,
-                        hit,
-                        [
-                            format!("0x{:02X}", r.reg.address),
-                            r.reg
-                                .path
-                                .split_once('.')
-                                .map_or(&*r.reg.path, |(_, s)| s)
-                                .into(),
-                            r.access(),
-                            r.reg.width.unwrap_or(0).to_string(),
-                        ],
-                        ui.visuals().text_color(),
-                    );
-                    if hit.width() < rect.width() {
-                        let browse = Rect::from_min_max(hit.right_top(), rect.right_bottom());
-                        if ui
-                            .put(browse, Button::new("Fields").small())
-                            .on_hover_text("Browse fields in this register")
-                            .clicked()
-                        {
-                            view.selected = Some(r.id);
-                        }
-                    }
-                    if !picking {
-                        super::search::reference_menu(&response, r.id, &mut find_refs);
-                    }
-                    if response.on_hover_text(&r.reg.path).clicked() {
-                        if picking {
-                            insert = Some(r.id);
-                            continue;
-                        }
-                        let matched = r.fields.iter().find(|(_, f)| {
-                            !query.is_empty()
-                                && !r.reg.path.to_lowercase().contains(&query)
-                                && f.path.to_lowercase().contains(&query)
-                        });
-                        view.selected = Some(matched.map_or(r.id, |(id, _)| *id));
-                    }
-                }
-            });
-            if visible.is_empty() {
-                ui.weak("No matching registers");
-            }
-            let Some(row) = all.iter().find(|r| {
-                Some(r.id) == view.selected
-                    || r.fields.iter().any(|(id, _)| Some(*id) == view.selected)
-            }) else {
-                return;
-            };
-            ui.separator();
-            ui.strong(&row.reg.path);
-            ScrollArea::horizontal()
-                .id_salt(("bits", row.id))
-                .show(ui, |ui| {
-                    let width = row.reg.width.unwrap_or(1).max(1);
-                    let unit = (ui.available_width() / width as f32).clamp(24., 100.);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.;
-                        let mut high = width;
-                        for (id, f) in &row.fields {
-                            let (Some(a), Some(b)) = (f.msb, f.lsb) else {
-                                continue;
-                            };
-                            let (lo, hi) = (a.min(b), a.max(b));
-                            if hi >= high {
-                                continue;
-                            }
-                            if high > hi + 1 {
-                                bit_cell(ui, high - 1, hi + 1, "Reserved", unit, false, false);
-                            }
-                            let name = f.path.rsplit('.').next().unwrap_or(&f.path);
-                            let response =
-                                bit_cell(ui, hi, lo, name, unit, true, view.selected == Some(*id))
-                                    .on_hover_text(&f.path);
-                            if !picking {
-                                super::search::reference_menu(&response, *id, &mut find_refs);
-                            }
-                            if reveal_field && view.selected == Some(*id) {
-                                response.scroll_to_me(Some(Align::Center));
-                            }
-                            if response.clicked() {
-                                view.selected = Some(*id);
-                                if picking {
-                                    insert = Some(*id);
+                let view = &mut self.registers;
+                view.source = view.source.min(sources.len() - 1);
+                ui.horizontal_wrapped(|ui| {
+                    ComboBox::from_id_salt("register_map")
+                        .selected_text(map_name(&sources[view.source]))
+                        .show_ui(ui, |ui| {
+                            for (i, s) in sources.iter().enumerate() {
+                                if ui
+                                    .selectable_value(&mut view.source, i, map_name(s))
+                                    .on_hover_text(s.file.display().to_string())
+                                    .changed()
+                                {
+                                    view.selected = None;
+                                    view.query.clear();
+                                    view.reveal = true;
                                 }
                             }
-                            high = lo;
-                        }
-                        if high > 0 {
-                            bit_cell(ui, high - 1, 0, "Reserved", unit, false, false);
-                        }
-                    });
+                        });
+                    inspector_style::search_field(
+                        ui,
+                        &mut view.query,
+                        "Search name, field or 0x address",
+                        240.,
+                    );
+                    if ui
+                        .button(if picking { "Cancel" } else { "← Diagram" })
+                        .clicked()
+                    {
+                        view.open = false;
+                        cancel = picking;
+                    }
                 });
-            ScrollArea::vertical()
-                .id_salt(("field_list", row.id))
-                .show(ui, |ui| {
-                    for (id, f) in &row.fields {
-                        let name = f.path.rsplit('.').next().unwrap_or(&f.path);
-                        let response = ui.selectable_label(
-                            view.selected == Some(*id),
-                            format!("[{}:{}]  {name}", f.msb.unwrap_or(0), f.lsb.unwrap_or(0)),
+                ui.separator();
+                let all = rows(&sources[view.source]);
+                let query = view.query.trim().to_lowercase();
+                let visible = all.iter().filter(|r| r.matches(&query)).collect::<Vec<_>>();
+                let mut current = visible
+                    .iter()
+                    .find(|r| {
+                        Some(r.id) == view.selected
+                            || r.fields.iter().any(|(id, _)| Some(*id) == view.selected)
+                    })
+                    .map(|r| r.id);
+                if current.is_none() {
+                    current = visible.first().map(|r| r.id);
+                    view.selected = current;
+                }
+                let cols = [0., 0.16, 0.46, 0.59, 0.71];
+                let row_ui = |ui: &mut Ui, rect: Rect, values: [String; 5], color: Color32| {
+                    for (i, v) in values.iter().enumerate() {
+                        let x = rect.left() + rect.width() * cols[i] + 5.;
+                        let right = if i + 1 == cols.len() {
+                            rect.right()
+                        } else {
+                            rect.left() + rect.width() * cols[i + 1]
+                        };
+                        ui.painter()
+                            .with_clip_rect(
+                                Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()))
+                                    .intersect(ui.clip_rect()),
+                            )
+                            .text(
+                                pos2(x, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                v,
+                                FontId::monospace(inspector_style::DATA_TEXT_SIZE),
+                                color,
+                            );
+                    }
+                };
+                let (head, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
+                ui.painter().rect_filled(head, 3., ui.visuals().window_fill);
+                row_ui(
+                    ui,
+                    head,
+                    ["Address", "Register", "SW", "Bits", "Reset"].map(str::to_owned),
+                    ui.visuals().text_color(),
+                );
+                let mut scroll = ScrollArea::vertical()
+                    .id_salt(("register_table", view.source))
+                    .max_height(ui.available_height() * 0.58)
+                    .auto_shrink([false, true]);
+                let reveal_field = view.reveal;
+                if view.reveal {
+                    if let Some(i) = visible.iter().position(|r| Some(r.id) == current) {
+                        scroll = scroll
+                            .vertical_scroll_offset(i as f32 * (Icon::BUTTON_HEIGHT + ui.spacing().item_spacing.y));
+                    }
+                    view.reveal = false;
+                }
+                scroll.show_rows(ui, Icon::BUTTON_HEIGHT, visible.len(), |ui, range| {
+                    for r in &visible[range] {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), Icon::BUTTON_HEIGHT), Sense::hover());
+                        let mut hit = rect;
+                        if picking && !r.fields.is_empty() {
+                            hit.max.x -= 52.;
+                        }
+                        let response =
+                            ui.interact(hit, ui.id().with(("register_row", r.id)), Sense::click());
+                        if current == Some(r.id) || response.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                3.,
+                                if current == Some(r.id) { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.hovered.weak_bg_fill },
+                            );
+                        }
+                        row_ui(
+                            ui,
+                            hit,
+                            [
+                                format!("0x{:02X}", r.reg.address),
+                                r.reg
+                                    .path
+                                    .split_once('.')
+                                    .map_or(&*r.reg.path, |(_, s)| s)
+                                    .into(),
+                                r.access(),
+                                r.reg.width.unwrap_or(0).to_string(),
+                                bits::reset_summary(r),
+                            ],
+                            ui.visuals().text_color(),
                         );
-                        if !picking {
-                            super::search::reference_menu(&response, *id, &mut find_refs);
-                        }
-                        if reveal_field && view.selected == Some(*id) {
-                            response.scroll_to_me(Some(Align::Center));
-                        }
-                        if response.clicked() {
-                            view.selected = Some(*id);
-                            if picking {
-                                insert = Some(*id);
+                        if hit.width() < rect.width() {
+                            let browse = Rect::from_min_max(hit.right_top(), rect.right_bottom());
+                            if ui
+                                .put(browse, Button::new("Fields"))
+                                .on_hover_text("Browse fields in this register")
+                                .clicked()
+                            {
+                                view.selected = Some(r.id);
                             }
+                        }
+                        if !picking {
+                            super::search::reference_menu(&response, r.id, &mut find_refs);
+                        }
+                        if response.on_hover_text(&r.reg.path).clicked() {
+                            if picking {
+                                insert = Some(r.id);
+                                continue;
+                            }
+                            let matched = r.fields.iter().find(|(_, f)| {
+                                !query.is_empty()
+                                    && !r.reg.path.to_lowercase().contains(&query)
+                                    && f.path.to_lowercase().contains(&query)
+                            });
+                            view.selected = Some(matched.map_or(r.id, |(id, _)| *id));
                         }
                     }
                 });
-        });
+                if visible.is_empty() {
+                    ui.weak("No matching registers");
+                }
+                let Some(row) = all.iter().find(|r| {
+                    Some(r.id) == view.selected
+                        || r.fields.iter().any(|(id, _)| Some(*id) == view.selected)
+                }) else {
+                    return;
+                };
+                ui.separator();
+                ScrollArea::vertical()
+                    .id_salt("register_detail")
+                    .show(ui, |ui| {
+                        bits::detail(
+                            ui,
+                            row,
+                            &mut view.selected,
+                            reveal_field,
+                            picking,
+                            &mut insert,
+                            &mut find_refs,
+                        );
+                    });
+            });
         if let Some(id) = find_refs {
             self.start_search(Some(super::search::Reference::Register(id)));
         }
@@ -560,58 +529,6 @@ impl Editor {
         }
     }
 }
-fn bit_cell(
-    ui: &mut Ui,
-    hi: u32,
-    lo: u32,
-    name: &str,
-    unit: f32,
-    active: bool,
-    selected: bool,
-) -> Response {
-    let (rect, res) = ui.allocate_exact_size(
-        vec2(unit * (hi - lo + 1) as f32, 44.),
-        if active {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let cell = rect.shrink(1.);
-    let painter = ui.painter().with_clip_rect(cell.intersect(ui.clip_rect()));
-    painter.rect_filled(
-        cell,
-        3.,
-        if selected {
-            BLUE
-        } else if active {
-            SURFACE
-        } else {
-            CHROME
-        },
-    );
-    let bits = if hi == lo {
-        hi.to_string()
-    } else {
-        format!("{hi}:{lo}")
-    };
-    painter.text(
-        pos2(cell.center().x, cell.top() + 11.),
-        Align2::CENTER_CENTER,
-        bits,
-        FontId::monospace(11.),
-        ui.visuals().weak_text_color(),
-    );
-    painter.text(
-        pos2(cell.center().x, cell.bottom() - 13.),
-        Align2::CENTER_CENTER,
-        name,
-        FontId::proportional(13.),
-        ui.visuals().text_color(),
-    );
-    res
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +572,20 @@ mod tests {
         assert_eq!(r.fields[0].1.path, "uart16550.lcr.dlab");
         assert_eq!(r.fields[0].1.reset.as_deref(), Some("0x0"));
         assert_eq!(r.fields.last().unwrap().1.lsb, Some(0));
+    }
+    #[test]
+    fn reset_summary_preserves_unknowns_and_field_offsets() {
+        let e = uart();
+        let rows = rows(&e.project.rdl.sources[0]);
+        let mut row = rows
+            .into_iter()
+            .find(|r| r.reg.path.ends_with(".lcr"))
+            .unwrap();
+        assert_eq!(bits::reset_summary(&row), "0x03");
+        let mut field = row.fields[0].1.clone();
+        field.reset = Some("external_reset".into());
+        row.fields[0].1 = &field;
+        assert_eq!(bits::reset_summary(&row), "0x?3");
     }
     #[test]
     fn round_trip_keeps_viewport_and_resolves_live_occurrence_notes() {

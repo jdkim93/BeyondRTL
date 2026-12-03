@@ -5,7 +5,7 @@ applyTo: 'siliconworks/project.json,project.json'
 
 At each sheet, instances is an object keyed by occurrence ID. Read instances[ID].definition, then definitions[definition ID] for kind and ports. Match an endpoint using BOTH instance ID and port ID. A reused definition has several distinct occurrences. modules is the library of sheets referenced through a definition's rtl_type.
 
-For example, to find the driver of regs.wr_en, find the occurrence named regs, find wr_en in its definition's ports, then find the connections entry whose to equals that pair. Its from identifies the driver. Follow the same steps in reverse for receivers. Wire width and rtl_span carry bus width and original bit-range information. Use the CLI across hierarchy boundaries.
+For example, to find the driver of regs.wr_en, find the occurrence named regs, find wr_en in its definition's ports, then find the connections entry whose to equals that pair. Its from identifies the driver. Follow the same steps in reverse for receivers. Each wire maps width consecutive bits from source_lsb (default 0) to receiver bit 0. The offset is local to the source port. For imported port fragments, rtl_span gives the original port name and start bit. Use the CLI across hierarchy boundaries.
 
 Occurrence-specific notes live under notes[instance ID].functions and .checks; each entry has title and body. For nested occurrences follow the parent's notes.children map. Body parts can contain text, pending function references or typed references. Rdl references identify items in rdl.sources[].items by ID; inspect path, address, msb/lsb, access and reset. Resolve references by ID before using their display labels.
 

@@ -138,8 +138,8 @@ impl Editor {
             if let Ok((path,module))=serde_json::from_str::<(PathBuf,String)>(&self.import_review.source){ui.weak(format!("{} · {module}",path.display()));}
             ui.horizontal_wrapped(|ui|{
                 ui.checkbox(&mut self.import_review.show_reviewed,"Include reviewed");
-                if ui.small_button("Select visible").clicked(){for c in &mut self.changes{c.selected=!c.ambiguous && (self.import_review.show_reviewed || !c.reviewed);}}
-                if ui.small_button("Clear").clicked(){for c in &mut self.changes{c.selected=false}}
+                if ui.button("Select visible").clicked(){for c in &mut self.changes{c.selected=!c.ambiguous && (self.import_review.show_reviewed || !c.reviewed);}}
+                if ui.button("Clear").clicked(){for c in &mut self.changes{c.selected=false}}
             });
             let show=self.import_review.show_reviewed;
             let visible=self.changes.iter_mut().filter(|c|show||!c.reviewed).collect::<Vec<_>>();
@@ -148,7 +148,7 @@ impl Editor {
             ScrollArea::vertical().max_height(360.).show_rows(ui,44.,visible.len(),|ui,range|{
                 for c in &mut visible[range]{ui.vertical(|ui|{
                     let label=format!("{}  ·  {}",c.status(),c.label());ui.add_enabled(!c.ambiguous,Checkbox::new(&mut c.selected,label));
-                    ui.small(c.values());
+                    ui.label(c.values());
                 });}
             });
             ui.separator();
@@ -272,7 +272,7 @@ impl Editor {
                         } else {
                             "Check note"
                         });
-                        ui.small(&link.path);
+                        ui.label(&link.path);
                         ui.label(if link.title.is_empty() {
                             format!("Note {}", link.index + 1)
                         } else {

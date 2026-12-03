@@ -194,10 +194,9 @@ fn visit(
             }
         }
         if w.width == 0
-            || [w.from, w.to]
-                .into_iter()
-                .filter_map(|e| p.port(e))
-                .any(|q| w.width > q.width)
+            || p.port(w.from)
+                .zip(p.port(w.to))
+                .is_some_and(|(a, b)| w.width > w.available_width(a.width, b.width))
         {
             error(
                 "wire_width",

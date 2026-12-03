@@ -245,15 +245,20 @@ pub fn symbols(p: &Project, owner: Id) -> Vec<Symbol> {
     }
     result
 }
-fn display<'a>(part: &'a Part, syms: &'a [Symbol]) -> &'a str {
+pub(crate) fn display_part<'a>(part: &'a Part, syms: &'a [Symbol]) -> (&'a str, bool) {
     match part {
-        Part::Text(t) | Part::Pending(t) => t,
+        Part::Text(text) | Part::Pending(text) => (text, false),
         Part::Reference { target, label } => syms
             .iter()
             .find(|s| s.target == *target)
-            .map_or(label.as_str(), |s| s.label.as_str()),
+            .map_or((label.as_str(), false), |s| (s.label.as_str(), true)),
     }
 }
+
+fn display<'a>(part: &'a Part, syms: &'a [Symbol]) -> &'a str {
+    display_part(part, syms).0
+}
+
 pub fn render(parts: &[Part], syms: &[Symbol]) -> String {
     parts.iter().map(|p| display(p, syms)).collect()
 }

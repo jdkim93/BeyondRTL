@@ -204,11 +204,13 @@ impl Project {
                     let mut wire = w.clone();
                     wire.from = from;
                     wire.to = to;
-                    wire.width = wire
-                        .width
-                        .min(self.port(from).unwrap().width)
-                        .min(self.port(to).unwrap().width);
-                    wires.push(wire);
+                    wire.width = wire.width.min(wire.available_width(
+                        self.port(from).unwrap().width,
+                        self.port(to).unwrap().width,
+                    ));
+                    if wire.width > 0 {
+                        wires.push(wire);
+                    }
                 }
             }
         }

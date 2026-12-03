@@ -157,7 +157,7 @@ impl Editor {
                     Stroke::new(
                         if active { 1.6 } else { 1. },
                         colors
-                            .module
+                            .hsr
                             .0
                             .gamma_multiply(if active { 0.95 } else { 0.55 }),
                     ),
@@ -169,8 +169,8 @@ impl Editor {
             clipped.rect(
                 rect,
                 4.,
-                colors.body,
-                Stroke::new(if active { 2.5 } else { 1. }, colors.module.0),
+                colors.hsr.1,
+                Stroke::new(if active { 2.5 } else { 1. }, colors.hsr.0),
                 StrokeKind::Inside,
             );
             clipped.text(
@@ -178,7 +178,7 @@ impl Editor {
                 Align2::LEFT_TOP,
                 "$HSR",
                 FontId::monospace(12. * self.zoom),
-                colors.module.0,
+                colors.hsr.0,
             );
             clipped.text(
                 rect.min + vec2(12., 30.) * self.zoom,
@@ -270,7 +270,7 @@ impl Editor {
         let b = self.project.hsr.get_mut(&id).unwrap();
         ui.small("$HSR");
         ui.label("Title");
-        self.dirty |= ui.text_edit_singleline(&mut b.title).changed();
+        self.dirty |= ui.add(super::inspector_style::singleline(&mut b.title)).changed();
         ui.label("Requirements");
         self.dirty |= ui
             .add(TextEdit::multiline(&mut b.requirements).desired_width(f32::INFINITY))
@@ -283,7 +283,7 @@ impl Editor {
                 ui.horizontal(|ui| {
                     ui.label(format!("Criterion {}", i + 1));
                     self.dirty |= ui.checkbox(&mut c.satisfied, "Satisfied").changed();
-                    if ui.small_button("Remove").clicked() {
+                    if ui.button("Remove").clicked() {
                         remove = Some(i);
                     }
                 });
@@ -315,7 +315,7 @@ impl Editor {
                         } else {
                             ui.weak(format!("Missing verification note · {}", a.label));
                         }
-                        if ui.small_button("Unlink").clicked() {
+                        if ui.button("Unlink").clicked() {
                             keep = false;
                             self.dirty = true;
                         }
@@ -324,7 +324,7 @@ impl Editor {
                 });
                 ui.menu_button("Attach verification note…", |ui| {
                     ui.add(
-                        TextEdit::singleline(&mut self.hsr_filter)
+                        super::inspector_style::singleline(&mut self.hsr_filter)
                             .hint_text("Filter by path or title"),
                     );
                     let query = self.hsr_filter.to_lowercase();
@@ -381,7 +381,7 @@ impl Editor {
                     (Related::Port(e), Some(i), Some(pin)) => {
                         ui.label(format!("{}.{}", i.name, pin.name));
                         for (label, start) in [("From", true), ("To", false)] {
-                            if ui.small_button(label).clicked() {
+                            if ui.button(label).clicked() {
                                 trace = Some((*e, start));
                             }
                         }
@@ -390,7 +390,7 @@ impl Editor {
                         ui.weak("Missing design item");
                     }
                 }
-                if ui.small_button("Unlink").clicked() {
+                if ui.button("Unlink").clicked() {
                     keep = false;
                     self.dirty = true;
                 }
@@ -430,7 +430,7 @@ impl Editor {
             });
         });
         ui.separator();
-        if ui.small_button("Remove HSR block").clicked() {
+        if ui.button("Remove HSR block").clicked() {
             self.project.hsr.remove(&id);
             self.hsr_selection = None;
             self.dirty = true;

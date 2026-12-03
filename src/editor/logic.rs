@@ -51,7 +51,7 @@ impl Editor {
         let mut open = true;
         Window::new("Logic block").open(&mut open).show(ctx, |ui| {
             ui.label("Function name");
-            ui.text_edit_singleline(&mut self.logic_dialog.name);
+            ui.add(super::inspector_style::singleline(&mut self.logic_dialog.name));
             ui.label("Member logic");
             ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                 for (&id, i) in &self.project.instances {
@@ -116,14 +116,14 @@ impl Editor {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Edit members").clicked() {
+            if ui.button("Edit members").clicked() {
                 self.edit_logic(Some(id));
             }
             let mut open = self.project.logic_blocks[&id].expanded;
             if ui.checkbox(&mut open, "Show members").changed() {
                 self.set_group_open(id, open);
             }
-            if ui.small_button("Ungroup").clicked() {
+            if ui.button("Ungroup").clicked() {
                 match self.project.dissolve_logic(id) {
                     Ok(()) => {
                         self.selected = None;

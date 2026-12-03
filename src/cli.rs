@@ -7,7 +7,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, ffi::OsString};
-pub const HELP:&str="SiliconWorks validate PROJECT_OR_JSON\nSiliconWorks inspect PROJECT [INSTANCE]\nSiliconWorks connections PROJECT PORT\nSiliconWorks trace PROJECT FROM [TO]\nPROJECT is a project directory. Paths and @ID keys come from inspect.";
+pub const HELP:&str="SiliconWorks validate PROJECT_OR_JSON\nSiliconWorks inspect PROJECT [INSTANCE]\nSiliconWorks connections PROJECT PORT\nSiliconWorks trace PROJECT FROM [TO]\nSiliconWorks --font-license\nPROJECT is a project directory. Paths and @ID keys come from inspect.";
 fn key(path: &[Id]) -> String {
     format!(
         "@{}",

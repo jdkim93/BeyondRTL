@@ -488,7 +488,7 @@ impl Editor {
                 ui.weak(format!("References to {}", s.scope_label));
             }
             let field = ui.add(
-                TextEdit::singleline(&mut s.query)
+                super::inspector_style::singleline(&mut s.query)
                     .desired_width(f32::INFINITY)
                     .hint_text(if s.scope.is_some() {
                         "Filter referencing notes"
@@ -557,7 +557,7 @@ impl Editor {
                         }
                         let p = ui.painter().with_clip_rect(r);
                         if n == s.selected || resp.hovered() {
-                            p.rect_filled(r, 3., if n == s.selected { BLUE } else { SURFACE });
+                            p.rect_filled(r, 3., if n == s.selected { ui.visuals().selection.bg_fill } else { ui.visuals().widgets.hovered.weak_bg_fill });
                         }
                         let pos = r.min + vec2(8., 5.);
                         match h.target {
@@ -567,13 +567,13 @@ impl Editor {
                                     Align2::LEFT_TOP,
                                     if k == NoteKind::Function { "F" } else { "V" },
                                     FontId::proportional(14.),
-                                    h.icon.color(),
+                                    h.icon.ui_color(ui),
                                 );
                             }
                             _ => h.icon.paint(
                                 &p,
                                 Rect::from_min_size(pos, vec2(17., 17.)),
-                                h.icon.color(),
+                                h.icon.ui_color(ui),
                             ),
                         }
                         let x = pos.x + 24.;
@@ -591,7 +591,7 @@ impl Editor {
                             pos2(mid, pos.y + 1.),
                             Align2::LEFT_TOP,
                             &h.path,
-                            FontId::proportional(12.),
+                            FontId::proportional(inspector_style::DATA_TEXT_SIZE),
                             ui.visuals().weak_text_color(),
                         );
                         if h.note() {
@@ -600,7 +600,7 @@ impl Editor {
                                 pos2(x, pos.y + 19.),
                                 Align2::LEFT_TOP,
                                 preview,
-                                FontId::proportional(12.),
+                                FontId::proportional(inspector_style::DATA_TEXT_SIZE),
                                 ui.visuals().weak_text_color(),
                             );
                         }

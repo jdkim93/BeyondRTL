@@ -8,7 +8,7 @@ pub enum Value {
     Module,
     Block(Kind, String, Option<String>, Option<bool>),
     Port(bool, u16, Option<(String, usize)>),
-    Driver(String, String, u16),
+    Driver(String, String, u16, #[serde(default)] u16),
     Ambiguous,
 }
 impl Value {
@@ -23,7 +23,10 @@ impl Value {
                     .map(|(n, l)| format!(" · {n}[{l}]"))
                     .unwrap_or_default()
             ),
-            Self::Driver(i, p, w) => format!("{i}.{p} ({w} bit)"),
+            Self::Driver(i, p, w, lsb) => format!(
+                "{i}.{p}[{}:{lsb}] ({w} bit)",
+                u32::from(*lsb) + u32::from(*w).saturating_sub(1)
+            ),
             Self::Ambiguous => "ambiguous name".into(),
         }
     }
@@ -119,6 +122,7 @@ fn facts(root: &Project) -> Facts {
                     block_name(a).into(),
                     p.port(w.from).unwrap().name.clone(),
                     w.width,
+                    w.source_lsb,
                 ),
                 [w.to.instance, w.to.port],
             );
@@ -260,7 +264,7 @@ pub fn compare(a: &Project, b: &Project, source: &str) -> Vec<Change> {
             }
         }
         for (value, map) in [(v, &old), (r, &new)] {
-            if let Some(Value::Driver(owner, port, _)) = value {
+            if let Some(Value::Driver(owner, port, _, _)) = value {
                 for object in [
                     Object::Block(owner.clone()),
                     Object::Port(owner.clone(), port.clone()),
@@ -412,8 +416,8 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                     if !a.output || b.output {
                         return None;
                     }
-                    w.width = w.width.min(a.width).min(b.width);
-                    Some(w)
+                    w.width = w.width.min(w.available_width(a.width, b.width));
+                    (w.width > 0).then_some(w)
                 })
                 .collect();
             if let Some(e) = existing {
@@ -431,7 +435,7 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 return Ok(());
             }
             let to = pin(p, b, n)?;
-            if let Some(Value::Driver(a, m, width)) = &c.rtl {
+            if let Some(Value::Driver(a, m, width, lsb)) = &c.rtl {
                 let from = pin(p, a, m)?;
                 let group = p
                     .connections
@@ -440,7 +444,12 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                     .and_then(|w| w.group);
                 p.connections.retain(|w| w.to != to);
                 let mut wire = p.connection_candidate(from, to)?;
-                if *width > wire.width {
+                wire.source_lsb = *lsb;
+                if *width == 0
+                    || *width
+                        > wire
+                            .available_width(p.port(from).unwrap().width, p.port(to).unwrap().width)
+                {
                     return Err("Apply the required port widths first".into());
                 }
                 wire.width = *width;

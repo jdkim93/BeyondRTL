@@ -9,6 +9,34 @@ pub enum Kind {
     Sequential,
 }
 
+/// Occurrence role shared by the design sheet and its trace snapshot.
+#[derive(Clone, Copy)]
+pub enum BlockRole {
+    Design(Kind),
+    Auxiliary(Kind),
+    Boundary,
+    Constants,
+    LogicGroup,
+}
+
+impl Project {
+    pub fn block_role(&self, id: Id) -> BlockRole {
+        let inst = &self.instances[&id];
+        let def = &self.definitions[&inst.definition];
+        if self.logic_blocks.contains_key(&id) {
+            BlockRole::LogicGroup
+        } else if def.boundary_output.is_some() {
+            BlockRole::Boundary
+        } else if inst.name == "$constants" {
+            BlockRole::Constants
+        } else if inst.name.starts_with('$') {
+            BlockRole::Auxiliary(def.kind)
+        } else {
+            BlockRole::Design(def.kind)
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Port {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,18 +96,36 @@ pub struct Instance {
     pub name: String,
     pub definition: Id,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct End {
     pub instance: Id,
     pub port: Id,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Wire {
+    /// Offset within the source port. The receiver always starts at bit zero.
+    #[serde(default, skip_serializing_if = "zero_offset")]
+    pub source_lsb: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Id>,
     pub from: End,
     pub to: End,
     pub width: u16,
+}
+fn zero_offset(bit: &u16) -> bool {
+    *bit == 0
+}
+impl Wire {
+    pub fn available_width(&self, source_width: u16, sink_width: u16) -> u16 {
+        source_width.saturating_sub(self.source_lsb).min(sink_width)
+    }
+    pub fn range_label(&self) -> String {
+        format!(
+            "[{}:{}]",
+            u32::from(self.source_lsb) + u32::from(self.width) - 1,
+            self.source_lsb
+        )
+    }
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalGroup {
@@ -258,6 +304,7 @@ impl Project {
             return Err("Input already has a driver.".into());
         }
         Ok(Wire {
+            source_lsb: 0,
             group: None,
             from,
             to,
@@ -270,14 +317,38 @@ impl Project {
         self.expose_crossings();
         Ok(())
     }
+    pub fn set_source_range(&mut self, to: End, msb: u16, lsb: u16) -> Result<(), String> {
+        let i = self
+            .connections
+            .iter()
+            .position(|w| w.to == to)
+            .ok_or("Connection no longer exists")?;
+        let w = &self.connections[i];
+        let source = self.port(w.from).ok_or("Missing source port")?;
+        let sink = self.port(to).ok_or("Missing input port")?;
+        if msb < lsb || msb >= source.width {
+            return Err(format!(
+                "Select bits within [{}:0], MSB first.",
+                source.width - 1
+            ));
+        }
+        let width = msb - lsb + 1;
+        if width > sink.width {
+            return Err(format!("The input accepts at most {} bits.", sink.width));
+        }
+        self.connections[i].source_lsb = lsb;
+        self.connections[i].width = width;
+        Ok(())
+    }
     pub fn trim_connections(&mut self) {
         let mut wires = std::mem::take(&mut self.connections);
         for wire in &mut wires {
-            wire.width = wire
-                .width
-                .min(self.port(wire.from).unwrap().width)
-                .min(self.port(wire.to).unwrap().width);
+            wire.width = wire.width.min(wire.available_width(
+                self.port(wire.from).unwrap().width,
+                self.port(wire.to).unwrap().width,
+            ));
         }
+        wires.retain(|w| w.width > 0);
         self.connections = wires;
     }
     pub fn create_group(&mut self, a: Id, b: Id) -> Result<Id, String> {
@@ -353,6 +424,7 @@ impl Project {
             endpoints.push(End { instance, port });
         }
         self.connections.push(Wire {
+            source_lsb: 0,
             group: Some(group),
             from: endpoints[0],
             to: endpoints[1],
@@ -500,6 +572,44 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_bus_fanout_preserves_independent_slices() {
+        let mut p = Project::empty();
+        let mut pin = |output, width| {
+            let instance = p.place(Kind::Module, [0., 0.]);
+            let port = p.add_port(instance, output);
+            let def = p.instances[&instance].definition;
+            p.definitions.get_mut(&def).unwrap().ports[0].width = width;
+            End { instance, port }
+        };
+        let source = pin(true, 8);
+        let whole = pin(false, 8);
+        let upper = pin(false, 4);
+        let middle = pin(false, 4);
+        for sink in [whole, upper, middle] {
+            p.connect(source, sink).unwrap();
+        }
+        p.set_source_range(upper, 7, 4).unwrap();
+        p.set_source_range(middle, 5, 2).unwrap();
+        for (msb, lsb) in [(8, 5), (1, 2), (7, 0)] {
+            assert!(p.set_source_range(upper, msb, lsb).is_err());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        p.save(dir.path()).unwrap();
+        let mut p = Project::load(dir.path()).unwrap();
+        let g = crate::trace::Graph::build(&p);
+        let spans: Vec<_> = g.edges.iter().filter_map(|e| e.span()).collect();
+        for (w, expected) in p.connections.iter().zip([[0, 0, 8], [4, 0, 4], [2, 0, 4]]) {
+            assert_eq!([w.source_lsb, 0, w.width], expected);
+            assert!(spans.contains(&expected));
+        }
+        let def = p.instances[&source.instance].definition;
+        p.definitions.get_mut(&def).unwrap().ports[0].width = 4;
+        p.trim_connections();
+        assert_eq!(p.connections.len(), 2);
+        assert_eq!(p.connections[1].range_label(), "[3:2]");
+        assert!(p.validate().is_ok());
+    }
     #[test]
     fn draft_and_bidirectional_group_roundtrip() {
         let mut p = Project::empty();

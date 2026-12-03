@@ -23,6 +23,10 @@ mod trace;
 
 fn main() -> eframe::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|v| v == "--font-license") {
+        print!("{}", include_str!("../assets/fonts/OFL.txt"));
+        return Ok(());
+    }
     if matches!(
         args.first().and_then(|v| v.to_str()),
         Some("validate" | "inspect" | "connections" | "trace" | "--help" | "-h")
@@ -72,6 +76,10 @@ fn main() -> eframe::Result<()> {
     };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/siliconworks.png"))
+                    .expect("invalid bundled SiliconWorks icon"),
+            )
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([920.0, 620.0]),
         ..Default::default()

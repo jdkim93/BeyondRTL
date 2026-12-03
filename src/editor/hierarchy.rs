@@ -79,6 +79,7 @@ impl Editor {
             parent.history.record(&parent.project, false);
             parent.dirty = parent.project != parent.history.saved;
         }
+        parent.theme = self.theme;
         parent.registers = std::mem::take(&mut self.registers);
         parent.trace_view = std::mem::take(&mut self.trace_view);
         parent.search = std::mem::take(&mut self.search);

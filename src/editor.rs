@@ -1,3 +1,4 @@
+mod block_symbols;
 mod external;
 mod hierarchy;
 mod hierarchy_tree;
@@ -177,20 +178,20 @@ pub struct Editor {
 impl Editor {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut fonts = FontDefinitions::default();
-        if let Ok(data) = std::fs::read("C:/Windows/Fonts/malgun.ttf") {
-            fonts
-                .font_data
-                .insert("Korean".into(), FontData::from_owned(data).into());
-            for family in [FontFamily::Proportional, FontFamily::Monospace] {
-                fonts
-                    .families
-                    .entry(family)
-                    .or_default()
-                    .push("Korean".into());
-            }
+        const FACE: &str = "D2Coding";
+        fonts.font_data.insert(
+            FACE.into(),
+            FontData::from_static(include_bytes!("../assets/fonts/D2Coding-Regular.ttf")).into(),
+        );
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().insert(0, FACE.into());
         }
         cc.egui_ctx.set_fonts(fonts);
         let mut style = (*cc.egui_ctx.style()).clone();
+        for role in [TextStyle::Body, TextStyle::Button, TextStyle::Monospace] {
+            style.text_styles.get_mut(&role).unwrap().size = inspector_style::DATA_TEXT_SIZE;
+        }
+        style.text_styles.get_mut(&TextStyle::Small).unwrap().size = 11.;
         style.visuals = Visuals::dark();
         style.visuals.interact_cursor = Some(CursorIcon::PointingHand);
         style.visuals.panel_fill = SURFACE;
@@ -199,9 +200,19 @@ impl Editor {
         style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(74, 84, 93);
         style.visuals.override_text_color = Some(Color32::from_rgb(220, 225, 228));
         style.visuals.extreme_bg_color = CHROME;
+        style.spacing.interact_size.y = Icon::BUTTON_HEIGHT;
+        style.spacing.button_padding = vec2(8., 3.);
         style.spacing.item_spacing = vec2(8., 7.);
         cc.egui_ctx.set_theme(Theme::Dark);
-        cc.egui_ctx.set_style_of(Theme::Light, style.clone());
+        let mut light = style.clone();
+        light.visuals = Visuals::light();
+        light.visuals.interact_cursor = Some(CursorIcon::PointingHand);
+        light.visuals.panel_fill = Color32::from_rgb(244, 246, 248);
+        light.visuals.extreme_bg_color = Color32::WHITE;
+        light.visuals.selection.bg_fill = Color32::from_rgb(202, 225, 245);
+        light.visuals.selection.stroke.color = Color32::from_rgb(31, 72, 108);
+        light.visuals.hyperlink_color = Color32::from_rgb(17, 91, 158);
+        cc.egui_ctx.set_style_of(Theme::Light, light);
         cc.egui_ctx.set_style_of(Theme::Dark, style);
         let mut editor = Self::with_project(Project::starter_design());
         if let Some(path) = CanvasTheme::settings_path() {
@@ -366,10 +377,12 @@ impl Editor {
         TopBottomPanel::top("commands")
             .frame(
                 Frame::NONE
-                    .fill(CHROME)
+                    .fill(ctx.style().visuals.window_fill)
                     .inner_margin(Margin::symmetric(10, 4)),
             )
             .show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = Icon::BUTTON_HEIGHT;
+                ui.spacing_mut().button_padding = vec2(8., 3.);
                 ui.horizontal(|ui| {
                     Icon::Chip.mark(ui, 21.);
                     ui.label(RichText::new("SiliconWorks").size(16.).strong());
@@ -410,72 +423,80 @@ impl Editor {
                             ui.close_menu()
                         }
                     });
-                    if !self.registers.open {
-                        ui.menu_button("View", |ui| {
-                            self.menu_open = true;
-                            if ui
-                                .checkbox(&mut self.properties, "Properties panel")
-                                .changed()
-                            {
-                                self.properties_manual = true;
-                            }
-                            ui.menu_button("Canvas theme", |ui| {
-                                for (theme, name) in [
-                                    (CanvasTheme::Porcelain, "Porcelain · Light"),
-                                    (CanvasTheme::Midnight, "Midnight · Dark"),
-                                ] {
-                                    if ui.radio(self.theme == theme, name).clicked() {
-                                        self.theme = theme;
-                                        let saved = CanvasTheme::settings_path()
-                                            .ok_or_else(|| {
-                                                "Settings directory unavailable".to_string()
-                                            })
-                                            .and_then(|path| {
-                                                theme.save(&path).map_err(|e| e.to_string())
-                                            });
-                                        if let Err(e) = saved {
-                                            self.message =
-                                                format!("Theme applied for this session. {e}");
-                                        }
-                                        ui.close_menu();
+                    let drawing = !self.registers.open && !self.trace_view.open;
+                    ui.menu_button("View", |ui| {
+                        self.menu_open = true;
+                        if drawing && ui
+                            .checkbox(&mut self.properties, "Properties panel")
+                            .changed()
+                        {
+                            self.properties_manual = true;
+                        }
+                        ui.menu_button("Workspace theme", |ui| {
+                            for (theme, name) in [
+                                (CanvasTheme::Porcelain, "Porcelain · Light"),
+                                (CanvasTheme::Midnight, "Midnight · Dark"),
+                            ] {
+                                if ui.radio(self.theme == theme, name).clicked() {
+                                    self.theme = theme;
+                                    let saved = CanvasTheme::settings_path()
+                                        .ok_or_else(|| {
+                                            "Settings directory unavailable".to_string()
+                                        })
+                                        .and_then(|path| {
+                                            theme.save(&path).map_err(|e| e.to_string())
+                                        });
+                                    if let Err(e) = saved {
+                                        self.message =
+                                            format!("Theme applied for this session. {e}");
                                     }
+                                    ui.close_menu();
                                 }
-                            });
-                            if ui
-                                .add_enabled(
-                                    !self.project.review.hidden_blocks.is_empty()
-                                        || !self.project.review.hidden_signals.is_empty(),
-                                    Button::new("Show all hidden items"),
-                                )
-                                .clicked()
-                            {
-                                self.project.review.hidden_blocks.clear();
-                                self.project.review.hidden_signals.clear();
-                                self.dirty = true;
-                                self.history.record(&self.project, false);
-                                ui.close_menu();
-                            }
-                            ui.checkbox(&mut self.grid, "Drawing grid");
-                            ui.menu_button("Grid pattern", |ui| {
-                                for (pattern, name) in [
-                                    (Grid::Dots, "Dots"),
-                                    (Grid::Lines, "Lines"),
-                                    (Grid::Crosses, "Crosses"),
-                                ] {
-                                    if ui
-                                        .selectable_value(&mut self.grid_pattern, pattern, name)
-                                        .clicked()
-                                    {
-                                        self.grid = true;
-                                        ui.close_menu();
-                                    }
-                                }
-                            });
-                            if ui.button("Fit drawing").clicked() {
-                                self.navigation = Some(Navigate::Fit);
-                                ui.close_menu()
                             }
                         });
+                        if !drawing {
+                            if self.trace_view.open && ui.button("Fit trace").clicked() {
+                                self.trace_view.fit_requested = true;
+                                ui.close_menu();
+                            }
+                            return;
+                        }
+                        if ui
+                            .add_enabled(
+                                !self.project.review.hidden_blocks.is_empty()
+                                    || !self.project.review.hidden_signals.is_empty(),
+                                Button::new("Show all hidden items"),
+                            )
+                            .clicked()
+                        {
+                            self.project.review.hidden_blocks.clear();
+                            self.project.review.hidden_signals.clear();
+                            self.dirty = true;
+                            self.history.record(&self.project, false);
+                            ui.close_menu();
+                        }
+                        ui.checkbox(&mut self.grid, "Drawing grid");
+                        ui.menu_button("Grid pattern", |ui| {
+                            for (pattern, name) in [
+                                (Grid::Dots, "Dots"),
+                                (Grid::Lines, "Lines"),
+                                (Grid::Crosses, "Crosses"),
+                            ] {
+                                if ui
+                                    .selectable_value(&mut self.grid_pattern, pattern, name)
+                                    .clicked()
+                                {
+                                    self.grid = true;
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if ui.button("Fit drawing").clicked() {
+                            self.navigation = Some(Navigate::Fit);
+                            ui.close_menu()
+                        }
+                    });
+                    if drawing {
                         ui.menu_button("Place", |ui| {
                             self.menu_open = true;
                             if ui.button("Group existing logic…").clicked() {
@@ -539,6 +560,13 @@ impl Editor {
                         return;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if self.trace_view.open {
+                            if Icon::Fit.button(ui, "Fit trace", false, true).clicked() {
+                                self.trace_view.fit_requested = true;
+                            }
+                            ui.small(format!("{:.0}%", self.trace_view.zoom * 100.));
+                            return;
+                        }
                         if Icon::Properties
                             .button(ui, "Show or hide properties", self.properties, true)
                             .clicked()
@@ -556,7 +584,7 @@ impl Editor {
     }
     fn panel_heading(ui: &mut Ui, title: &str) {
         Frame::NONE
-            .fill(BLUE)
+            .fill(ui.visuals().selection.bg_fill)
             .inner_margin(Margin::symmetric(9, 5))
             .show(ui, |ui| {
                 ui.set_min_width((ui.available_width() - 1.).max(0.));
@@ -609,7 +637,7 @@ impl Editor {
         );
         let ui = &mut palette;
         let panel = Frame::NONE
-            .fill(CHROME)
+            .fill(ui.visuals().window_fill)
             .corner_radius(5)
             .inner_margin(Margin::symmetric(6, 4))
             .show(ui, |ui| {
@@ -625,7 +653,7 @@ impl Editor {
                             Align2::RIGHT_BOTTOM,
                             (index + 1).to_string(),
                             FontId::monospace(9.),
-                            Color32::LIGHT_GRAY,
+                            ui.visuals().text_color(),
                         );
                         if response.clicked() {
                             self.choose(t);
@@ -705,6 +733,7 @@ impl Editor {
                 ui.label("Receivers");
                 self.index.sync(&self.project.connections);
                 let mut descend = None;
+                let mut range_edit = None;
                 for &i in self.index.receivers(source) {
                     let w = &self.project.connections[i];
                     if ui
@@ -713,9 +742,21 @@ impl Editor {
                     {
                         self.navigation = Some(Navigate::Instance(w.to.instance));
                     }
+                    if self.project.port(w.from).unwrap().width > 1 {
+                        ui.push_id((self.module_path(), w.from, w.to), |ui| {
+                            if let Some((msb, lsb)) = source_range_menu(
+                                ui,
+                                w,
+                                self.project.port(w.from).unwrap().width,
+                                self.project.port(w.to).unwrap().width,
+                            ) {
+                                range_edit = Some((w.to, msb, lsb));
+                            }
+                        });
+                    }
                     let d = &self.project.definitions
                         [&self.project.instances[&w.to.instance].definition];
-                    ui.small(crate::review::role(&self.project, w.to));
+                    ui.label(crate::review::role(&self.project, w.to));
                     if let Some(child) = d
                         .rtl_type
                         .as_ref()
@@ -723,7 +764,7 @@ impl Editor {
                     {
                         for pin in crate::review::boundary(&self.project, w.to, child) {
                             if ui
-                                .small_button(format!("Inside · {}", child.port(pin).unwrap().name))
+                                .button(format!("Inside · {}", child.port(pin).unwrap().name))
                                 .clicked()
                             {
                                 descend = Some((w.to.instance, pin));
@@ -751,11 +792,17 @@ impl Editor {
                     }
                     if let Some(id) = w.group {
                         if ui
-                            .small_button(format!("Group · {}", self.project.groups[&id].name))
+                            .button(format!("Group · {}", self.project.groups[&id].name))
                             .clicked()
                         {
                             self.line = Some(Line::Group(id));
                         }
+                    }
+                }
+                if let Some((to, msb, lsb)) = range_edit {
+                    match self.project.set_source_range(to, msb, lsb) {
+                        Ok(()) => self.dirty = true,
+                        Err(e) => self.message = e,
                     }
                 }
                 if let Some((id, pin)) = descend {
@@ -828,7 +875,7 @@ impl Editor {
                             .find(|p| p.id == w.from.port)
                             .unwrap();
                         if ui
-                            .small_button(format!("Include {}.{}", inst.name, port.name))
+                            .button(format!("Include {}.{}", inst.name, port.name))
                             .clicked()
                         {
                             w.group = Some(id);
@@ -977,26 +1024,8 @@ impl Editor {
                     .ctx()
                     .pointer_hover_pos()
                     .is_some_and(|p| palette_bounds.is_some_and(|r| r.contains(p))));
-        let middle = PointerButton::Middle;
-        if ui.input(|i| i.pointer.button_pressed(middle)) {
-            self.middle_panning = over_canvas;
-        } else if self.middle_panning {
-            self.pan += ui.input(|i| i.pointer.delta());
-        }
-        self.middle_panning &= ui.input(|i| i.pointer.button_down(middle));
-        if self.middle_panning {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        }
         self.navigate(rect);
-        if let Some(cursor) = ui.ctx().pointer_hover_pos().filter(|_| over_canvas) {
-            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-            if wheel != 0. {
-                let old = self.zoom;
-                self.zoom = (old * (wheel * 0.004).exp()).clamp(0.02, 4.);
-                let offset = cursor - rect.min;
-                self.pan = offset - (offset - self.pan) * (self.zoom / old);
-            }
-        }
+        canvas_gestures(ui, rect, over_canvas, &mut self.pan, &mut self.zoom, &mut self.middle_panning);
         let origin = rect.min + self.pan;
         let colors = self.theme.palette();
         let painter = ui.painter_at(rect);
@@ -1063,8 +1092,8 @@ impl Editor {
                 painter.rect(
                     r,
                     5.,
-                    colors.combi.1.gamma_multiply(0.24),
-                    Stroke::new(1., colors.combi.0),
+                    colors.logic_group.1.gamma_multiply(0.24),
+                    Stroke::new(1., colors.logic_group.0),
                     StrokeKind::Inside,
                 );
             }
@@ -1126,14 +1155,14 @@ impl Editor {
             let pts = rounded_route(&bends, 5. * self.zoom);
             let thick = if marked {
                 3.5
-            } else if label.is_some() {
+            } else if matches!(line, Line::Group(_)) {
                 3.
             } else {
                 1.8
             };
             let color = if marked {
                 colors.trace
-            } else if label.is_some() {
+            } else if matches!(line, Line::Group(_)) {
                 colors.group
             } else {
                 match line {
@@ -1247,7 +1276,7 @@ impl Editor {
                 self.world_pin(src),
                 self.world_pin(dst),
                 Line::Signal(w.from),
-                None,
+                (w.source_lsb > 0).then(|| w.range_label()),
                 marked,
                 (src.instance, dst.instance),
             );
@@ -1426,14 +1455,6 @@ impl Editor {
                 self.dirty = true;
             }
             let selected = self.selected == Some(id);
-            let (symbol, kind, kind_ink, tint) = match (def.boundary_output, def.kind) {
-                (Some(_), _) => (Icon::Port, "MODULE PORTS", colors.combi.0, colors.combi.1),
-                (None, Kind::Module) => (Icon::Chip, "MODULE", colors.module.0, colors.module.1),
-                (None, Kind::Combi) => (Icon::Gate, "COMBI", colors.combi.0, colors.combi.1),
-                (None, Kind::Sequential) => {
-                    (Icon::Register, "SEQUENTIAL", colors.seq.0, colors.seq.1)
-                }
-            };
             let counts = self.project.logic_blocks.get(&id).map(|g| {
                 let ff = g
                     .members
@@ -1449,16 +1470,6 @@ impl Editor {
                     ff
                 )
             });
-            let (symbol, kind, kind_ink, tint) = if let Some(ref title) = counts {
-                (
-                    Icon::LogicBlock,
-                    title.as_str(),
-                    colors.combi.0,
-                    colors.combi.1,
-                )
-            } else {
-                (symbol, kind, kind_ink, tint)
-            };
             let radius = (5. * self.zoom).round() as u8;
             painter.rect(
                 body,
@@ -1467,20 +1478,8 @@ impl Editor {
                 Stroke::new(1., colors.wire),
                 StrokeKind::Inside,
             );
-            let head = Rect::from_min_max(
-                top + Vec2::splat(1.),
-                pos2(r.right() - 1., top.y + 51. * self.zoom),
-            );
-            painter.rect_filled(
-                head,
-                CornerRadius {
-                    nw: radius,
-                    ne: radius,
-                    sw: 0,
-                    se: 0,
-                },
-                tint,
-            );
+            block_symbols::header(&painter, r, self.zoom, &colors, self.project.block_role(id),
+                def.boundary_label().unwrap_or(&self.project.display_name(id)), counts.as_deref());
             if selected {
                 painter.rect_stroke(
                     r.expand(2.),
@@ -1489,29 +1488,6 @@ impl Editor {
                     StrokeKind::Outside,
                 );
             }
-            symbol.paint(
-                &painter,
-                Rect::from_min_size(
-                    top + vec2(12., 6.) * self.zoom,
-                    Vec2::splat(15. * self.zoom),
-                ),
-                kind_ink,
-            );
-            painter.text(
-                top + vec2(33., 7.) * self.zoom,
-                Align2::LEFT_TOP,
-                kind,
-                FontId::proportional(10.5 * self.zoom),
-                kind_ink,
-            );
-            painter.with_clip_rect(r.intersect(rect)).text(
-                top + vec2(12., 24.) * self.zoom,
-                Align2::LEFT_TOP,
-                def.boundary_label()
-                    .unwrap_or(&self.project.display_name(id)),
-                FontId::monospace(17. * self.zoom),
-                colors.text,
-            );
             if let Some(mouse) = pointer.filter(|_| response.hovered()) {
                 let cursor = if picking {
                     CursorIcon::PointingHand
@@ -1557,13 +1533,7 @@ impl Editor {
                 } else {
                     colors.wire
                 };
-                let radius = (3.8 * self.zoom).clamp(1.5, 10.);
-                painter.circle(
-                    pos,
-                    radius,
-                    if p.output { color } else { colors.body },
-                    Stroke::new(1.5, color),
-                );
+                let radius = block_symbols::port(&painter, pos, self.zoom, p.output, color, colors.body);
                 let candidate = self
                     .first
                     .filter(|a| {
@@ -1611,7 +1581,7 @@ impl Editor {
                         pos + vec2(x, 0.) * self.zoom,
                         align,
                         &name,
-                        FontId::monospace(12. * self.zoom),
+                        FontId::monospace(inspector_style::DATA_TEXT_SIZE * self.zoom),
                         if traced { colors.trace } else { colors.text },
                     );
                 }
@@ -1783,6 +1753,8 @@ impl Editor {
                 match self.project.connect(a, e) {
                     Ok(()) => {
                         self.dirty = true;
+                        let source = self.project.connections.last().unwrap().from;
+                        self.line = Some(Line::Signal(source));
                         self.message = "Connected".into()
                     }
                     Err(err) => self.message = err,
@@ -1882,8 +1854,111 @@ impl Editor {
         None
     }
 }
+fn canvas_gestures(ui: &Ui, rect: Rect, over_canvas: bool, pan: &mut Vec2, zoom: &mut f32, panning: &mut bool) {
+    let middle = PointerButton::Middle;
+    if ui.input(|i| i.pointer.button_pressed(middle)) {
+        *panning = over_canvas;
+    } else if *panning {
+        *pan += ui.input(|i| i.pointer.delta());
+    }
+    *panning &= ui.input(|i| i.pointer.button_down(middle));
+    if *panning {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    if let Some(cursor) = ui.ctx().pointer_hover_pos().filter(|_| over_canvas) {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0. {
+            let old = *zoom;
+            *zoom = (old * (wheel * 0.004).exp()).clamp(0.02, 4.);
+            let offset = cursor - rect.min;
+            *pan = offset - (offset - *pan) * (*zoom / old);
+        }
+    }
+}
+
+/// Flat workspace navigation with a persistent active indicator, including without hover.
+fn workspace_tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    let font = FontId::proportional(inspector_style::DATA_TEXT_SIZE);
+    let color = if selected {
+        ui.visuals().strong_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let (r, response) = ui.allocate_exact_size(vec2(galley.size().x + 28., 32.), Sense::click());
+    if selected || response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(
+            r,
+            0.,
+            if selected {
+                ui.visuals().panel_fill
+            } else {
+                ui.visuals().widgets.hovered.weak_bg_fill
+            },
+        );
+    }
+    ui.painter()
+        .galley(r.center() - galley.size() * 0.5, galley, color);
+    if selected || response.has_focus() {
+        ui.painter().rect_filled(
+            Rect::from_min_max(
+                pos2(r.left() + 6., r.bottom() - 2.),
+                pos2(r.right() - 6., r.bottom()),
+            ),
+            0.,
+            ui.visuals().hyperlink_color,
+        );
+    }
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            ui.is_enabled(),
+            selected,
+            label,
+        )
+    });
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+fn source_range_menu(
+    ui: &mut Ui,
+    wire: &crate::model::Wire,
+    source_width: u16,
+    sink_width: u16,
+) -> Option<(u16, u16)> {
+    let mut result = None;
+    let key = ui.make_persistent_id(("source_range", wire.source_lsb, wire.width));
+    let response = ui.menu_button(format!("Source {}", wire.range_label()), |ui| {
+        let mut bits = ui
+            .data(|d| d.get_temp::<(u16, u16)>(key))
+            .unwrap_or((wire.source_lsb + (wire.width - 1), wire.source_lsb));
+        ui.horizontal(|ui| {
+            ui.label("MSB");
+            ui.add(DragValue::new(&mut bits.0).range(0..=source_width - 1));
+            ui.label("LSB");
+            ui.add(DragValue::new(&mut bits.1).range(0..=source_width - 1));
+        });
+        ui.data_mut(|d| d.insert_temp(key, bits));
+        let width = bits.0.checked_sub(bits.1).map(|n| n + 1);
+        let valid = width.is_some_and(|n| n <= sink_width);
+        if valid {
+            ui.label(format!("Input [{}:0]", width.unwrap() - 1));
+        } else {
+            ui.weak(format!("Use MSB ≥ LSB and at most {sink_width} bits."));
+        }
+        if ui.add_enabled(valid, Button::new("Apply")).clicked() {
+            result = Some(bits);
+            ui.close_menu();
+        }
+    });
+    if response.inner.is_none() || result.is_some() {
+        ui.data_mut(|d| d.remove::<(u16, u16)>(key));
+    }
+    result
+}
 impl eframe::App for Editor {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        let theme = if self.theme == CanvasTheme::Midnight { Theme::Dark } else { Theme::Light };
+        if ctx.theme() != theme { ctx.set_theme(theme); }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
             if self.discard_workspace() {
                 self.allow_close = true
@@ -1986,37 +2061,37 @@ impl eframe::App for Editor {
         TopBottomPanel::top("sheet_tab")
             .frame(
                 Frame::NONE
-                    .fill(CHROME)
-                    .inner_margin(Margin::symmetric(6, 2)),
+                    .fill(ctx.style().visuals.window_fill)
+                    .inner_margin(Margin::symmetric(6, 0)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(!self.registers.open && !self.trace_view.open, "Diagram")
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    if workspace_tab(ui, "Diagram", !self.registers.open && !self.trace_view.open)
                         .clicked()
                     {
                         self.trace_view.open = false;
                         self.close_registers();
                     }
-                    if ui
-                        .selectable_label(self.registers.open, "Registers")
-                        .clicked()
+                    if workspace_tab(ui, "Registers", self.registers.open).clicked()
                         && !self.registers.open
                     {
                         self.note_pick = None;
                         self.trace_view.open = false;
                         self.registers.open = true;
                     }
-                    if ui.selectable_label(self.trace_view.open, "Trace").clicked()
+                    if workspace_tab(ui, "Trace", self.trace_view.open).clicked()
                         && !self.trace_view.open
                     {
                         self.begin_trace(None);
                     }
+                    ui.add_space(8.);
+                    ui.separator();
                     Frame::NONE
-                        .fill(SURFACE)
                         .inner_margin(Margin::symmetric(9, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.;
                                 if !self.registers.open
                                     && !self.trace_view.open
                                     && self.parent.is_some()

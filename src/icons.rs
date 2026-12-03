@@ -21,6 +21,7 @@ pub enum Icon {
 }
 
 impl Icon {
+    pub const BUTTON_HEIGHT: f32 = 27.;
     pub fn color(self) -> Color32 {
         match self {
             Self::Chip | Self::Folder | Self::Sheet => Color32::from_rgb(231, 186, 110),
@@ -195,17 +196,27 @@ impl Icon {
             }
         }
     }
+    pub fn ui_color(self, ui: &Ui) -> Color32 {
+        if ui.visuals().dark_mode {
+            self.color()
+        } else {
+            let [r, g, b, _] = self.color().to_array();
+            Color32::from_rgb(r / 2, g / 2, b / 2)
+        }
+    }
     pub fn mark(self, ui: &mut Ui, size: f32) {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-        self.paint(ui.painter(), r, self.color());
+        self.paint(ui.painter(), r, self.ui_color(ui));
     }
     pub fn button(self, ui: &mut Ui, label: &str, selected: bool, enabled: bool) -> Response {
         let response = ui.add_enabled(
             enabled,
-            Button::new("").min_size(vec2(30., 27.)).selected(selected),
+            Button::new("")
+                .min_size(vec2(30., Self::BUTTON_HEIGHT))
+                .selected(selected),
         );
         let color = if enabled {
-            self.color()
+            self.ui_color(ui)
         } else {
             Color32::from_gray(97)
         };

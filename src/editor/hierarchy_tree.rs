@@ -107,7 +107,7 @@ impl Editor {
         ui.horizontal(|ui| {
             Icon::Search.mark(ui, 15.);
             ui.add(
-                TextEdit::singleline(&mut self.tree.search)
+                super::inspector_style::singleline(&mut self.tree.search)
                     .hint_text("Filter expanded tree or groups"),
             );
         });
@@ -161,6 +161,7 @@ impl Editor {
 
     pub(super) fn hierarchy_rows(&mut self, ui: &mut Ui, query: &str) {
         let current = self.module_path();
+        let sidebar = self.theme.palette();
         for row in self.tree_rows(query) {
             let open = self.tree.expanded.contains(&row.path);
             let (icon, kind_name) = if row.group {
@@ -241,7 +242,19 @@ impl Editor {
                             },
                         );
                         ui.add_space((right - ui.cursor().left() - 18.).max(0.));
-                        icon.mark(ui, 16.);
+                        let ink = if row.group {
+                            sidebar.logic_group.0
+                        } else if row.name.starts_with('$') {
+                            sidebar.auxiliary.0
+                        } else {
+                            match row.kind {
+                                Kind::Module => sidebar.module.0,
+                                Kind::Combi => sidebar.combi.0,
+                                Kind::Sequential => sidebar.seq.0,
+                            }
+                        };
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+                        icon.paint(ui.painter(), r, ink);
                         arrow.right()
                     });
                     let mut name_rect = inner.response.rect;
@@ -251,6 +264,7 @@ impl Editor {
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if highlighted || hit.hovered() {
                         let color = match (highlighted, hit.hovered()) {
+                            (true, _) if !ui.visuals().dark_mode => ui.visuals().selection.bg_fill,
                             (true, true) => Color32::from_rgb(115, 89, 50),
                             (true, false) => Color32::from_rgb(95, 74, 43),
                             _ => ui.visuals().widgets.hovered.weak_bg_fill,

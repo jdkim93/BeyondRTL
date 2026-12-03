@@ -11,6 +11,7 @@ pub struct Graph {
     pub labels: Vec<String>,
     pub virtual_groups: BTreeSet<Path>,
     summaries: BTreeMap<Pin, Vec<Pin>>,
+    pub roles: BTreeMap<Path, crate::model::BlockRole>,
     pub names: BTreeMap<Path, String>,
     pub pins: Vec<Port>,
     pub ports: BTreeMap<Path, Vec<Pin>>,
@@ -62,6 +63,7 @@ fn append(p: &[Id], id: Id) -> Path {
 impl Graph {
     pub fn build(root: &Project) -> Self {
         let mut g = Self::default();
+        g.roles.insert(vec![], crate::model::BlockRole::Design(crate::model::Kind::Module));
         g.names.insert(vec![], root.name.clone());
         g.sheet(root, root, &[], &mut BTreeSet::new());
         g.labels = (0..g.pins.len()).map(|i| g.label(i)).collect();
@@ -101,6 +103,7 @@ impl Graph {
                 .map(|o| append(path, o))
                 .unwrap_or_else(|| path.to_vec());
             let block = append(&owner, id);
+            self.roles.insert(block.clone(), p.block_role(id));
             self.names
                 .insert(block.clone(), p.display_name(id).into_owned());
             for port in &p.definitions[&inst.definition].ports {
@@ -136,8 +139,9 @@ impl Graph {
                     a,
                     b,
                     Relation::Wire,
-                    [0, 0],
-                    w.width.min(self.pins[a].width).min(self.pins[b].width),
+                    [w.source_lsb, 0],
+                    w.width
+                        .min(w.available_width(self.pins[a].width, self.pins[b].width)),
                 );
             }
         }
@@ -299,6 +303,7 @@ impl Graph {
         &self,
         start: Pin,
         reverse: bool,
+        stop: Option<Pin>,
         allow: Option<&BTreeSet<(Pin, u16)>>,
         cancel: &AtomicBool,
     ) -> (BTreeSet<(Pin, u16)>, ResultSet) {
@@ -319,6 +324,9 @@ impl Graph {
                 continue;
             }
             result.pins.insert(n);
+            if Some(n) == stop {
+                continue;
+            }
             for &i in if reverse { &self.up[n] } else { &self.down[n] } {
                 let e = &self.edges[i];
                 let (next, from, to) = if reverse {
@@ -326,6 +334,9 @@ impl Graph {
                 } else {
                     (e.b, e.offset[0], e.offset[1])
                 };
+                if stop.is_some() && next == start {
+                    continue;
+                }
                 let bits = match e.kind {
                     Relation::Logic | Relation::Incomplete => {
                         if !expanded.insert(i) {
@@ -358,8 +369,17 @@ impl Graph {
         self.query_task(from, to, &AtomicBool::new(false))
     }
     pub fn query_task(&self, from: Pin, to: Option<Pin>, cancel: &AtomicBool) -> ResultSet {
-        let allow = to.map(|t| self.walk(t, true, None, cancel).0);
-        self.walk(from, false, allow.as_ref(), cancel).1
+        let allow = to.map(|t| self.walk(t, true, Some(from), None, cancel).0);
+        self.walk(from, false, to, allow.as_ref(), cancel).1
+    }
+    pub fn inside_at(&self, e: &Edge, pin: Pin) -> bool {
+        if matches!(e.kind, Relation::Logic | Relation::Incomplete) {
+            return true;
+        }
+        let other = if e.a == pin { e.b } else { e.a };
+        let block = &self.pins[pin].block;
+        let peer = &self.pins[other].block;
+        peer.len() > block.len() && peer.starts_with(block)
     }
     pub fn neighbors(&self, n: Pin, inside: bool) -> impl Iterator<Item = usize> + '_ {
         self.down[n]
@@ -368,10 +388,8 @@ impl Graph {
             .copied()
             .filter(move |&i| {
                 let e = &self.edges[i];
-                let other = if e.a == n { e.b } else { e.a };
-                let inner = self.pins[other].block.len() > self.pins[n].block.len()
-                    && self.pins[other].block.starts_with(&self.pins[n].block);
-                matches!(e.kind, Relation::Wire | Relation::Boundary) && inner == inside
+                matches!(e.kind, Relation::Wire | Relation::Boundary)
+                    && self.inside_at(e, n) == inside
             })
     }
 }

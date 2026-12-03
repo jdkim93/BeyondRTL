@@ -18,8 +18,8 @@ pub(super) fn click_cursor(ctx: &Context) {
 
 pub(super) fn placement(p: &Painter, at: Pos2, zoom: f32, tool: Tool, colors: &Palette) {
     let (name, ink) = match tool {
-        Tool::Hsr => ("$HSR", colors.module.0),
-        Tool::LogicBlock => ("Logic Block", colors.combi.0),
+        Tool::Hsr => ("$HSR", colors.hsr.0),
+        Tool::LogicBlock => ("Logic Block", colors.logic_group.0),
         Tool::Place(Kind::Module) => ("Module", colors.module.0),
         Tool::Place(Kind::Combi) => ("Combi", colors.combi.0),
         Tool::Place(Kind::Sequential) => ("Sequential", colors.seq.0),
