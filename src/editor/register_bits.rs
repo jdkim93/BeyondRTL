@@ -26,7 +26,7 @@ fn field_at<'a>(row: &Row<'a>, bit: u32) -> Option<(Id, &'a Item)> {
 }
 // The importer emits hex constants or RDL reference paths. Missing and symbolic
 // values stay unknown; a short numeric constant is zero-extended.
-fn value_bit(value: &str, bit: u32) -> Option<bool> {
+pub(super) fn value_bit(value: &str, bit: u32) -> Option<bool> {
     if let Some(hex) = value
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))
@@ -133,7 +133,8 @@ pub(super) fn detail(
     const TICKS: f32 = 22.;
     const FIELD: f32 = 88.;
     const META: f32 = 22.;
-    let height = TICKS + FIELD + 2. * META;
+    let access_lines = row.fields.iter().map(|(_, f)| 1 + f.effects().count()).max().unwrap_or(1);
+    let height = TICKS + FIELD + META * (1 + access_lines) as f32;
     ui.add_space(4.);
     let font = FontId::monospace(inspector_style::DATA_TEXT_SIZE);
     let divider = Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color);
@@ -159,7 +160,7 @@ pub(super) fn detail(
             ("Bit", TICKS / 2.),
             ("Field", TICKS + FIELD / 2.),
             ("Reset", TICKS + FIELD + META / 2.),
-            ("Access", height - META / 2.),
+            ("Access", TICKS + FIELD + 1.5 * META),
         ] {
             ui.painter().text(
                 labels.left_top() + vec2(5., y),
@@ -169,7 +170,8 @@ pub(super) fn detail(
                 ui.visuals().text_color(),
             );
         }
-        let unit = (ui.available_width() / count as f32).clamp(36., 100.);
+        let min_unit = if row.fields.iter().any(|(_, f)| matches!(f.access.as_deref(), Some("w1" | "rw1")) || f.effects().any(|e| e.contains("user"))) { 68. } else { 36. };
+        let unit = (ui.available_width() / count as f32).clamp(min_unit, 100.);
         ScrollArea::horizontal()
             .id_salt(("bit_word", row.id))
             .auto_shrink([false, true])
@@ -270,11 +272,10 @@ pub(super) fn detail(
                             }
                         }
                     };
-                    let access = field
-                        .and_then(|(_, f)| f.access.as_deref())
-                        .unwrap_or("—")
-                        .to_uppercase();
-                    for (i, value) in [reset.as_str(), access.as_str()].into_iter().enumerate() {
+                    let mode = field.map_or("—", |(_, f)| f.sw_mode());
+                    let values = [reset.as_str(), mode].into_iter()
+                        .chain(field.into_iter().flat_map(|(_, f)| f.effects()));
+                    for (i, value) in values.enumerate() {
                         let y = rect.top() + FIELD + META * i as f32;
                         ui.painter().text(
                             pos2(rect.center().x, y + META / 2.),

@@ -1,5 +1,9 @@
 use std::{io::Write, path::Path};
-const FILES: [(&str, &str); 4] = [
+const FILES: [(&str, &str); 5] = [
+    (
+        "instructions/rdl-golden.instructions.md",
+        include_str!("../.github/instructions/rdl-golden.instructions.md"),
+    ),
     (
         "copilot-instructions.md",
         include_str!("project_guides/copilot-instructions.md"),

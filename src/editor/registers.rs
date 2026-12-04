@@ -49,14 +49,14 @@ impl Row<'_> {
         let mut modes = self
             .fields
             .iter()
-            .filter_map(|(_, f)| f.access.as_deref())
+            .map(|(_, f)| f.sw_mode())
             .collect::<Vec<_>>();
         modes.sort_unstable();
         modes.dedup();
         if modes.is_empty() {
             return "—".into();
         }
-        modes.join(" / ").to_uppercase()
+        if modes.len() == 1 { modes[0].into() } else { "Mixed".into() }
     }
     fn matches(&self, query: &str) -> bool {
         self.reg.path.to_lowercase().contains(query)
@@ -271,23 +271,37 @@ impl Editor {
                     return;
                 };
                 let file = source.file.display().to_string();
+                let parent = if item.kind == RdlKind::Field {
+                    item.path.rsplit_once('.').and_then(|(path, _)| source.items.values()
+                        .find(|r| r.kind == RdlKind::Register && r.path == path))
+                } else { None };
+                let parent = parent.cloned();
                 let item = item.clone();
                 ScrollArea::vertical()
                     .id_salt(("register_properties", id))
                     .show(ui, |ui| {
-                        ui.small(if item.kind == RdlKind::Register {
-                            "REGISTER"
-                        } else {
-                            "FIELD"
-                        });
-                        ui.strong(&item.path);
-                        ui.label(item.detail());
-                        if let Some(value) = &item.reset {
-                            ui.label(format!("Reset   {value}"));
-                        }
-                        if let Some(desc) = &item.description {
-                            ui.separator();
-                            ui.add(Label::new(desc).wrap());
+                        for entry in parent.iter().chain(std::iter::once(&item)) {
+                            if entry.kind == RdlKind::Field { ui.separator(); }
+                            ui.small(if entry.kind == RdlKind::Register { "REGISTER" } else { "FIELD" });
+                            ui.strong(&entry.path);
+                            if let Some(title) = entry.doc_desc_title.as_ref().or(entry.name.as_ref()) {
+                                ui.label(title);
+                            }
+                            ui.label(entry.detail());
+                            if let Some(value) = &entry.reset { ui.label(format!("Reset   {value}")); }
+                            if let Some(mode) = &entry.onread { ui.label(format!("On read   {} ({mode})", Item::effect_description(mode))); }
+                            if let Some(mode) = &entry.onwrite { ui.label(format!("On write   {} ({mode})", Item::effect_description(mode))); }
+                            if let Some(mask) = &entry.doc_internal_only {
+                                if entry.kind == RdlKind::Register { ui.label("Internal only"); }
+                                else {
+                                    let base = entry.lsb.unwrap_or(0).min(entry.msb.unwrap_or(0));
+                                    let bits: Vec<_> = (0..64).filter(|bit| bits::value_bit(mask,*bit)==Some(true))
+                                        .map(|bit| (base as u64 + bit as u64).to_string()).collect();
+                                    ui.label(format!("Internal bits   {}", bits.join(", ")));
+                                }
+                            }
+                            if let Some(remark) = &entry.doc_remark { ui.label(format!("Remark   {remark}")); }
+                            if let Some(desc) = &entry.description { ui.add(Label::new(desc).wrap()); }
                         }
                         ui.add_space(4.);
                         inspector_style::caption(ui, "Source");
@@ -559,7 +573,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             aliases,
-            vec![("uart16550.rbr", "R".into()), ("uart16550.thr", "W".into())]
+            vec![("uart16550.rbr", "RO".into()), ("uart16550.thr", "WO".into())]
         );
         let matches = rows
             .iter()

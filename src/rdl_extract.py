@@ -23,10 +23,20 @@ def read_catalog(filename):
                        msb=node.msb, lsb=node.lsb, access=node.get_property("sw").name)
         else:
             continue
+        properties = set(node.list_properties())
+        for key in ("name", "doc_remark", "doc_desc_title", "doc_internal_only"):
+            if key in properties:
+                value = node.get_property(key)
+                if value:
+                    row[key] = hex(value) if isinstance(value, int) else value
         description = node.get_property("desc")
         if description:
             row["description"] = description
         if isinstance(node, FieldNode):
+            for key in ("onread", "onwrite"):
+                effect = node.get_property(key)
+                if effect is not None:
+                    row[key] = effect.name
             reset = node.get_property("reset")
             if isinstance(reset, int):
                 row["reset"] = hex(reset)

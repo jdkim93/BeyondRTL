@@ -2218,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "siliconworks"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "eframe",
  "embed-resource",

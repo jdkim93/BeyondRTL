@@ -28,8 +28,69 @@ pub struct Item {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_remark: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_desc_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_internal_only: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onread: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onwrite: Option<String>,
 }
 impl Item {
+    pub fn sw_mode(&self) -> &str {
+        match self.access.as_deref() {
+            Some("r") => "RO",
+            Some("w") => "WO",
+            Some("rw") => "RW",
+            Some("w1") => "WO once",
+            Some("rw1") => "RW once",
+            Some("na") => "N/A",
+            Some(other) => other,
+            None => "—",
+        }
+    }
+    pub fn effects(&self) -> impl Iterator<Item = &str> {
+        self.onread
+            .iter()
+            .chain(&self.onwrite)
+            .map(|v| match v.as_str() {
+                "rclr" => "RC",
+                "rset" => "RS",
+                "ruser" => "R user",
+                "woclr" => "W1C",
+                "woset" => "W1S",
+                "wot" => "W1T",
+                "wzc" => "W0C",
+                "wzs" => "W0S",
+                "wzt" => "W0T",
+                "wclr" => "WC",
+                "wset" => "WS",
+                "wuser" => "W user",
+                other => other,
+            })
+    }
+    pub fn effect_description(effect: &str) -> &str {
+        match effect {
+            "rclr" => "Clear after reading",
+            "rset" => "Set after reading",
+            "ruser" => "User-defined read effect",
+            "wuser" => "User-defined write effect",
+            "woclr" => "Clear bits written as 1",
+            "woset" => "Set bits written as 1",
+            "wot" => "Toggle bits written as 1",
+            "wzc" => "Clear bits written as 0",
+            "wzs" => "Set bits written as 0",
+            "wzt" => "Toggle bits written as 0",
+            "wclr" => "Clear on any write",
+            "wset" => "Set on any write",
+            other => other,
+        }
+    }
     pub fn label(&self) -> String {
         format!(
             "{}.{}",
@@ -49,8 +110,11 @@ impl Item {
         if let Some(width) = self.width {
             text += &format!(" · {width} bits");
         }
-        if let Some(access) = &self.access {
-            text += &format!(" · SW {access}");
+        if self.access.is_some() {
+            text += &format!(" · SW {}", self.sw_mode());
+        }
+        for effect in self.effects() {
+            text += &format!(" · {effect}");
         }
         text
     }
@@ -204,7 +268,9 @@ mod tests {
         let path = temp.path().join("fctrl.rdl");
         std::fs::write(
             &path,
-            "addrmap fctrl { reg { field { sw=rw; hw=r; } enable[0:0]; } ctrl @ 0x10; };",
+                        r#"property doc_desc_title {type=string; component=field;};
+               addrmap fctrl { reg { desc="Register body"; field { sw=rw; hw=r; onwrite=woclr;
+               name="Enable"; doc_desc_title="Enable control"; desc="Field body"; } enable[0:0]; } ctrl @ 0x10; };"#,
         )
         .unwrap();
         let mut p = Project::empty();
@@ -212,6 +278,11 @@ mod tests {
         let file = source_path(temp.path(), &path);
         let rows = read(&path).unwrap();
         assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].description.as_deref(), Some("Register body"));
+        assert_eq!(rows[1].description.as_deref(), Some("Field body"));
+        assert_eq!(rows[1].doc_desc_title.as_deref(), Some("Enable control"));
+        assert_eq!(rows[1].name.as_deref(), Some("Enable"));
+        assert_eq!(rows[1].effects().collect::<Vec<_>>(), ["W1C"]);
         p.rdl.update(file.clone(), rows.clone()).unwrap();
         let field = *p.rdl.sources[0]
             .items

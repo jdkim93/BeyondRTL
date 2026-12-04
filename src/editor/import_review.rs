@@ -23,18 +23,12 @@ struct Preview {
 }
 
 fn item_text(i: &rdl::Item) -> String {
-    format!(
-        "{}{}{}",
-        i.detail(),
-        i.reset
-            .as_ref()
-            .map(|s| format!(" · reset {s}"))
-            .unwrap_or_default(),
-        i.description
-            .as_ref()
-            .map(|s| format!(" · {s}"))
-            .unwrap_or_default()
-    )
+    let mut parts = vec![i.detail()];
+    for (key, value) in [("name", &i.name), ("title", &i.doc_desc_title), ("remark", &i.doc_remark),
+        ("internal", &i.doc_internal_only), ("reset", &i.reset), ("description", &i.description)] {
+        if let Some(value) = value { parts.push(format!("{key} {value}")); }
+    }
+    parts.join(" · ")
 }
 pub(super) fn rdl_plan(
     p: &Project,
