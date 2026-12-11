@@ -135,6 +135,8 @@ pub struct SignalGroup {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit: Option<Vec<crate::audit::Influence>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hsr: crate::hsr::Blocks,
     #[serde(
@@ -168,6 +170,7 @@ pub struct Project {
 impl Project {
     pub fn empty() -> Self {
         Self {
+            audit: None,
             hsr: Default::default(),
             rtl_review: Default::default(),
             version: 1,

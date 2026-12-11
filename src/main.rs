@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod audit;
 mod canvas;
 mod cli;
 mod connection_index;
@@ -20,6 +21,25 @@ mod rtl;
 mod rtl_changes;
 mod theme;
 mod trace;
+
+#[cfg(feature = "software")]
+fn software_renderer() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::WgpuSetupCreateNew;
+    use std::sync::Arc;
+
+    let mut setup = WgpuSetupCreateNew::default();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+        adapters.iter().find(|adapter| {
+            adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                && surface.is_none_or(|s| adapter.is_surface_supported(s))
+        }).cloned().ok_or_else(|| "No Windows Direct3D 12 software adapter (WARP) supports this window.".into())
+    }));
+    eframe::egui_wgpu::WgpuConfiguration {
+        wgpu_setup: setup.into(),
+        ..Default::default()
+    }
+}
 
 fn main() -> eframe::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -75,6 +95,10 @@ fn main() -> eframe::Result<()> {
         None
     };
     let options = eframe::NativeOptions {
+        #[cfg(feature = "software")]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(feature = "software")]
+        wgpu_options: software_renderer(),
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/siliconworks.png"))
@@ -88,6 +112,10 @@ fn main() -> eframe::Result<()> {
         "SiliconWorks",
         options,
         Box::new(move |cc| {
+            #[cfg(feature = "software")]
+            if let Some(state) = &cc.wgpu_render_state {
+                eprintln!("SiliconWorks software renderer: {:?}", state.adapter.get_info());
+            }
             let mut app = editor::Editor::new(cc);
             if let Some(path) = folder {
                 app.open_project(path);

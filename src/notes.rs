@@ -155,8 +155,11 @@ fn block_namespace(kind: Kind) -> &'static str {
 }
 
 pub fn resolve(p: &Project, owner: Id, target: Target) -> Option<Symbol> {
+    resolve_in(p, p, owner, target)
+}
+pub(crate) fn resolve_in(root: &Project, p: &Project, owner: Id, target: Target) -> Option<Symbol> {
     if let Target::Rdl(id) = target {
-        let (source, item) = p.rdl.lookup(id)?;
+        let (source, item) = root.rdl.lookup(id)?;
         return Some(Symbol {
             target,
             label: item.label(),
@@ -177,7 +180,10 @@ pub fn resolve(p: &Project, owner: Id, target: Target) -> Option<Symbol> {
         });
     }
     let sheet = match target {
-        Target::Child(_) | Target::ChildPin(_) => p.modules.get(owner_def.rtl_type.as_ref()?)?,
+        Target::Child(_) | Target::ChildPin(_) => {
+            let key = owner_def.rtl_type.as_ref()?;
+            p.modules.get(key).or_else(|| root.modules.get(key))?
+        }
         _ => p,
     };
     let (id, pin) = match target {

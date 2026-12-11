@@ -1,5 +1,8 @@
 //! Instance-qualified port connectivity, independent of diagram visibility.
-use crate::model::{End, Id, Project};
+use crate::{
+    audit::Transfer,
+    model::{End, Id, Project},
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,6 +10,7 @@ pub type Path = Vec<Id>;
 pub type Pin = usize;
 #[derive(Default)]
 pub struct Graph {
+    pub audit: bool,
     pub interface_pins: BTreeSet<Pin>,
     pub labels: Vec<String>,
     pub virtual_groups: BTreeSet<Path>,
@@ -33,20 +37,21 @@ pub enum Relation {
     Boundary,
     Logic,
     Incomplete,
+    Influence,
+    PossibleInfluence,
 }
 pub struct Edge {
     pub a: Pin,
     pub b: Pin,
     pub kind: Relation,
-    offset: [u16; 2],
-    width: u16,
+    pub transfer: Transfer,
 }
 impl Edge {
     pub fn span(&self) -> Option<[u16; 3]> {
-        matches!(self.kind, Relation::Wire | Relation::Boundary).then_some([
-            self.offset[0],
-            self.offset[1],
-            self.width,
+        self.transfer.parallel.then_some([
+            self.transfer.start[0],
+            self.transfer.start[1],
+            self.transfer.width[0],
         ])
     }
 }
@@ -63,9 +68,29 @@ fn append(p: &[Id], id: Id) -> Path {
 impl Graph {
     pub fn build(root: &Project) -> Self {
         let mut g = Self::default();
-        g.roles.insert(vec![], crate::model::BlockRole::Design(crate::model::Kind::Module));
+        g.audit = root.audit.is_some();
+        g.roles.insert(
+            vec![],
+            crate::model::BlockRole::Design(crate::model::Kind::Module),
+        );
         g.names.insert(vec![], root.name.clone());
         g.sheet(root, root, &[], &mut BTreeSet::new());
+        if let Some(links) = &root.audit {
+            for link in links {
+                if let (Some(&a), Some(&b)) = (g.ids.get(&link.from), g.ids.get(&link.to)) {
+                    if link.transfer.fits(g.pins[a].width, g.pins[b].width) {
+                        let kind = if link.boundary && link.transfer.parallel {
+                            Relation::Boundary
+                        } else if link.incomplete {
+                            Relation::PossibleInfluence
+                        } else {
+                            Relation::Influence
+                        };
+                        g.push_edge(a, b, kind, link.transfer);
+                    }
+                }
+            }
+        }
         g.labels = (0..g.pins.len()).map(|i| g.label(i)).collect();
         g
     }
@@ -84,13 +109,28 @@ impl Graph {
         if width == 0 {
             return;
         }
+        let transfer = if matches!(kind, Relation::Logic | Relation::Incomplete) {
+            Transfer {
+                start: [0, 0],
+                width: [self.pins[a].width, self.pins[b].width],
+                parallel: false,
+            }
+        } else {
+            Transfer {
+                start: offset,
+                width: [width; 2],
+                parallel: true,
+            }
+        };
+        self.push_edge(a, b, kind, transfer);
+    }
+    fn push_edge(&mut self, a: Pin, b: Pin, kind: Relation, transfer: Transfer) {
         let id = self.edges.len();
         self.edges.push(Edge {
             a,
             b,
             kind,
-            offset,
-            width,
+            transfer,
         });
         self.down[a].push(id);
         self.up[b].push(id);
@@ -130,6 +170,21 @@ impl Graph {
                 self.down.push(vec![]);
                 self.up.push(vec![]);
             }
+        }
+        // An audit stores the complete influence relation explicitly. Inferring
+        // edges from its deliberately opaque blocks would introduce false paths.
+        if root.audit.is_some() {
+            for (&id, inst) in &p.instances {
+                if let Some(key) = &p.definitions[&inst.definition].rtl_type {
+                    if let Some(child) = p.modules.get(key).or_else(|| root.modules.get(key)) {
+                        if stack.insert(key.clone()) {
+                            self.sheet(child, root, &append(path, id), stack);
+                            stack.remove(key);
+                        }
+                    }
+                }
+            }
+            return;
         }
         for w in &p.connections {
             let a = p.boundary_end(w.from, w.to.instance);
@@ -329,29 +384,16 @@ impl Graph {
             }
             for &i in if reverse { &self.up[n] } else { &self.down[n] } {
                 let e = &self.edges[i];
-                let (next, from, to) = if reverse {
-                    (e.a, e.offset[1], e.offset[0])
-                } else {
-                    (e.b, e.offset[0], e.offset[1])
-                };
+                let next = if reverse { e.a } else { e.b };
                 if stop.is_some() && next == start {
                     continue;
                 }
-                let bits = match e.kind {
-                    Relation::Logic | Relation::Incomplete => {
-                        if !expanded.insert(i) {
-                            continue;
-                        }
-                        0..self.pins[next].width
-                    }
-                    _ => {
-                        let Some(delta) = bit.checked_sub(from).filter(|&x| x < e.width) else {
-                            continue;
-                        };
-                        let at = to + delta;
-                        at..at + 1
-                    }
+                let Some(bits) = e.transfer.destinations(bit, reverse) else {
+                    continue;
                 };
+                if !e.transfer.parallel && !expanded.insert(i) {
+                    continue;
+                }
                 for b in bits {
                     if allow.is_none_or(|s| s.contains(&(next, b))) {
                         result.edges.insert(i);

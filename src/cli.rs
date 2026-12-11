@@ -106,7 +106,11 @@ pub fn run(args: &[OsString]) -> Result<Value, String> {
     let arg = |i: usize| args[i].to_str().ok_or("Path must be Unicode");
     let edge = |i: usize| {
         let e = &graph.edges[i];
-        json!({"from":pin(&graph,e.a),"to":pin(&graph,e.b),"relation":format!("{:?}",e.kind),"span":e.span()})
+        let mut value = json!({"from":pin(&graph,e.a),"to":pin(&graph,e.b),"relation":format!("{:?}",e.kind),"span":e.span()});
+        if graph.audit {
+            value["transfer"] = json!(e.transfer);
+        }
+        value
     };
     match cmd {
         "inspect" => {

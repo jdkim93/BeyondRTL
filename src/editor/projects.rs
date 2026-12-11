@@ -154,6 +154,43 @@ impl Editor {
             Err(e) => self.message = e,
         }
     }
+    fn audit_snapshot(&self) -> Project {
+        let mut snapshot = self.design_snapshot();
+        // The open child owns the latest occurrence notes until navigation
+        // returns to its parent. Overlay them without moving the user's view.
+        let mut open = Vec::new();
+        let mut current = self;
+        while let Some((parent, _, _, id)) = &current.parent {
+            open.push((*id, &current.project));
+            current = parent;
+        }
+        let mut tree = &mut snapshot.notes;
+        for (id, sheet) in open.into_iter().rev() {
+            let owner = tree.entry(id).or_default();
+            owner.hsr = sheet.hsr.clone();
+            owner.children = sheet.notes.clone();
+            tree = &mut owner.children;
+        }
+        snapshot
+    }
+    fn export_audit_project(&mut self) {
+        let Some(dir) = self
+            .browse("")
+            .set_title("Choose a folder for the audit project")
+            .pick_folder()
+        else {
+            return;
+        };
+        match crate::audit::save(&self.audit_snapshot(), &dir) {
+            Ok(()) => {
+                self.message = format!(
+                    "Exported audit project to {}",
+                    dir.join("project.json").display()
+                )
+            }
+            Err(e) => self.message = format!("Audit export failed: {e}"),
+        }
+    }
     fn import_rdl(&mut self) {
         let Some(file) = self
             .browse("rdl")
@@ -308,6 +345,12 @@ impl Editor {
             ui.close_menu();
             self.save_project(true)
         }
+        if ui.button("Export Review Copy…")
+            .on_hover_text("Save verification notes, HSRs and public trace relationships to a separate project.json.")
+            .clicked() {
+            ui.close_menu();
+            self.export_audit_project()
+        }
         if self.root().review_source.is_some() {
             ui.separator();
             if ui.button("Compare with original project…").clicked() {
@@ -330,6 +373,36 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audit_includes_unsaved_verification_on_the_open_occurrence() {
+        let mut root = Project::empty();
+        let host = root.place(Kind::Module, [0., 0.]);
+        let definition = root.instances[&host].definition;
+        root.definitions.get_mut(&definition).unwrap().rtl_type = Some("unit".into());
+        let mut sheet = Project::empty();
+        let owner = sheet.place(Kind::Combi, [0., 0.]);
+        root.modules.insert("unit".into(), sheet);
+        let mut editor = Editor::with_project(root);
+        editor.enter_module(host, None);
+        editor
+            .project
+            .notes
+            .entry(owner)
+            .or_default()
+            .checks
+            .push(crate::notes::NoteEntry {
+                title: "Live check".into(),
+                ..Default::default()
+            });
+        editor.place_hsr([0., 0.]);
+        let copy = crate::audit::project(&editor.audit_snapshot()).unwrap();
+        assert_eq!(
+            copy.notes[&host].children[&owner].checks[0].title,
+            "Live check"
+        );
+        assert_eq!(copy.notes[&host].hsr.len(), 1);
+        assert_eq!(editor.module_path(), vec![host]);
+    }
     #[test]
     fn replacing_a_review_keeps_unsaved_original_project() {
         let mut editor = Editor::with_project(Project::example());

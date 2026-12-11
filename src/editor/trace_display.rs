@@ -14,7 +14,7 @@ pub(super) struct Link {
     pub pins: [Pin; 2],
     pub inside: [bool; 2],
     pub kind: Relation,
-    pub span: Option<[u32; 3]>,
+    pub ranges: Option<[[u32; 2]; 2]>,
     bridges: [Option<usize>; 2],
     raw_pins: [Pin; 2],
 }
@@ -83,7 +83,7 @@ impl DisplayMap {
             }
             for a in &map.bindings[e.a] {
                 for b in &map.bindings[e.b] {
-                    let span = if let Some([x, y, w]) = e.span() {
+                    let ranges = if let Some([x, y, w]) = e.span() {
                         let (x, y) = (x as u32, y as u32);
                         let first = a.inner.saturating_sub(x).max(b.inner.saturating_sub(y));
                         let end = (w as u32)
@@ -93,10 +93,21 @@ impl DisplayMap {
                             continue;
                         }
                         Some([
-                            a.outer + x + first - a.inner,
-                            b.outer + y + first - b.inner,
-                            end - first,
+                            [a.outer + x + first - a.inner, end - first],
+                            [b.outer + y + first - b.inner, end - first],
                         ])
+                    } else if g.audit {
+                        let overlap = |side: usize, binding: &Binding| {
+                            let start = u32::from(e.transfer.start[side]);
+                            let lo = start.max(binding.inner);
+                            let hi = (start + u32::from(e.transfer.width[side]))
+                                .min(binding.inner + binding.width);
+                            (lo < hi).then(|| [binding.outer + lo - binding.inner, hi - lo])
+                        };
+                        let (Some(left), Some(right)) = (overlap(0, a), overlap(1, b)) else {
+                            continue;
+                        };
+                        Some([left, right])
                     } else {
                         None
                     };
@@ -106,7 +117,13 @@ impl DisplayMap {
                     ];
                     let id = map.links.len();
                     map.raw_links[i].push(id);
-                    if matches!(e.kind, Relation::Boundary | Relation::Wire) {
+                    if matches!(
+                        e.kind,
+                        Relation::Boundary
+                            | Relation::Wire
+                            | Relation::Influence
+                            | Relation::PossibleInfluence
+                    ) {
                         map.neighbors[a.pin][usize::from(inside[0])].push(id);
                         map.neighbors[b.pin][usize::from(inside[1])].push(id);
                     }
@@ -114,7 +131,7 @@ impl DisplayMap {
                         pins: [a.pin, b.pin],
                         inside,
                         kind: e.kind,
-                        span,
+                        ranges,
                         raw_pins: [e.a, e.b],
                         bridges: [a.bridge, b.bridge],
                     });
@@ -186,11 +203,11 @@ impl DisplayMap {
     }
     pub fn link_label(&self, g: &Graph, link: &Link, side: usize) -> String {
         let n = link.pins[side];
-        if let Some(span) = link.span {
+        if let Some(ranges) = link.ranges {
             format!(
                 "{}.{}",
                 g.path_name(&owner(g, n).to_vec()),
-                self.range(g, n, span[side], span[2])
+                self.range(g, n, ranges[side][0], ranges[side][1])
             )
         } else {
             self.labels[n].clone()

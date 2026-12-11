@@ -73,6 +73,10 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 **Save As Project**는 선택한 폴더에 기본 폴더와 현재 JSON을 만든다. RTL·RDL 원본을 함께 전달하려면 해당 폴더를 복사한다. 이미 프로젝트가 있는 폴더를 선택하면 다른 위치를 선택하라는 메시지가 표시된다.
 
+**File → Export Review Copy…**에서 별도 폴더를 선택하면 공유용 `project.json` 하나를 만든다. 이 기능을 지원하는 SiliconWorks에서 **Open Project**로 그 폴더를 열 수 있다. 감사본에는 모듈 계층과 인터페이스, 검증 노트, HSR과 첨부 관계가 남는다. 내부 블록은 검증 노트의 소유자이거나 검증 노트·HSR이 참조한 경우에 포함하고, 내부 포트는 참조된 것만 포함한다. 검증 노트 본문과 HSR의 요구사항·근거는 입력한 그대로 공유된다. 참조된 RDL 필드는 상위 레지스터와 함께 남는다.
+
+감사본의 **Trace**에서 시작 포트와 도착 포트를 선택하면 공개 지점 사이의 영향 관계를 볼 수 있다. 중간 셀과 배선을 거치는 경로도 하나의 영향 관계로 표시되며, 비트 범위와 불확실한 경로가 유지된다. 기능 노트·초안, 내부 배선, RTL 리뷰 이력과 원본 파일 경로는 내보내기에서 제외한다. 삭제된 검증 대상에 대한 참조가 있으면 내보내기 결과에 오류가 표시된다.
+
 배선을 처음 연결하면 양쪽의 0번 비트부터 작은 쪽 폭만큼 대응한다. 선을 선택하고 **Properties → Receivers**에서 원하는 수신처 아래의 **Source [MSB:LSB]**를 연다. MSB와 LSB를 지정하고 **Apply**를 누르면 선택한 출력 범위가 해당 입력의 0번 비트부터 연결된다. 예를 들어 8비트 출력을 A에는 그대로 두고, 4비트 입력 B에는 MSB 7·LSB 4, C에는 MSB 5·LSB 2를 지정할 수 있다. 폭 축소 시 기존 연결을 잘라 내며, 나중에 폭을 키워도 끊긴 상위 비트를 자동 복구하지 않는다. 가져온 RTL의 슬라이스는 원래 비트 범위를 붙인 포트 조각으로 표시한다. 계층을 넘는 경로는 Trace 탭에서 확인한다.
 
 ## Verilog 가져오기
@@ -125,6 +129,10 @@ SiliconWorks는 앱 버전을 `MAJOR.MINOR.PATCH`로 표기한다. 호환성은 
 배포할 때는 `Cargo.toml`과 `Cargo.lock`의 `siliconworks` 버전을 맞추고, 해당 커밋에 같은 번호의 GitHub Release 태그(`vX.Y.Z`)를 붙인다. 이미 배포한 실행 파일을 수정해 다시 배포할 때도 새 번호를 사용한다.
 
 ## 소스에서 빌드
+
+일반판은 OpenGL을 사용한다. GPU 없는 Windows 클라우드 PC에서는 릴리스의 **SiliconWorks-Windows-x64-Software.zip**을 풀어 `SiliconWorks.exe`를 실행한다. 이 버전은 Windows의 Direct3D 12 WARP 소프트웨어 어댑터가 필요하다. 두 버전은 같은 편집기와 프로젝트 형식을 사용한다.
+
+두 배포 ZIP을 함께 만들려면 Windows에서 `./scripts/package-windows.ps1`을 실행한다. 결과는 `dist/`에 저장된다. 소프트웨어판만 개발용으로 실행하려면 `cargo run --locked --no-default-features --features software`를 사용한다.
 
 Windows용 Rust 1.89 이상과 해당 Rust 타깃에 맞는 Windows 링커가 필요하다.
 

@@ -338,7 +338,7 @@ impl TraceView {
             let colors = trace_palette(ui);
             ui.horizontal_wrapped(|ui| {
                 for (label, color, dashed) in [
-                    ("Route", colors.group, false),
+                    (if g.audit { "Audit influence" } else { "Route" }, colors.group, false),
                     ("Neighbor", colors.muted, false),
                     ("Incomplete branch", colors.trace, true),
                 ] {
@@ -611,13 +611,14 @@ impl TraceView {
         for &i in self.extra.union(&projected.edges) {
             let e = &display.links[i];
             let [src, dst] = e.pins;
-            if let Some(span) = e.span {
+            if let Some(spans) = e.ranges {
                 for (side, n) in e.pins.into_iter().enumerate() {
-                    if span[2] < g.pins[n].width as u32 {
+                    let [lsb, width] = spans[side];
+                    if width < g.pins[n].width as u32 {
                         ranges
                             .entry(n)
                             .or_default()
-                            .insert(display.range(g, n, span[side], span[2]));
+                            .insert(display.range(g, n, lsb, width));
                     }
                 }
             }
@@ -629,7 +630,7 @@ impl TraceView {
             let highlighted = projected.edges.contains(&i);
             let col = if !highlighted {
                 colors.muted
-            } else if e.kind == Relation::Incomplete {
+            } else if matches!(e.kind, Relation::Incomplete | Relation::PossibleInfluence) {
                 colors.trace
             } else {
                 colors.group
@@ -643,7 +644,7 @@ impl TraceView {
             let tip = *path.last().unwrap();
             let direction = vec2(-b_dir, 0.);
             let stroke = Stroke::new(if highlighted { 1.8 } else { 1. }, col);
-            if e.kind == Relation::Incomplete {
+            if matches!(e.kind, Relation::Incomplete | Relation::PossibleInfluence) {
                 painter.extend(Shape::dashed_line(
                     &path,
                     stroke,

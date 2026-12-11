@@ -4,6 +4,8 @@ SiliconWorks는 RTL 설계 의도를 블록·포트·노트로 작성하고, 구
 
 [Windows x64 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [사용 가이드](docs/USER_GUIDE.md)
 
+GPU가 없거나 OpenGL 초기화에 실패하는 Windows 클라우드 PC에서는 **SiliconWorks-Windows-x64-Software.zip**을 선택하세요. Windows의 Direct3D 12 WARP로 CPU에서 화면을 그리며, 일반판과 같은 프로젝트를 열고 저장합니다.
+
 | 도면 작성 | 설계 리뷰 | 구현 확인 |
 | --- | --- | --- |
 | [01 프로젝트](#step01) · [02 작업 화면](#step02) · [03 모듈 재사용](#step03) | [07 신호와 로직 그룹](#step07) · [08 계층 검색](#step08) · [09 설계 노트](#step09) | [12 영향 추적](#step12) · [13 변경 검토](#step13) |

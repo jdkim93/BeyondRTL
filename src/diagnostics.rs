@@ -66,7 +66,12 @@ fn visit(
     if let Err(e) = p.rdl.validate() {
         error("rdl_catalog", "rdl".into(), None, e)
     }
-    if p.version != 1 {
+    if let Some(links) = &p.audit {
+        if links.iter().any(|link| !link.valid(p)) {
+            error("audit_influence", "audit".into(), None, "Invalid audit endpoint or bit range".into());
+        }
+    }
+    if p.version != (if p.audit.is_some() { 2 } else { 1 }) {
         error(
             "version",
             "version".into(),
@@ -289,7 +294,7 @@ fn report(p: &Project, advice: bool) -> Report {
     let mut locations = BTreeMap::new();
     paths(p, p, p.name.clone(), &mut locations);
     let mut r = Report::default();
-    visit(p, "", &p.name, &mut r, advice, &locations);
+    visit(p, "", &p.name, &mut r, advice && p.audit.is_none(), &locations);
     r.valid = r.errors.is_empty();
     r
 }
