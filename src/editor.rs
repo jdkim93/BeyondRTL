@@ -148,7 +148,8 @@ pub struct Editor {
     import_review: import_review::State,
     inbox_open: bool,
     review_source: Option<Box<Editor>>,
-    import_job: Option<std::thread::JoinHandle<Result<crate::rtl::Netlist, String>>>,
+    import_job: Option<std::thread::JoinHandle<Result<RtlImportStep, String>>>,
+    rtl_top: Option<crate::rtl::TopImport>,
     properties_manual: bool,
     grid: bool,
     grid_pattern: Grid,
@@ -175,6 +176,16 @@ pub struct Editor {
     dirty: bool,
     message: String,
     allow_close: bool,
+}
+enum RtlImportStep {
+    Choose(crate::rtl::TopImport),
+    Ready(Box<Project>, String),
+}
+impl RtlImportStep {
+    fn compile(input: crate::rtl::TopImport, name: String) -> Result<Self, String> {
+        let project = input.compile(&name)?.project(&name)?;
+        Ok(Self::Ready(Box::new(project), name))
+    }
 }
 impl Editor {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -256,6 +267,7 @@ impl Editor {
             inbox_open: false,
             review_source: None,
             import_job: None,
+            rtl_top: None,
             properties_manual: false,
             grid: true,
             grid_pattern: Grid::Dots,
@@ -331,7 +343,30 @@ impl Editor {
             self.message = e;
         }
     }
+    fn import_top(&mut self, input: crate::rtl::TopImport, name: String) {
+        self.message = format!("Resolving RTL dependencies for {name}…");
+        self.import_job = Some(std::thread::spawn(move || RtlImportStep::compile(input, name)));
+    }
     fn import_dialog(&mut self, ctx: &Context) {
+        if let Some(input) = &self.rtl_top {
+            let mut open = true;
+            let mut choice = None;
+            Window::new("Choose top RTL module").open(&mut open).show(ctx, |ui| {
+                for name in &input.choices {
+                    if ui.button(name).clicked() {
+                        choice = Some(name.clone());
+                    }
+                }
+            });
+            if let Some(name) = choice {
+                let input = self.rtl_top.take().unwrap();
+                self.import_top(input, name);
+            } else if !open {
+                self.rtl_top = None;
+                self.message.clear();
+            }
+            return;
+        }
         let Some(netlist) = &self.rtl else { return };
         let mut open = true;
         let mut choice = None;
@@ -2028,9 +2063,21 @@ impl eframe::App for Editor {
         {
             self.return_to_root();
             match self.import_job.take().unwrap().join() {
-                Ok(Ok(netlist)) => {
-                    self.message.clear();
-                    self.rtl = Some(netlist);
+                Ok(Ok(RtlImportStep::Choose(input))) => {
+                    if let [name] = input.choices.as_slice() {
+                        let name = name.clone();
+                        self.import_top(input, name);
+                        ctx.request_repaint();
+                    } else {
+                        self.message.clear();
+                        self.rtl_top = Some(input);
+                    }
+                }
+                Ok(Ok(RtlImportStep::Ready(project, name))) => {
+                    let path = self.import_review.pending_source.take().unwrap_or_default();
+                    if self.begin_review(*project) {
+                        self.import_review.source = serde_json::to_string(&(path, name)).unwrap();
+                    }
                 }
                 Ok(Err(e)) => self.message = e,
                 Err(_) => self.message = "Import worker stopped".into(),

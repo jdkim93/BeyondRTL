@@ -97,7 +97,7 @@ request-controller/
 <a id="step10"></a>
 ## 10. RTL 폴더를 가져와 내부 회로 리뷰하기
 
-**File → Import RTL Folder**에서 `examples/uart16550/rtl`을 선택하고 최상위 모듈 **uart_top**을 엽니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새로 가져올 때는 Yosys가 필요합니다. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
+**File → Import RTL…**에서 `examples/uart16550/rtl/uart_top.v`를 선택합니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새로 가져올 때는 Yosys가 필요합니다. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
 
 ![UART RTL 폴더에서 가져온 동기화 모듈의 실제 내부 구조](docs/screenshots/tutorial/rtl.png)
 

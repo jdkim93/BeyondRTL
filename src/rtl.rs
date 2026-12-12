@@ -1,6 +1,7 @@
 //! Structural import of a single elaborated module in Yosys write_json format.
 mod blocks;
 mod frontend;
+pub use frontend::TopImport;
 mod projection;
 #[cfg(test)]
 mod tests;

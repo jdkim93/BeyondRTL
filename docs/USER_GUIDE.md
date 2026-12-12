@@ -81,7 +81,7 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 ## Verilog 가져오기
 
-**File → Import RTL Folder**는 현재 프로젝트의 `rtl/`에서 폴더 선택 창을 연다. 외부 폴더도 선택할 수 있다. 하위 폴더의 Verilog와 SystemVerilog 소스를 함께 읽고 헤더를 포함 경로에 추가한다. 전개 후 표시할 모듈을 선택하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
+**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택한다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Yosys 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
 
 **Compare with original project**를 열면 현재 설계와 처음 가져온 RTL 구조를 비교한다. 항목을 선택하고 **Preview RTL changes**에서 추가·삭제·폭 축소·배선 교체의 영향과 관련 노트를 확인한 후 **Apply**한다. 새 블록과 그 배선은 함께 선택할 수 있다. **Keep project**는 현재 설계를 유지한 결정을 기록한다. **Decide later**는 검토 기준을 변경하지 않는다. 이름만으로 대응이 모호한 항목은 직접 확인한다.
 

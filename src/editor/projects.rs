@@ -286,22 +286,25 @@ impl Editor {
         ui.separator();
         if ui
             .add_enabled(
-                self.root().import_job.is_none() && self.root().rdl_job.is_none(),
-                Button::new("Import RTL Folder…"),
+                self.root().import_job.is_none()
+                    && self.root().rdl_job.is_none()
+                    && self.root().rtl_top.is_none(),
+                Button::new("Import RTL…"),
             )
             .clicked()
         {
             ui.close_menu();
-            if let Some(dir) = self
+            if let Some(path) = self
                 .browse("rtl")
-                .set_title("Choose an RTL source folder")
-                .pick_folder()
+                .set_title("Choose the top RTL file")
+                .add_filter("Verilog / SystemVerilog", &["v", "sv"])
+                .pick_file()
             {
                 self.return_to_root();
-                self.remember_import_path(&dir);
-                self.message = "Reading RTL with Yosys…".into();
+                self.remember_import_path(&path);
+                self.message = "Reading top RTL file…".into();
                 self.import_job = Some(std::thread::spawn(move || {
-                    crate::rtl::Netlist::folder(&dir)
+                    crate::rtl::TopImport::open(&path).map(RtlImportStep::Choose)
                 }));
             }
         }

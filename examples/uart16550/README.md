@@ -22,7 +22,7 @@
 
 ## 원본에서 다시 가져오기
 
-1. **File → Import RTL Folder**에서 `rtl/`을 선택하고 `uart_top`을 연다. Yosys가 필요하다. 기존 넷리스트를 쓰려면 **Open Yosys Netlist**에서 `netlist.json`을 선택한다.
+1. **File → Import RTL…**에서 `rtl/uart_top.v`를 선택한다. Yosys가 필요하다. 기존 넷리스트를 쓰려면 **Open Yosys Netlist**에서 `netlist.json`을 선택한다.
 2. **Import SystemRDL**에서 위의 두 RDL 파일을 차례로 가져온다. Python 환경에 `systemrdl-compiler`가 필요하다.
 3. **Save As Project**로 새 폴더에 저장한다. 수작업으로 작성한 리뷰 노트는 배포된 프로젝트를 **Open Project**로 열 때 확인할 수 있다.
 

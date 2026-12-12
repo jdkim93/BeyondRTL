@@ -175,7 +175,7 @@ fn full_uart16550_saved_hierarchy_matches_every_netlist_sink() {
 
 #[test]
 #[ignore = "requires Yosys"]
-fn recursive_folder_import_resolves_headers_and_retains_roots() {
+fn top_file_import_skips_unused_rtl_and_limits_top_choices() {
     let temp = tempfile::tempdir().unwrap();
     for dir in ["sub dir", "inc"] {
         std::fs::create_dir(temp.path().join(dir)).unwrap();
@@ -183,8 +183,14 @@ fn recursive_folder_import_resolves_headers_and_retains_roots() {
     std::fs::write(temp.path().join("inc/width.svh"), "`define DATA_BITS 4\n").unwrap();
     std::fs::write(temp.path().join("sub dir/child.sv"),"`include \"width.svh\"\nmodule child(input [`DATA_BITS-1:0] a, output [3:0] b);assign b=a;endmodule").unwrap();
     std::fs::write(temp.path().join("top.v"),"module top(input [3:0] a,output [3:0] b);child u(a,b);endmodule\nmodule other(input a,output b);assign b=a;endmodule").unwrap();
-    let netlist = Netlist::folder(temp.path()).unwrap();
-    assert!(netlist.project("other").is_ok());
+    std::fs::write(
+        temp.path().join("broken.sv"),
+        "module unused(!! syntax error",
+    )
+    .unwrap();
+    let input = TopImport::open(&temp.path().join("top.v")).unwrap();
+    assert_eq!(input.choices, ["other", "top"]);
+    let netlist = input.compile("top").unwrap();
     let p = netlist.project("top").unwrap();
     assert!(p.modules.contains_key("child"));
     assert!(p.connections.iter().any(|w| w.width == 4));
@@ -192,12 +198,14 @@ fn recursive_folder_import_resolves_headers_and_retains_roots() {
 
 #[test]
 #[ignore = "requires Yosys"]
-fn full_uart_from_source_folder() {
-    let n = Netlist::folder(
+fn full_uart_from_top_file() {
+    let n = TopImport::open(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("examples/uart16550")
-            .join("rtl"),
+            .join("rtl/uart_top.v"),
     )
+    .unwrap()
+    .compile("uart_top")
     .unwrap();
     let p = n.project("uart_top").unwrap();
     assert!(p.modules.len() >= 9);
@@ -205,4 +213,39 @@ fn full_uart_from_source_folder() {
     for (key, m) in &p.modules {
         verify_module(&n, key, m);
     }
+}
+
+#[test]
+#[ignore = "requires Yosys"]
+fn ambiguous_active_module_is_rejected_and_inactive_branch_is_ignored() {
+    let temp = tempfile::tempdir().unwrap();
+    let top = temp.path().join("entry.sv");
+    for sub in ["ip_a", "ip_b"] {
+        let dir = temp.path().join(sub);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("impl.v"),
+            "module child(output y);assign y=1;endmodule",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        &top,
+        "module chosen(output y); if (0) child u(y); else assign y=1; endmodule",
+    )
+    .unwrap();
+    assert!(TopImport::open(&top).unwrap().compile("chosen").is_ok());
+    std::fs::write(&top, "module chosen(output y); child u(y); endmodule").unwrap();
+    let error = TopImport::open(&top)
+        .unwrap()
+        .compile("chosen")
+        .err()
+        .unwrap();
+    assert!(
+        error.contains("Ambiguous module child")
+            && error.contains("ip_a")
+            && error.contains("ip_b")
+    );
+    std::fs::write(&top, "module broken(!!").unwrap();
+    assert!(TopImport::open(&top).is_err());
 }
