@@ -81,7 +81,7 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 ## Verilog 가져오기
 
-**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택한다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Yosys 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
+**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택한다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Slang 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
 
 **Compare with original project**를 열면 현재 설계와 처음 가져온 RTL 구조를 비교한다. 항목을 선택하고 **Preview RTL changes**에서 추가·삭제·폭 축소·배선 교체의 영향과 관련 노트를 확인한 후 **Apply**한다. 새 블록과 그 배선은 함께 선택할 수 있다. **Keep project**는 현재 설계를 유지한 결정을 기록한다. **Decide later**는 검토 기준을 변경하지 않는다. 이름만으로 대응이 모호한 항목은 직접 확인한다.
 
@@ -89,7 +89,7 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 **Follow-ups** 버튼은 변경으로 확인이 필요한 노트 수를 표시한다. 같은 노트에서 여러 참조가 바뀌어도 한 건으로 묶인다. 내용을 검토하면 **Mark reviewed**, 대상이 사라졌다면 **Open note → Replace reference** 또는 **Unlink**를 사용한다. Unlink는 표시 이름을 일반 텍스트로 남긴다. 작업이 남아 있어도 저장할 수 있다.
 
-이 PC의 전용 Yosys 위치는 `%LOCALAPPDATA%/SiliconWorks/tools/yosys/Scripts/yowasp-yosys.exe`다. 다른 PC에서는 PATH의 `yosys` 또는 `yowasp-yosys`를 사용하거나, 환경 변수 `SILICONWORKS_YOSYS`를 실행 파일 경로로 지정한다. 저장된 프로젝트와 넷리스트를 열 때는 Yosys 설치가 필요 없다.
+새 PC에서는 Python 3.12 x64를 설치한 뒤 PowerShell에서 프로젝트 루트의 `./scripts/install-rtl.ps1`을 한 번 실행한다. Slang과 Yosys를 사용자 전용 환경에 설치한다. 저장된 프로젝트 열기와 Trace에는 외부 도구가 필요 없다. [설치 옵션 및 지원 범위](RTL_ENGINE.md)를 참고한다.
 
 **File → Open Project**에서 `examples/uart16550`를 선택해 전체 UART 컨트롤러를 연다. 왼쪽 트리에서 `regs → receiver → fifo_rx → rfifo`를 누르면 RAM 내부까지 내려간다. [전체 UART16550 예제](../examples/uart16550/README.md)
 
@@ -141,7 +141,7 @@ cargo test --release --locked
 cargo run --release --locked
 ```
 
-포트·정의·저장은 `src/model.rs`, 창과 캔버스는 `src/editor.rs`에 있다. RTL 가져오기는 `src/rtl.rs`에서 모듈 선택과 넷리스트 형식을 관리한다. `src/rtl/frontend.rs`는 외부 Yosys 실행, `blocks.rs`는 셀 분류와 포트 해석, `projection.rs`는 비트 연결·설계 모델·도면 배치를 담당한다.
+포트·정의·저장은 `src/model.rs`, 창과 캔버스는 `src/editor.rs`에 있다. RTL 가져오기는 `src/rtl.rs`에서 모듈 선택과 넷리스트 형식을 관리한다. `src/rtl/frontend.rs`는 입력 선택, `slang.rs`와 `yosys.rs`는 분석기 연동, `blocks.rs`는 셀 분류와 포트 해석, `projection.rs`는 비트 연결·설계 모델·도면 배치를 담당한다.
 
 
 포트를 선택하거나 끌면 포인터 반경 16포인트 안에서 방향과 폭이 맞는 가장 가까운 빈 입력 또는 대응 출력을 미리 표시한다. 신호를 선택하면 속성 창에서 수신처로 이동할 수 있다. **View → Grid pattern**에서 점, 선, 십자 격자를 선택한다. 화면 배선, 선택 거리와 격자는 `src/canvas.rs`, 드라이버와 수신처 조회는 `src/connection_index.rs`가 담당한다.

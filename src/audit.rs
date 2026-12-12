@@ -316,6 +316,7 @@ impl Projection<'_> {
                     name: public_name(&inst.name),
                     definition,
                     rtl_cell: None,
+                    rtl_source: None,
                 },
             );
             out.layout.insert(id, src.layout[&id]);

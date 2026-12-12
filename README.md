@@ -95,11 +95,13 @@ request-controller/
 ![u_hold의 기능 노트와 next_grant 포트 참조](docs/screenshots/tutorial/note.png)
 
 <a id="step10"></a>
-## 10. RTL 폴더를 가져와 내부 회로 리뷰하기
+## 10. RTL Top 파일을 가져와 내부 회로 리뷰하기
 
-**File → Import RTL…**에서 `examples/uart16550/rtl/uart_top.v`를 선택합니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새로 가져올 때는 Yosys가 필요합니다. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
+**File → Import RTL…**에서 `examples/uart16550/rtl/uart_top.v`를 선택합니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새 PC에서 RTL을 가져오려면 [Slang 및 Yosys 설치 안내](docs/RTL_ENGINE.md)를 확인하세요. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
 
-![UART RTL 폴더에서 가져온 동기화 모듈의 실제 내부 구조](docs/screenshots/tutorial/rtl.png)
+저장된 `project.json`만 있으면 원본 RTL이나 분석 엔진 없이 Trace를 실행할 수 있습니다. 배선을 수정하면 현재 설계의 연결을 따라갑니다. 혼합 신호 모델의 지원 범위와 검토가 필요한 구문은 [RTL 분석 설계](docs/RTL_ENGINE.md)에서 확인하세요.
+
+![UART RTL에서 가져온 동기화 모듈의 실제 내부 구조](docs/screenshots/tutorial/rtl.png)
 
 <a id="step11"></a>
 ## 11. 레지스터 비트에서 설계 노트까지 이동하기
@@ -122,7 +124,7 @@ To에 `uart_top/regs/transmitter/fifo_tx/tfifo.we`를 지정하면 FIFO의 `push
 <a id="step13"></a>
 ## 13. 설계 변경을 비교하고 사람이 확인할 노트 찾기
 
-**UART 예제 복사본**에서 진행합니다. 첫 사례는 RTL 쪽 `uart_top`에 1비트 입력 `review_enable`을 추가한 경우입니다. RTL 폴더를 다시 가져와 **Compare with original project → Preview RTL changes**에서 추가될 포트를 확인합니다. 해당 변경을 채택하려면 **Apply**, 현재 설계를 유지하려면 **Keep project**를 선택합니다.
+**UART 예제 복사본**에서 진행합니다. 첫 사례는 RTL 쪽 `uart_top`에 1비트 입력 `review_enable`을 추가한 경우입니다. 수정한 Top 파일을 다시 가져와 **Compare with original project → Preview RTL changes**에서 추가될 포트를 확인합니다. 해당 변경을 채택하려면 **Apply**, 현재 설계를 유지하려면 **Keep project**를 선택합니다.
 
 ![UART 최상위 입력 review_enable 추가를 적용하기 전 미리보기](docs/screenshots/tutorial/compare.png)
 

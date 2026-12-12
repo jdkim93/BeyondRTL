@@ -93,6 +93,8 @@ impl Definition {
 pub struct Instance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtl_cell: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtl_source: Option<String>,
     pub name: String,
     pub definition: Id,
 }
@@ -223,6 +225,7 @@ impl Project {
             id,
             Instance {
                 rtl_cell: None,
+                rtl_source: None,
                 name: format!("u_{id}"),
                 definition,
             },

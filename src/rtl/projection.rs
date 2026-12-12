@@ -141,7 +141,15 @@ pub(super) fn project(
         if project.port(from).unwrap().width != project.port(to).unwrap().width {
             return Err("Mismatched span widths".into());
         }
-        project.connect(from, to)?;
+        // Each projected input span is emitted once. Avoid rescanning all
+        // earlier wires for every load; validate the complete sheet below.
+        project.connections.push(crate::model::Wire {
+            from,
+            to,
+            source_lsb: 0,
+            width: project.port(to).unwrap().width,
+            group: None,
+        });
     }
     project.validate()?;
     Ok(project)

@@ -32,7 +32,8 @@ fn ordinary_range(p: &Interface) -> Result<(), String> {
 impl Netlist {
     fn classify(&self, ty: &str) -> Result<Kind, String> {
         let hierarchical = self.modules.contains_key(ty);
-        let seq = ty.starts_with('$') && (ty.contains("dff") || ty.contains("latch"));
+        let seq = matches!(ty, "$mem_v2" | "$sr")
+            || ty.starts_with('$') && (ty.contains("dff") || ty.contains("latch"));
         Ok(if hierarchical {
             Kind::Module
         } else if seq {
@@ -44,6 +45,7 @@ impl Netlist {
                 | "$bmux"
                 | "$demux"
                 | "$bwmux"
+                | "$bweqx"
                 | "$add"
                 | "$sub"
                 | "$mul"
@@ -117,6 +119,17 @@ impl Netlist {
             let kind = self.classify(&c.ty)?;
             let mut pins = vec![];
             for (n, bits) in &c.connections {
+                if bits.is_empty() && c.ty == "$mem_v2" {
+                    continue;
+                }
+                if bits.is_empty()
+                    && self
+                        .modules
+                        .get(&c.ty)
+                        .is_some_and(|m| m.attributes.contains_key("blackbox"))
+                {
+                    continue;
+                }
                 if bits.is_empty() {
                     return Err(format!(
                         "Open port {name}.{n}: explicit open ports are unsupported"

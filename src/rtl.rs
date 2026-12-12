@@ -1,6 +1,8 @@
 //! Structural import of a single elaborated module in Yosys write_json format.
 mod blocks;
 mod frontend;
+mod slang;
+mod yosys;
 pub use frontend::TopImport;
 mod projection;
 #[cfg(test)]
@@ -24,8 +26,17 @@ struct Interface {
     #[serde(default)]
     upto: u8,
 }
+#[derive(Default, Deserialize)]
+struct CellAttributes {
+    #[serde(default)]
+    src: Option<String>,
+}
 #[derive(Deserialize)]
 struct Cell {
+    #[serde(default)]
+    attributes: CellAttributes,
+    #[serde(skip)]
+    source: Option<String>,
     #[serde(rename = "type")]
     ty: String,
     port_directions: BTreeMap<String, String>,
@@ -40,6 +51,8 @@ struct Module {
 }
 #[derive(Deserialize)]
 pub struct Netlist {
+    #[serde(skip)]
+    pub warnings: Vec<String>,
     modules: BTreeMap<String, Module>,
 }
 impl Netlist {
@@ -87,7 +100,12 @@ impl Netlist {
         let mut visited = std::collections::BTreeSet::from([key.to_string()]);
         while let Some(module) = pending.pop() {
             for ty in self.modules[&module].cells.values().map(|c| &c.ty) {
-                if self.modules.contains_key(ty) && visited.insert(ty.clone()) {
+                if self
+                    .modules
+                    .get(ty)
+                    .is_some_and(|m| !m.attributes.contains_key("blackbox"))
+                    && visited.insert(ty.clone())
+                {
                     project.modules.insert(ty.clone(), self.single_project(ty)?);
                     pending.push(ty.clone());
                 }
@@ -101,6 +119,12 @@ impl Netlist {
             .get(key)
             .ok_or_else(|| format!("Unknown module: {key}"))?;
         let blocks = self.blocks(key, m)?;
-        projection::project(self, self.title(key), &blocks)
+        let mut project = projection::project(self, self.title(key), &blocks)?;
+        for instance in project.instances.values_mut() {
+            if let Some(cell) = instance.rtl_cell.as_ref().and_then(|k| m.cells.get(k)) {
+                instance.rtl_source.clone_from(&cell.source);
+            }
+        }
+        Ok(project)
     }
 }

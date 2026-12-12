@@ -1,0 +1,1 @@
+module top(input logic en,input logic [7:0] code,output wire y); function automatic real f(input logic a); f=a ? code*0.125 : 0.0; endfunction real v; always_comb v=f(en); assign y=v>1.5; endmodule

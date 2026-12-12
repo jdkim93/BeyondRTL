@@ -1,0 +1,205 @@
+[
+  {
+    "name": "const",
+    "src": "module top(input logic en,input logic [7:0] code,output wire y); localparam real V=3.3; assign y=(V>2.5)?en:0; endmodule",
+    "expected": [
+      "en"
+    ],
+    "review": null
+  },
+  {
+    "name": "switch",
+    "src": "module top(input logic en,input logic [7:0] code,output wire y); real voltage; always_comb voltage=en?3.3:0.0; assign y=voltage>2.5; endmodule",
+    "expected": [
+      "en"
+    ],
+    "review": null
+  },
+  {
+    "name": "gain",
+    "src": "module top(input logic en,input logic [7:0] code,output wire y); real voltage; always_comb voltage=code*0.125; assign y=en && (voltage>1.5); endmodule",
+    "expected": [
+      "code",
+      "en"
+    ],
+    "review": null
+  },
+  {
+    "name": "func",
+    "src": "module top(input logic en,input logic [7:0] code,output wire y); function automatic real f(input logic a); f=a ? code*0.125 : 0.0; endfunction real v; always_comb v=f(en); assign y=v>1.5; endmodule",
+    "expected": [
+      "code",
+      "en"
+    ],
+    "review": null
+  },
+  {
+    "name": "chain",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v,r; always_comb begin v=code*0.25; r=v/2.0; end assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "review": null
+  },
+  {
+    "name": "conditional",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v; always_comb if(en) v=code*0.1; else v=offset; assign y=v>0.75; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "offset"
+    ],
+    "review": null
+  },
+  {
+    "name": "case",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v; always_comb case(sel) 0:v=code;1:v=offset;default:v=0.0;endcase assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "limit",
+      "offset",
+      "sel"
+    ],
+    "review": null
+  },
+  {
+    "name": "nested",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);function automatic real f(input logic a);f=a?code:0;endfunction function automatic real h(input logic b);h=f(b)+offset;endfunction real r; always_comb r=h(en);assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit",
+      "offset"
+    ],
+    "review": null
+  },
+  {
+    "name": "task",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);task automatic sample(input logic a, output real v);v=a?code:0;endtask real r;always_comb sample(en,r);assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "review": "output arguments"
+  },
+  {
+    "name": "feedback",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always @(posedge clk) if(en) r<=r+code*0.1;assign y=r>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "en",
+      "limit"
+    ],
+    "review": "Timed"
+  },
+  {
+    "name": "separate",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;always_comb begin r=code;v=offset;end assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "review": null
+  },
+  {
+    "name": "overwrite",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always_comb begin r=code;r=offset;end assign y=r>limit; endmodule",
+    "expected": [
+      "limit",
+      "offset"
+    ],
+    "review": null
+  },
+  {
+    "name": "return_stmt",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);function automatic real f(input logic a);return a?code:0;endfunction real r;always_comb r=f(en);assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "review": null
+  },
+  {
+    "name": "array",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r[0:1];always_comb begin r[0]=code;r[1]=offset;end assign y=r[sel[0]]>limit; endmodule",
+    "expected": [
+      "code",
+      "limit",
+      "offset",
+      "sel"
+    ],
+    "review": "real array"
+  },
+  {
+    "name": "fields",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);typedef struct {real a;real b;} rec_t; rec_t r;always_comb begin r.a=code;r.b=offset;end assign y=r.a>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "review": "real array"
+  },
+  {
+    "name": "snapshot",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;always_comb begin r=code;v=r;r=offset;end assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "review": null
+  },
+  {
+    "name": "conditional_override",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always_comb begin r=code;if(en) r=offset;else r=limit;end assign y=r>0.5; endmodule",
+    "expected": [
+      "en",
+      "limit",
+      "offset"
+    ],
+    "review": null
+  },
+  {
+    "name": "syscall",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;always_comb v=$itor(code);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "review": null
+  },
+  {
+    "name": "dynamic_write",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v[0:1];always_comb begin v[0]=code;v[1]=offset;v[sel[0]]=limit;end assign y=v[0]>0.5; endmodule",
+    "expected": [
+      "code",
+      "limit",
+      "sel"
+    ],
+    "review": "real array"
+  },
+  {
+    "name": "task_side",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task automatic load(input logic a);v=a?code:0;endtask always_comb load(en);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "review": "Unresolved mixed dependency"
+  },
+  {
+    "name": "early",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);function automatic real f(input logic a);if(a)return code;return offset;endfunction real v;always_comb v=f(en);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit",
+      "offset"
+    ],
+    "review": null
+  }
+]

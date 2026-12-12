@@ -1,0 +1,3976 @@
+{
+  "const": {
+    "expected": [
+      "en"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "V",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "switch": {
+    "expected": [
+      "en"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "voltage",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "voltage",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "voltage": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "gain": {
+    "expected": [
+      "code",
+      "en"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "voltage",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "voltage",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "voltage": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "func": {
+    "expected": [
+      "code",
+      "en"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "f"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "chain": {
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "conditional": {
+    "expected": [
+      "code",
+      "en",
+      "offset"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "case": {
+    "expected": [
+      "code",
+      "limit",
+      "offset",
+      "sel"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "sel",
+              [
+                0,
+                1
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "nested": {
+    "expected": [
+      "code",
+      "en",
+      "limit",
+      "offset"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "h"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "task": {
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "sample"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Review mixed function with output arguments",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "missing",
+      "signals": [
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "code"
+      ]
+    },
+    "flags": {
+      "status": "missing",
+      "signals": [
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "code"
+      ]
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "feedback": {
+    "expected": [
+      "clk",
+      "code",
+      "en",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 1
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "Always",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Review mixed process top: ['Timed']",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "missing",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "clk"
+      ]
+    },
+    "flags": {
+      "status": "missing",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "clk"
+      ]
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "clk",
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "separate": {
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "overwrite": {
+    "expected": [
+      "limit",
+      "offset"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "code"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "code"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "return_stmt": {
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "f"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "array": {
+    "expected": [
+      "code",
+      "limit",
+      "offset",
+      "sel"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "r",
+              [
+                64,
+                127
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                127
+              ]
+            ],
+            [
+              "sel",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ],
+          [
+            "AlwaysComb",
+            [
+              64,
+              127
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Review real array or field access in top",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "fields": {
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "r",
+              [
+                64,
+                127
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ],
+          [
+            "AlwaysComb",
+            [
+              64,
+              127
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Review real array or field access in top",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    }
+  },
+  "snapshot": {
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "conditional_override": {
+    "expected": [
+      "en",
+      "limit",
+      "offset"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "r",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "r": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "code"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [
+        "code"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "syscall": {
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "$itor"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "dynamic_write": {
+    "expected": [
+      "code",
+      "limit",
+      "sel"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "sel",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                127
+              ]
+            ],
+            [
+              "v",
+              [
+                64,
+                127
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ],
+          [
+            "AlwaysComb",
+            [
+              0,
+              127
+            ],
+            false
+          ],
+          [
+            "AlwaysComb",
+            [
+              64,
+              127
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Review real array or field access in top",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "flags": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "extra",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [
+        "offset"
+      ],
+      "missing": []
+    }
+  },
+  "task_side": {
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "drives": [],
+          "calls": [
+            "load"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "Subroutine",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "reason": "Unresolved mixed dependency v",
+    "siw": {
+      "status": "review"
+    },
+    "plain": {
+      "status": "missing",
+      "signals": [
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "code",
+        "en"
+      ]
+    },
+    "flags": {
+      "status": "missing",
+      "signals": [
+        "limit"
+      ],
+      "extra": [],
+      "missing": [
+        "code",
+        "en"
+      ]
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  },
+  "early": {
+    "expected": [
+      "code",
+      "en",
+      "limit",
+      "offset"
+    ],
+    "api": {
+      "procedures": [
+        {
+          "kind": "ProceduralBlock",
+          "reads": [
+            [
+              "code",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "en",
+              [
+                0,
+                0
+              ]
+            ],
+            [
+              "offset",
+              [
+                0,
+                7
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "calls": [
+            "f"
+          ],
+          "timing": 0
+        },
+        {
+          "kind": "ContinuousAssign",
+          "reads": [
+            [
+              "limit",
+              [
+                0,
+                7
+              ]
+            ],
+            [
+              "v",
+              [
+                0,
+                63
+              ]
+            ]
+          ],
+          "drives": [
+            [
+              "y",
+              [
+                0,
+                0
+              ]
+            ]
+          ],
+          "calls": [],
+          "timing": 0
+        }
+      ],
+      "drivers": {
+        "en": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "clk": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            true
+          ]
+        ],
+        "sel": [
+          [
+            "Other",
+            [
+              0,
+              1
+            ],
+            true
+          ]
+        ],
+        "code": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "offset": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "limit": [
+          [
+            "Other",
+            [
+              0,
+              7
+            ],
+            true
+          ]
+        ],
+        "y": [
+          [
+            "Other",
+            [
+              0,
+              0
+            ],
+            false
+          ]
+        ],
+        "v": [
+          [
+            "AlwaysComb",
+            [
+              0,
+              63
+            ],
+            false
+          ]
+        ]
+      },
+      "diagnostics": []
+    },
+    "siw": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "plain": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "flags": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    },
+    "hybrid": {
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit",
+        "offset"
+      ],
+      "extra": [],
+      "missing": []
+    }
+  }
+}

@@ -17,3 +17,6 @@
 *.pdb
 Thumbs.db
 .DS_Store
+
+# Local RTL experiments, third-party tools and generated netlists
+/research/local/

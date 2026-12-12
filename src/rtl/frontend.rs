@@ -1,6 +1,6 @@
 //! Stage sources without compiling unrelated compilation units. The elaborator
 //! decides which instance types are active after parameter and generate expansion.
-use super::Netlist;
+use super::{yosys::elaborate, Netlist};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -8,6 +8,7 @@ use std::{
 };
 
 pub struct TopImport {
+    slang: Option<super::slang::Slang>,
     work: tempfile::TempDir,
     root: PathBuf,
     files: Vec<PathBuf>,
@@ -100,17 +101,24 @@ fn declarations(bytes: &[u8]) -> Vec<String> {
 
 impl TopImport {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+        let path = absolute.as_path();
         let root = path.parent().ok_or("Missing RTL folder")?.to_path_buf();
         let work = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut files = Vec::new();
         collect(&root, &mut files)?;
         let mut entry = Self {
+            slang: super::slang::Slang::installed(),
             top: path.to_owned(),
             root,
             work,
             files,
             choices: Vec::new(),
         };
+        if let Some(engine) = &entry.slang {
+            entry.choices = engine.open(&entry.work, path, &entry.files)?;
+            return Ok(entry);
+        }
         let command = entry.read_command(path)?;
         let netlist = entry.run(&format!("{command}write_json design.json\n"))?;
         let prefix = format!("{}:", entry.staged_name(path)?);
@@ -223,6 +231,9 @@ impl TopImport {
         {
             return Err(format!("Unsupported top module name: {name}"));
         }
+        if let Some(engine) = &self.slang {
+            return engine.compile(&self.work, name);
+        }
         let mut reads = self.read_command(&self.top)?;
         let mut loaded = BTreeSet::from([self.top.clone()]);
         let mut index: BTreeMap<String, BTreeSet<PathBuf>> = BTreeMap::new();
@@ -230,7 +241,13 @@ impl TopImport {
         loop {
             let script = format!("{reads}hierarchy -check -top {name}\nproc\ndelete t:$print\nmemory\nopt\ncheck -assert\nwrite_json design.json\n");
             let err = match self.run(&script) {
-                Ok(n) => return Ok(n),
+                Ok(mut n) => {
+                    n.warnings.insert(
+                        0,
+                        "Slang runtime not installed. Legacy Verilog import only.".into(),
+                    );
+                    return Ok(n);
+                }
                 Err(e) => e,
             };
             let Some(missing) = err
@@ -265,47 +282,4 @@ impl TopImport {
             reads.push_str(&self.read_command(file)?);
         }
     }
-}
-
-fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlist, String> {
-    std::fs::write(work.path().join("import.ys"), script).map_err(|e| e.to_string())?;
-    let programs = if let Some(exe) = std::env::var_os("SILICONWORKS_YOSYS") {
-        vec![exe]
-    } else {
-        let mut programs = vec!["yosys".into(), "yowasp-yosys".into()];
-        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-            programs.push(
-                std::path::PathBuf::from(base)
-                    .join("SiliconWorks/tools/yosys/Scripts/yowasp-yosys.exe")
-                    .into_os_string(),
-            );
-        }
-        programs
-    };
-    for exe in programs {
-        let mut cmd = std::process::Command::new(exe);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        match cmd
-            .current_dir(work.path())
-            .args(["-Q", "-q", "-s", "import.ys"])
-            .output()
-        {
-            Ok(out) if out.status.success() => {
-                return Netlist::read(&work.path().join("design.json"))
-            }
-            Ok(out) => {
-                return Err(format!(
-                    "RTL elaboration failed: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    Err("Verilog import requires Yosys on PATH or SILICONWORKS_YOSYS. You can also open a Yosys JSON netlist.".into())
 }

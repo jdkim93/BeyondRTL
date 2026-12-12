@@ -363,8 +363,10 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 let dst = p.instances.get_mut(&id).unwrap();
                 dst.name = si.name.clone();
                 dst.rtl_cell = si.rtl_cell.clone();
+                dst.rtl_source.clone_from(&si.rtl_source);
             } else {
                 let id = block(p, name)?;
+                p.instances.get_mut(&id).unwrap().rtl_source.clone_from(&si.rtl_source);
                 let did = p.instances[&id].definition;
                 let dst = p.definitions.get_mut(&did).unwrap();
                 if dst.rtl_type != def.rtl_type

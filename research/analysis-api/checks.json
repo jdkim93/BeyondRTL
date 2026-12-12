@@ -1,0 +1,1082 @@
+{
+  "default_function": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "b",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [
+          "f"
+        ],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            7
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "inline_function": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "a",
+            [
+              3,
+              3
+            ]
+          ],
+          [
+            "b",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [
+          "f"
+        ],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            7
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "overlap": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "a",
+            [
+              0,
+              2
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              2
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      },
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "b",
+            [
+              2,
+              3
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              2,
+              3
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            3
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            3
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            2
+          ],
+          false
+        ],
+        [
+          "Other",
+          [
+            2,
+            3
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "split": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "a",
+            [
+              0,
+              1
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              1
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      },
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "b",
+            [
+              2,
+              3
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              2,
+              3
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            3
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            3
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            1
+          ],
+          false
+        ],
+        [
+          "Other",
+          [
+            2,
+            3
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "two_always": {
+    "procedures": [
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "a",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      },
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "b",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "AlwaysComb",
+          [
+            0,
+            0
+          ],
+          false
+        ],
+        [
+          "AlwaysComb",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [
+      "DiagCode(MultipleAlwaysAssigns)"
+    ]
+  },
+  "slice": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "a",
+            [
+              2,
+              5
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              3
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            7
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            3
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "dynamic": {
+    "procedures": [
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "a",
+            [
+              0,
+              7
+            ]
+          ],
+          [
+            "sel",
+            [
+              0,
+              2
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            7
+          ],
+          true
+        ]
+      ],
+      "sel": [
+        [
+          "Other",
+          [
+            0,
+            2
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "reused_cache_True": {
+    "procedures": [],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "x": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [],
+    "occurrences": {
+      "u": {
+        "direct": 1,
+        "canonical": 1,
+        "has_scope": true,
+        "procs": 1
+      },
+      "v": {
+        "direct": 0,
+        "canonical": 1,
+        "has_scope": false,
+        "procs": 1
+      }
+    }
+  },
+  "reused_cache_False": {
+    "procedures": [],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "b": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "x": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [],
+    "occurrences": {
+      "u": {
+        "direct": 1,
+        "canonical": 1,
+        "has_scope": true,
+        "procs": 1
+      },
+      "v": {
+        "direct": 0,
+        "canonical": 1,
+        "has_scope": false,
+        "procs": 1
+      }
+    }
+  },
+  "positional": {
+    "procedures": [],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "b": []
+    },
+    "diagnostics": [],
+    "siw_stubs": [
+      "(* blackbox *) module missing(input wire [0:0] p0, input wire [0:0] p1, output wire [0:0] p2); endmodule"
+    ]
+  },
+  "clocked": {
+    "procedures": [
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "d",
+            [
+              0,
+              0
+            ]
+          ],
+          [
+            "rst",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "q",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 1
+      }
+    ],
+    "drivers": {
+      "clk": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "rst": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "d": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "q": [
+        [
+          "AlwaysFF",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": []
+  },
+  "for": {
+    "procedures": [
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "en",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "r",
+            [
+              0,
+              63
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      },
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "i",
+            [
+              0,
+              31
+            ]
+          ],
+          [
+            "r",
+            [
+              0,
+              63
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "i",
+            [
+              0,
+              31
+            ]
+          ],
+          [
+            "y",
+            [
+              0,
+              3
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "en": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "AlwaysComb",
+          [
+            0,
+            3
+          ],
+          false
+        ]
+      ],
+      "r": [
+        [
+          "AlwaysComb",
+          [
+            0,
+            63
+          ],
+          false
+        ]
+      ],
+      "i": [
+        [
+          "AlwaysComb",
+          [
+            0,
+            31
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [
+      "DiagCode(InferredLatch)"
+    ],
+    "lhs_visits": [
+      "r",
+      "i",
+      "y[i]",
+      "i"
+    ]
+  },
+  "for_stride": {
+    "procedures": [
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "a",
+            [
+              1,
+              1
+            ]
+          ],
+          [
+            "a",
+            [
+              3,
+              3
+            ]
+          ],
+          [
+            "a",
+            [
+              5,
+              5
+            ]
+          ],
+          [
+            "a",
+            [
+              7,
+              7
+            ]
+          ],
+          [
+            "i",
+            [
+              0,
+              31
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              1,
+              1
+            ]
+          ],
+          [
+            "y",
+            [
+              3,
+              3
+            ]
+          ],
+          [
+            "y",
+            [
+              5,
+              5
+            ]
+          ],
+          [
+            "y",
+            [
+              7,
+              7
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "a": [
+        [
+          "Other",
+          [
+            0,
+            7
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "AlwaysComb",
+          [
+            1,
+            1
+          ],
+          false
+        ],
+        [
+          "AlwaysComb",
+          [
+            3,
+            3
+          ],
+          false
+        ],
+        [
+          "AlwaysComb",
+          [
+            5,
+            5
+          ],
+          false
+        ],
+        [
+          "AlwaysComb",
+          [
+            7,
+            7
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [],
+    "lhs_visits": [
+      "y[i]",
+      "i",
+      "y[i]",
+      "i",
+      "y[i]",
+      "i",
+      "y[i]",
+      "i"
+    ]
+  },
+  "nested_task": {
+    "procedures": [
+      {
+        "kind": "ProceduralBlock",
+        "reads": [
+          [
+            "en",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "drives": [],
+        "calls": [
+          "outer"
+        ],
+        "timing": 0
+      },
+      {
+        "kind": "ContinuousAssign",
+        "reads": [
+          [
+            "v",
+            [
+              0,
+              63
+            ]
+          ]
+        ],
+        "drives": [
+          [
+            "y",
+            [
+              0,
+              0
+            ]
+          ]
+        ],
+        "calls": [],
+        "timing": 0
+      }
+    ],
+    "drivers": {
+      "en": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "code": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          true
+        ]
+      ],
+      "y": [
+        [
+          "Other",
+          [
+            0,
+            0
+          ],
+          false
+        ]
+      ],
+      "v": [
+        [
+          "Subroutine",
+          [
+            0,
+            63
+          ],
+          false
+        ]
+      ]
+    },
+    "diagnostics": [],
+    "hybrid": [],
+    "expected": [
+      "code",
+      "en"
+    ]
+  }
+}

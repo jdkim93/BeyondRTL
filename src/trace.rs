@@ -1,4 +1,5 @@
 //! Instance-qualified port connectivity, independent of diagram visibility.
+mod lanes;
 use crate::{
     audit::Transfer,
     model::{End, Id, Project},
@@ -247,26 +248,27 @@ impl Graph {
                 }
                 self.complete_boundary(&block);
             } else {
+                let lanes = lanes::Lanes::new(d);
+                let relation = if d.kind == crate::model::Kind::Module {
+                    Relation::Incomplete
+                } else {
+                    Relation::Logic
+                };
+                let pin = |port| lookup[&End { instance: id, port }];
                 for a in d.ports.iter().filter(|p| !p.output) {
                     for b in d.ports.iter().filter(|p| p.output) {
-                        let relation = if d.kind == crate::model::Kind::Module {
-                            Relation::Incomplete
-                        } else {
-                            Relation::Logic
-                        };
-                        self.edge(
-                            lookup[&End {
-                                instance: id,
-                                port: a.id,
-                            }],
-                            lookup[&End {
-                                instance: id,
-                                port: b.id,
-                            }],
-                            relation,
-                            [0, 0],
-                            1,
-                        );
+                        match lanes.as_ref().map(|l| l.mapping(a, b)) {
+                            Some(lanes::Mapping::Disjoint) => (),
+                            Some(lanes::Mapping::Parallel(t)) => {
+                                self.push_edge(pin(a.id), pin(b.id), relation, t)
+                            }
+                            Some(lanes::Mapping::Ranges(ranges)) => {
+                                for t in ranges {
+                                    self.push_edge(pin(a.id), pin(b.id), relation, t);
+                                }
+                            }
+                            _ => self.edge(pin(a.id), pin(b.id), relation, [0, 0], 1),
+                        }
                     }
                 }
             }

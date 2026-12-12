@@ -1,0 +1,1 @@
+module t(input en,output logic [3:0] y); real r; integer i; always_comb r=en ? 1.1 : 0.0; always_comb for(i=0;i<4;i=i+1) y[i]=r>0.5; endmodule

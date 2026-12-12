@@ -75,6 +75,9 @@ impl Editor {
                             return;
                         };
                         let def = self.project.instances[&id].definition;
+                        if let Some(source) = &self.project.instances[&id].rtl_source {
+                            ui.label(format!("RTL · {source}"));
+                        }
                         let boundary = self.project.definitions[&def].boundary_label();
                         if let Some(label) = boundary {
                             ui.label(self.instance_path());

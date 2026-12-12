@@ -179,12 +179,13 @@ pub struct Editor {
 }
 enum RtlImportStep {
     Choose(crate::rtl::TopImport),
-    Ready(Box<Project>, String),
+    Ready(Box<Project>, String, Vec<String>),
 }
 impl RtlImportStep {
     fn compile(input: crate::rtl::TopImport, name: String) -> Result<Self, String> {
-        let project = input.compile(&name)?.project(&name)?;
-        Ok(Self::Ready(Box::new(project), name))
+        let netlist = input.compile(&name)?;
+        let project = netlist.project(&name)?;
+        Ok(Self::Ready(Box::new(project), name, netlist.warnings))
     }
 }
 impl Editor {
@@ -2073,10 +2074,13 @@ impl eframe::App for Editor {
                         self.rtl_top = Some(input);
                     }
                 }
-                Ok(Ok(RtlImportStep::Ready(project, name))) => {
+                Ok(Ok(RtlImportStep::Ready(project, name, warnings))) => {
                     let path = self.import_review.pending_source.take().unwrap_or_default();
                     if self.begin_review(*project) {
                         self.import_review.source = serde_json::to_string(&(path, name)).unwrap();
+                        if !warnings.is_empty() {
+                            self.message = format!("RTL warnings: {}", warnings.join(" · "));
+                        }
                     }
                 }
                 Ok(Err(e)) => self.message = e,

@@ -7,6 +7,7 @@ try {
     $output = New-Item -ItemType Directory -Force -Path 'dist'
     $files = git ls-files -- README.md docs/USER_GUIDE.md docs/screenshots/tutorial assets/fonts/OFL.txt .github/instructions/rdl-golden.instructions.md examples
     if ($LASTEXITCODE -ne 0) { throw 'Could not list release files.' }
+    $files += @("docs/RTL_ENGINE.md", "scripts/install-rtl.ps1")
     foreach ($renderer in @('opengl', 'software')) {
         cargo build --locked --release --target $target --target-dir target --no-default-features --features $renderer
         if ($LASTEXITCODE -ne 0) { throw "Build failed for $renderer." }
