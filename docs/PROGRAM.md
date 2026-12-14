@@ -1,130 +1,125 @@
-# SiliconWorks 프로그램 설계 초안
+# SiliconWorks 프로그램 구조
 
-SiliconWorks는 설계자가 RTL을 작성하기 전에 기능 단위로 회로를 구상하고, 설계가 진행된 뒤에는 같은 연결 정보를 따라 코드 리뷰와 변경 영향 분석을 하는 Windows 설치형 데스크톱 도구다. 이 문서에서 SiliconWorks는 저장소의 작업명이다. 주요 구현 언어는 Rust다.
+[처음부터 따라 하기](WORKFLOWS.md) · [사용 가이드](USER_GUIDE.md) · [RTL 엔진과 검증 기록](RTL_ENGINE.md) · [초기 설계 기록](DESIGN_HISTORY.md)
 
-## 사용 흐름
+SiliconWorks는 설계자가 그린 블록과 신호, 설계 의도를 적은 노트, RTL에서 추출한 영향 관계를 한 프로젝트에서 관리한다. **설계 의도는 저장한 프로젝트와 기능 노트가 기준이다.** 외부 LLM은 프로젝트 안의 지침과 CLI를 사용할 수 있다. 프로그램 안에 LLM을 실행하거나 RTL을 자동 생성하는 단계는 없다.
 
-1. 프로젝트 폴더를 만들고 최상위 모듈을 연다. 왼쪽 도구에서 모듈 인스턴스, 조합 논리(Combi), 순차 논리(Sequential), 포트를 골라 캔버스에 놓는다. 설계자는 중재기·카운터·상태 제어 같은 큰 기능 단위에서 시작한다.
-2. 블록 사이에 연결을 만들고 기능, 입력의 역할, 동작을 노트로 적는다. SFR과 필드는 SystemRDL로 기술하고 관련 기능과 연결할 수 있다.
-3. 초안에서는 두 블록 사이에 `cntrl` 그룹만 있어도 저장할 수 있다. 상세화하면 같은 그룹에 `start`와 `done` 같은 멤버와 양쪽 포트, 폭, 방향, 비트 대응을 추가한다. 두 신호의 방향은 서로 다를 수 있다. RTL 작성 전부터 프로젝트만 읽어 이 연결을 재현할 수 있어야 한다.
-4. 사람 또는 사용자가 선택한 외부 LLM이 프로젝트 파일을 읽고 상세화하거나 Verilog를 작성한다. LLM 호출, 프롬프트 관리, 코드 생성 품질 판단은 사용자 워크플로에 속한다. 앱은 파일을 누가 썼든 같은 방식으로 열고 편집한다.
-5. 기존 RTL에서 시작할 때는 모듈 구성, 포트, 인스턴스와 분석 가능한 배선·로직 연결을 프로젝트로 가져온다. 가져온 결과도 일반 설계처럼 저장하고 편집한다. 원본 RTL 위에 변경 패치를 누적하거나 외부 RTL과 상시 동기화하는 기능은 초안 범위 밖이다.
+## 1. 실행 경로
 
-## 프로그램 하이라키
-
-아래는 구현 책임의 경계다. 실제 Rust crate 분할과 GUI 프레임워크는 미정이다.
-
-```text
-SiliconWorks
-├─ Windows 데스크톱 작업 공간
-│  ├─ 프로젝트 열기·저장 / 인스턴스 계층 탐색
-│  ├─ 설계 편집기 — 모듈·Combi·Sequential·포트·노트
-│  └─ 리뷰 작업 공간 — 캔버스·속성·경로 탐색·저장된 뷰
-├─ 설계 모델
-│  ├─ 모듈 정의 / 하위 인스턴스 / 포트·비트 범위
-│  ├─ 연결(net) / 구동·수신 끝점 / 설계 신호 그룹
-│  └─ 기능 노트 / SystemRDL 레지스터·필드 참조
-├─ 프로젝트 입출력
-│  ├─ 폴더 기반 설계·배치·리뷰 데이터 읽기와 쓰기
-│  └─ RTL 구조 가져오기 → 설계 모델
-├─ 신호 분석
-│  ├─ 계층·비트 단위 직접 연결 추적
-│  ├─ Combi 의존성 / 제한된 FF·FSM 분석
-│  └─ 문제 지점의 상류 원인 후보·하류 영향 경로
-└─ 다이어그램 표시
-   ├─ 뷰에 표시할 신호·분기·묶음·숨긴 경유점 결정
-   ├─ 블록 배치 / 포트 위치 / 선의 직각 경로 계산
-   └─ 그리기·선택 → 원래 인스턴스·net·멤버 식별
+```mermaid
+flowchart TD
+    E["SiliconWorks.exe"] --> G["GUI · Diagram / Registers / Trace"]
+    E --> C["CLI · JSON 응답"]
+    G --> P["메모리의 Project"]
+    C --> S["저장된 프로젝트 또는 분석본"]
+    S --> P
+    P --> T["Rust Trace · 비트별 영향 경로"]
+    G --> I["가져오기"]
+    C --> I
+    I --> R["RTL · Slang / Yosys / SiW"]
+    I --> D["RDL · SystemRDL Compiler"]
+    R --> N["새 설계 후보"]
+    D --> M["레지스터 맵 후보"]
+    N --> V["비교 및 검토"]
+    M --> V
+    V -->|"GUI에서 적용"| P
+    P -->|"저장"| S
+    N -->|"analyze --output"| A["새 분석용 JSON"]
 ```
 
-## 데이터와 편집 규칙
+[main.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/main.rs)는 명령행 조회를 먼저 처리한다. CLI는 창이나 그래픽 장치를 초기화하지 않는다. GUI 일반판은 OpenGL, 소프트웨어판은 Direct3D 12의 CPU 어댑터인 WARP를 선택한다. 두 빌드는 동일한 편집기, 분석기, 파일 형식을 사용한다.
 
-| 항목 | 저장·편집 규칙 |
-|---|---|
-| 모듈 재사용 | `fifo`의 포트·내부 로직·내부 연결은 정의에 한 번 저장한다. 부모인 `top`이 `rx_fifo`, `tx_fifo`의 정의 참조와 인스턴스별 외부 연결을 가진다. 계층 내부를 추적할 때 현재 인스턴스 경로를 유지한다. |
-| 안정적인 참조 | 이름과 ID를 분리한다. 포트 이름을 바꾸면 배선과 리뷰 색상은 유지된다. 정의의 포트 폭을 바꾸면 그 정의를 사용하는 각 인스턴스의 연결에 변경을 적용한다. |
-| 비트 단위 편집 | 양 끝점의 비트 대응을 기준으로 유효한 쌍만 남긴다. 폭을 16에서 8로 줄이면 비트 12의 단독 연결은 끊기고 비트 3은 유지된다. 전체 버스 연결이었다면 상위 8쌍만 끊긴다. 삭제된 쌍은 화면과 추적에서 함께 사라진다. |
-| 그룹과 분기 | 설계 그룹은 인터페이스의 멤버를 보관한다. 하나의 net은 여러 수신처로 분기할 수 있다. 같은 그룹에 속하거나 선이 화면상 교차한다는 사실만으로 접속점을 만들지 않는다. |
-| 뷰 | 배치와 리뷰 설정을 설계에서 분리한다. 뷰는 안정적인 ID와 인스턴스 경로로 대상을 참조한다. 색상·숨김·리뷰 묶음은 설계 파일의 전기적 연결에 영향을 주지 않는다. |
+GUI가 보는 설계에는 아직 저장하지 않은 편집이 포함된다. 별도 프로세스인 CLI는 디스크에 기록된 시점만 읽는다. 같은 결과를 대조하려면 먼저 저장하고 같은 프로젝트 경로와 전처리 설정을 사용한다.
 
-사람이 직접 열 수 있는 일반 폴더를 사용한다. 다음은 **파일 역할을 보여주는 예시**이며 필드 스키마와 디렉터리 이름은 미확정이다.
+## 2. 프로젝트의 소유 범위
 
 ```text
-counter-project/
-├─ project.json             프로젝트 형식 버전과 최상위 모듈 참조
-├─ modules/{top,fifo}.json  각 모듈 정의, 인스턴스, 포트, net, 설계 그룹
-├─ notes/                   기능 요소별 Markdown 노트
-├─ registers/               SystemRDL 원본(.rdl)
-├─ layouts/                 블록 위치, 포트 위치, 사용자가 지정한 경유점
-└─ reviews/                 인스턴스별 숨김·색상·묶음·뷰 이름
+fctrl/
+├── siliconworks/
+│   ├── project.json     설계, 배치, 리뷰 상태, 노트, 가져온 RDL, 검토 이력
+│   └── defines.f        사용자가 수정하는 RTL 전처리 옵션
+├── rtl/                 RTL 소스와 헤더
+├── rdl/                 SystemRDL 소스
+└── .github/             SiW 제공 지침과 사용자별 추가 지침
 ```
 
-## 신호 추적과 리뷰
+- [project_files.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/project_files.rs)는 새 프로젝트의 폴더와 파일을 만든다. 루트에 `project.json`만 있는 기존 프로젝트도 지원한다. 실행 파일을 프로젝트에 복사할 필요가 없다.
+- [project_guides.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/project_guides.rs)는 관리하는 여섯 경로만 갱신한다. 같은 경로에 적은 사용자 규칙은 덮어쓰므로 별도 파일에 둔다. RTL과 RDL 원본은 프로젝트 저장 대상에 포함되지 않는다.
+- [disk.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/disk.rs)와 [external.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/external.rs)는 외부 변경이 안정될 때까지 기다린다. 유효한 변경이고 로컬 편집이 없으면 다시 읽는다. 잘못된 JSON이나 양쪽 편집이 감지되면 기존 도면을 유지한다. 저장 시에도 읽어 둔 디스크 상태와 대조한다.
+- `analyze --output`은 새 JSON 하나를 만든다. 프로젝트의 노트와 검토 이력을 가져오지 않으며 기존 출력 파일을 덮어쓰지 않는다. `diff`는 저장이나 병합을 수행하지 않는다.
 
-| 단계 | 추적 기준 | 사용자에게 보여주는 결과 |
+## 3. 설계 데이터 읽는 법
+
+[model.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/model.rs)의 `Project`는 한 도면을 표현한다. 최상위 Project가 다른 도면의 라이브러리도 보유한다. 빈 선택 항목은 직렬화할 때 생략될 수 있다.
+
+| JSON 위치 | 의미 | 확인할 코드 |
 |---|---|---|
-| 직접 연결 | 명시된 포트·배선·계층 경계·비트 대응·분기 | 선택한 비트의 구동점과 수신점. 로직 경계나 상세화되지 않은 그룹에서는 확인된 끝점까지 표시 |
-| 조합 논리 | 분석 가능한 연산의 데이터 입력과 선택·제어 입력 | 예를 들어 `req & ready`에서 `req`의 변화가 출력에 전달될 조건. 내부 관계 미확인 시 그 경계를 표시 |
-| 제한된 순차 분석 | FF의 D·enable·reset, 인식 가능한 FSM 전이·출력, 제한된 클럭 경계 수 | 값의 출처와 갱신 조건, 사이클을 건너는 구간이 구별되는 경로 |
-| 영향 분석 | 확인된 의존 경로의 상류·하류 탐색 | 문제와 관련된 인스턴스, 경유 신호, 조건, 분석 한계. 경로 존재는 영향 가능성을 뜻한다. |
+| `instances[id].definition` → `definitions[id]` | 인스턴스가 공유하는 종류, 포트, RTL 타입 | [model.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/model.rs) |
+| `modules[rtl_type]` | 해당 인스턴스 내부의 도면. 타입이 있다는 사실만으로 내부 도면이 존재한다고 가정하지 않는다. | [hierarchy.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/hierarchy.rs) |
+| `connections[]` | 송신·수신 인스턴스와 포트, 폭, 출발 비트 오프셋, 선택적 그룹 | [connection_index.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/connection_index.rs) |
+| `logic_blocks[id]` | 수동 구성의 멤버·경계 바인딩 또는 가져온 블록의 입력별 영향 경로 | [logic_block.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/logic_block.rs) |
+| `groups[id]` | 양 끝 블록, 표시 이름, 접힘 상태, 영구 ID. 실제 멤버는 각 배선의 `group`을 조회한다. | [signals.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/signals.rs) |
+| `notes[id].children` | 인스턴스별 기능·검증 노트와 하위 인스턴스 노트 | [notes.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/notes.rs) |
+| `hsr`, 하위 노트의 `hsr` | 요구사항, 판정 기준, 관련 포트·블록과 검증 노트 첨부 | [hsr.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/hsr.rs) |
+| `rdl.sources[].items` | 가져온 레지스터와 필드의 주소, 권한, 리셋, 설명 | [rdl.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rdl.rs) |
+| `layout`, `review` | 좌표, 숨김, 색상 등 화면 상태 | [review.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/review.rs) |
+| `rtlReview` | 소스 경로와 Top별로 검토한 구조 정보와 유지 결정 | [rtl_changes.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl_changes.rs) |
+| `audit` | 공유용 리뷰 사본에 남긴 지점 간 영향 관계 | [audit.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/audit.rs) |
 
-리뷰어는 여러 신호를 임의로 묶고 색을 지정하거나 숨길 수 있다. 블록 쌍 사이의 모든 신호도 한 줄로 접고 방향별 개수와 원래 멤버를 확인할 수 있다. 인스턴스를 숨기면 그 인스턴스에 붙은 선도 감추고, 다른 수신처로 향하는 분기는 유지한다.
+### ID 세 종류
 
-**A–B–C에서 B를 숨기는 경우:** B가 같은 값을 직접 전달하면 A–C를 잇고 ‘B 경유’를 표시한다. 확인된 조합·순차 의존만 있으면 조건·클럭 경계를 담은 영향 경로로 표시한다. 내부가 미확인이라면 신호 보기의 A–C 지름길을 생성하지 않는다. 블록 요약 보기에서는 숨긴 B를 경유한다는 구조만 표시할 수 있다.
+1. **도면 내부 숫자 ID**는 정의, 인스턴스, 포트 등을 찾는 키다. 예를 들어 한 배선의 수신 포트는 `to.instance`로 인스턴스를 찾고 그 정의의 `ports`에서 `id == to.port`인 항목을 찾는다. 배열 순번과 포트 ID는 다를 수 있다.
+2. **CLI 경로 키** `@25/41#8`은 예시로, 상위 인스턴스 25 아래의 41번 블록과 8번 포트를 가리킨다. 키는 같은 저장본의 조회 결과에서 얻는다. RX와 TX가 한 RAM 정의를 재사용해도 경로와 노트가 각각 다르다.
+3. **영구 ID** `siw_id`는 Logic Block과 Signal Group에서 RTL과 재대응할 때 사용한다. RTL에서는 각각 `siw_block_id`, `siw_group_id`로 기록한다. 같은 도면과 종류 안에서 고유해야 한다. 일반 포트와 모듈의 이름 변경까지 자동 추적하지 않는다.
 
-## 배선과 구현 순서
+### 배선과 화면의 차이
 
-추적 엔진이 연결의 의미를 결정하고, 리뷰 뷰가 표시할 선을 정하며, 라우터가 그 선의 좌표를 계산한다. 첫 검증 후보는 원본 C++ libavoid와 얇은 Rust 인터페이스다. 포트 방향을 반영한 직각 배선, 장애물 회피, 겹친 선의 간격, 실제 분기점과 단순 교차의 구별이 필요하다. 블록을 움직이면 연결된 선과 새 장애물에 가로막힌 선을 우선 갱신한다. 주변의 유효한 경로와 포트 순서는 유지하고, 전체 자동 배치·배선 정리는 별도 명령으로 제공한다. [libavoid](https://www.adaptagrams.org/documentation/libavoid.html) · [경로 고정 API](https://www.adaptagrams.org/documentation/classAvoid_1_1ConnRef.html)
+예를 들어 8비트 신호가 두 곳으로 갈 때 전체 폭 연결은 `source_lsb=0, width=8`, 중간 네 비트 연결은 `source_lsb=2, width=4`인 별도 배선이다. 수신 측은 로컬 비트 0부터 대응한다. RTL 범위가 `[0:7]`이면 오른쪽 인덱스 7이 로컬 비트 0이다. 실수 포트에는 슬라이스를 적용하지 않는다.
 
-| 순서 제안 | 확인할 수 있는 결과 |
-|---|---|
-| 1. 모델과 편집기 | Windows에서 큰 기능 블록·포트·노트를 만들고 동일 정의의 FIFO 두 개를 배치한다. 저장 후 다시 열어 같은 구조를 편집한다. |
-| 2. 직접 추적·리뷰 | 미완성 그룹을 상세화하고 비트 하나를 정확한 FIFO까지 추적한다. 묶음·색·숨김을 저장하고 다시 열어 원본 연결을 확인한다. |
-| 3. 배선·가져오기 | Windows에서 라우터를 연동해 겹치거나 차단된 선을 처리한다. 기존 RTL 예제로 모듈 계층과 확인 가능한 연결을 가져온다. |
-| 4. 확장 분석 | SystemRDL 필드 참조와 Combi 의존을 연결하고, 이후 FF·FSM의 제한적 영향 분석을 추가한다. |
+[router.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/router.rs)는 장애물을 피하고 유효한 기존 경로를 재사용한다. [wire_bridges.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/wire_bridges.rs)는 교차점을 그린다. 색상, 교차 표시, 숨김, 접힌 그룹의 대표선은 영향성 그래프에 새 배선을 만들지 않는다. 멤버가 없는 Signal Group은 두 블록 사이의 계획을 표현하며 Trace로 전파할 실제 신호가 없다.
 
-다음 검증 대상은 프로젝트 필드 스키마, RTL 입력 지원 범위, Windows에서의 라우터 성능과 GUI 선택이다. UI 연구 자료는 [상용 도구 화면 레퍼런스](ui-references/README.md)에 있다.
 
-## 프로그램 완성 후 진행할 실습 문서
+## 4. RTL을 읽어서 도면을 만드는 과정
 
-작은 요청 제어기를 단계별로 구현하고, 기존 설계 리뷰에는 UART16550 예제를 사용한다. 각 실습에 목표, 조작 순서, 성공 여부를 확인하는 방법을 작성한다. 프로그램을 완성한 뒤 최종 UI에서 각 단계를 직접 수행하고 화면을 캡처해 GitHub 설명 페이지에 순서대로 게시한다.
+| 단계 | 입력과 처리 | 주요 구현 |
+|---|---|---|
+| ① 소스 선택 | Top 파일, 정의, include 경로를 고정한 뒤 Top 후보를 찾는다. GUI와 CLI가 같은 `TopImport::design`을 사용한다. | [frontend.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/frontend.rs), [defines.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/defines.rs) |
+| ② 원본 구조 | Slang이 파라미터와 generate를 전개한다. 인스턴스별 포트, 직접 배선, 명시한 Logic Block 경계를 추출한다. | [analyze.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/analyze.py), [regions.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/regions.py), [wiring.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/wiring.py) |
+| ③ 영향성 | Yosys의 `read_slang`으로 디지털 경로를 분석한다. 실수·시간 의존 모델은 SiW가 Slang의 분석 정보로 별도 처리한다. | [slang.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/slang.rs), [analog.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/analog.py), [mixed_flow.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/mixed_flow.py) |
+| ④ 연결 복원 | 원본 배선을 해당 분석 포트의 비트에 대응시킨다. 제거된 신호의 리뷰 표시와 실제 연결을 분리한다. | [wiring.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/wiring.rs), [retention.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/retention.rs) |
+| ⑤ 블록 구성 | 명시된 경계를 유지한다. 태그 없는 기본 로직은 직접 연결을 따라 묶는다. 공통 입력을 공유하는 것만으로 묶지 않는다. | [grouping.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/grouping.rs), [outline.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/outline.rs) |
+| ⑥ 저장 후보 | 블록 경계 사이의 비트 대응, 순차 경유 정보, 불확실성을 `paths`에 저장한다. Signal Group을 배선에 연결하고 구조를 검사한다. | [logic_block.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/logic_block.rs), [signals.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl/signals.rs) |
 
-1. 프로젝트 시작과 저장
-2. 작업 화면과 기본 조작
-3. 모듈 배치와 재사용
-4. 조합·순차 로직 배치
-5. 포트 생성과 편집
-6. 선 연결과 수정
-7. 와이어 그룹과 Logic Block
-8. 계층 탐색과 설계 전체 검색
-9. 기능 노트와 검증 노트
-10. RTL 가져오기와 도면 리뷰
-11. SystemRDL과 Registers 뷰
-12. Trace로 영향 경로 추적
-13. 설계 변경 비교와 후속 작업
-14. HSR 요구사항과 검증 근거
-15. 설계 진단과 외부 도구 연동
+**공통 연산 예시.** `read`와 `write`가 각각 `addr == 8'h10`을 계산한다면, 구현 내부에서 비교기가 공유되어도 원본이 두 블록에 `addr`를 직접 연결한 사실은 유지해야 한다. `read` 출력이 `write`의 입력이라고 해석하면 가짜 경로가 생긴다. 이런 오류는 블록 이름, 입력 포트, 직접 배선, 저장 후 Trace를 함께 검사해야 찾을 수 있다.
 
-### GitHub 설명 페이지 촬영안
+독립 실행형 `slang-netlist`는 필요 없다. Slang을 찾지 못한 환경에서는 제한된 기존 분석 경로가 사용될 수 있다. 경고와 전처리 지원 여부를 확인한다. Slang이 설치된 상태에서 분석이 실패한 경우에는 오류를 먼저 해결한다. [혼합 모델과 미지원 경계](RTL_ENGINE.md)를 참고한다.
 
-1~9장은 작은 요청 제어기를 빈 프로젝트에서 만들며 진행한다. 요청을 받는 `u_request`, 요청을 판정하는 조합 로직 `u_arb`, 결과를 저장하는 순차 로직 `u_hold`를 사용한다. 8비트 `data`와 4비트 수신 포트를 두어 한 출력의 전체 폭과 일부 범위를 함께 연결한다. 10~13장은 기존 UART16550 예제의 작업용 복사본에서 진행한다. 14~15장은 요청 제어기로 돌아와 앞서 쓴 검증 노트를 재사용한다.
+## 5. 저장본에서 Trace를 계산하는 과정
 
-| 장 | 직접 할 조작 | 캡처할 순간과 화면에서 확인할 결과 |
-| --- | --- | --- |
-| 1. 프로젝트 시작과 저장 | New Project로 요청 제어기를 만들고 저장한 뒤 Open Project로 다시 연다. | 탐색기와 다시 연 앱을 나란히 배치한다. 왼쪽에는 rtl, rdl, siliconworks/project.json이, 오른쪽에는 같은 이름의 프로젝트가 보인다. |
-| 2. 작업 화면과 기본 조작 | 툴바에서 도구를 선택하고 휠 확대, 가운데 드래그 이동, Fit을 사용한다. | 하이라키, 배치 툴바, Diagram, Properties가 모두 읽히는 전체 화면 한 장. 마우스 동작은 캡션으로 설명한다. |
-| 3. 모듈 배치와 재사용 | 모듈을 놓고 Reuse definition으로 두 번째 인스턴스를 만든다. | 서로 다른 두 인스턴스 이름과 선택한 인스턴스의 공통 정의명이 한 화면에 보인다. |
-| 4. 조합·순차 로직 배치 | Combi로 u_arb, Sequential로 u_hold를 놓는다. | 두 블록의 이름과 종류별 아이콘을 나란히 보여준다. 캡션은 각각 어떤 신호를 계산하고 저장하는지 설명한다. |
-| 5. 포트 생성과 편집 | Port 도구로 입력과 출력을 만들고 Properties에서 data의 방향과 폭을 확인한다. | 선택한 블록 가장자리의 포트와 data의 이름·8비트 폭이 같은 화면에 보인다. |
-| 6. 선 연결과 수정 | 하나의 출력을 8비트와 4비트 입력에 연결한 뒤 후자의 Source 범위를 [7:4]로 바꾼다. | 선을 선택해 두 갈래를 강조하고 Receivers에서 수신처별 범위를 보여준다. 캡션에는 범위를 다시 여는 위치를 적는다. |
-| 7. 와이어 그룹과 Logic Block | 관련 신호를 Signal Group으로 묶고, u_arb와 u_hold를 Logic Block으로 묶는다. | 두 컷. 첫 컷은 신호 묶음과 멤버, 둘째 컷은 펼친 가상 블록 경계 안의 조합·순차 로직과 내부 배선이다. |
-| 8. 계층 탐색과 설계 전체 검색 | Ctrl+P로 인스턴스를 찾아 부모 도면에서 선택한 뒤 더블클릭해 내부로 들어간다. | 검색 결과의 전체 경로와 이동 후 하이라키·도면을 전후 두 컷으로 보여준다. |
-| 9. 기능 노트와 검증 노트 | grant 유지 동작을 F에 쓰고, 수신 측이 수락하기 전 grant가 유지되는지 확인하는 조건을 V에 쓴다. 도면에서 관련 포트를 골라 참조한다. | 블록의 F/V 아이콘과 선택한 노트의 제목·파란 참조 링크를 함께 보여준다. Tab 자동완성과 F1~F3 참조 선택은 본문에 둔다. |
-| 10. RTL 가져오기와 도면 리뷰 | UART16550의 rtl 폴더를 가져와 uart_top을 선택하고 regs 아래 i_uart_sync_flops로 들어간다. | 가져온 모듈의 계층 경로와 내부 FF·배선을 함께 담는다. 이미 저장된 예제를 여는 방법도 캡션에 안내한다. |
-| 11. SystemRDL과 Registers 뷰 | UART 프로젝트 복사본에서 SystemRDL을 가져오고 Registers에서 lcr의 dlab을 선택한다. | 상단 주소·리셋 표, 하단 필드의 비트 범위·Reset·Access, 우측 설명·Referenced by가 동시에 읽히게 한다. 실제 RDL에 있는 값만 설명한다. |
-| 12. Trace로 영향 경로 추적 | UART TX FIFO의 tf_push에서 From 조회 후 push를 거쳐 RAM의 we에 이르는 목적지를 지정한다. | 같은 시작점으로 두 컷. 첫 컷은 From만 선택한 도달 목록, 둘째 컷은 From–To 계층 박스·포트·방향이 보이는 경로다. 포트 옆 짧은 선 확장과 텍스트 내보내기를 안내한다. |
-| 13. 설계 변경 비교와 후속 작업 | 복사본에서 RTL 변경 미리보기를 확인한다. 별도로 노트가 참조하는 RDL 필드를 변경하고 재가져온다. | RTL 비교 화면 한 컷, RDL 변경 반영 후 Follow-ups에서 영향을 받은 노트를 연 화면 한 컷. 캡션에서 두 변경의 원본과 결과를 구별한다. |
-| 14. HSR 요구사항과 검증 근거 | 요청 제어기에 grant 유지 요구사항을 추가하고 관련 포트와 9장의 V 노트를 Criterion에 연결한다. | 도면의 HSR 점선과 Properties의 요구사항·판정 기준·첨부 노트를 함께 담는다. 실제 확인 전에는 Satisfied를 비워 둔다. |
-| 15. 설계 진단과 외부 도구 연동 | 저장한 요청 제어기 복사본에 미연결 포트 하나를 두고 Validate Design과 CLI validate로 확인한다. | GUI의 미연결 항목과 같은 저장본에 대한 CLI의 incomplete 출력을 나란히 보여준다. inspect, connections, trace 명령과 VS Code 경로별 지침은 복사 가능한 텍스트로 제공한다. |
+[trace.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/trace.rs)의 Graph는 각 포트를 인스턴스 경로와 포트 ID로 구분한다. 직접 배선, 계층 경계, 로직 내부 영향 관계를 서로 다른 간선으로 다룬다. [lanes.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/trace/lanes.rs)와 [audit.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/audit.rs)의 비트 대응 정보로 한 입력 비트가 도달할 수 있는 출력 범위를 결정한다.
 
-실습과 실제 화면은 [GitHub 설명 페이지](../README.md)에 수록했다. 계층 검색은 내부 도면이 있는 UART 인스턴스로 시연했다. 폴더 구성과 CLI 결과는 복사하고 대조할 수 있도록 본문에 텍스트로 제공한다.
+- **From만 지정**하면 시작 비트에서 순방향으로 방문한다. 이미 처리한 포트와 비트의 조합을 기록해 순환 경로를 처리한다.
+- **From과 To를 지정**하면 먼저 도착 비트에서 역방향으로 도달할 수 있는 범위를 구한다. 그 범위에서만 시작 비트의 순방향 경로를 찾는다.
+- **직접 배선 확인**은 `connections`를 쓴다. **입력에 따라 어느 출력이 달라질 수 있는지 확인**할 때는 `trace`를 쓴다. 한 포트가 연결되어 있어도 상수 출력에는 영향이 없을 수 있다.
+- **미구동·미사용·빈 블록**에서는 확인된 경로만 유지한다. 예를 들어 `y = a & enable`에서 enable의 구동원이 없어도 a에서 y로 가는 경로는 남을 수 있다. 미구동 입력에 존재하지 않는 Driver를 만들지 않는다.
+- **Black Box**의 입출력 경계를 알면 가능한 영향을 보수적으로 표시한다. 혼합 모델은 분석 가능한 범위와 불확실성을 구분하며, 경계도 정할 수 없으면 가져오기를 중단한다.
+
+`reachable=true`는 저장된 그래프에서 경로가 존재한다는 뜻이다. 특정 시점에 신호가 바뀐다거나 두 논리식이 동등하다는 증명은 아니다. `uncertain_edges`는 결과에 포함된 불확실한 간선 수다. `incomplete_fanin`은 결과 포트에 불완전한 입력 근거가 있는지 나타낸다. 일부 경로가 불확실하다고 해서 모든 경로가 불확실하다는 뜻은 아니다.
+
+## 6. 재가져오기와 검토
+
+[rtl_identity.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl_identity.rs)는 도면별 ID와 이름을 대응시킨다. [rtl_changes.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rtl_changes.rs)는 모듈, 블록, 포트, 드라이버, 영향 경로, 그룹 구성 등을 비교한다. 한쪽에만 있는 블록은 여러 포트 차이를 한 항목으로 나타낼 수 있다. 동일 정의를 쓰는 여러 인스턴스의 내부 변경은 정의 단위로 집계한다.
+
+기존 검토 기록이 있으면 이전 RTL과 당시 유지한 설계 값을 각각 현재 값과 비교한다. 양쪽이 바뀐 경우에는 충돌 여부를 검토한다. 기록이 없으면 차이만으로 변경 주체를 알 수 없다. [import_review.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/import_review.rs)에서 적용 전 영향을 미리 확인하고 [followup.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/followup.rs)가 검토할 노트를 표시한다. RDL도 기존 소스의 같은 종류와 경로를 기준으로 맵을 갱신한다.
+
+## 7. 유지보수 시 확인할 곳
+
+| 수정하려는 동작 | 진입점 | 함께 확인할 사례 |
+|---|---|---|
+| 포트·배선 편집 | [inspector.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/inspector.rs), [model.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/model.rs) | 폭 축소, 한 신호의 여러 수신처, Undo 후 재저장 |
+| 노트·HSR | [note_pick.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/note_pick.rs), [hsr.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/hsr.rs) | 재사용 모듈의 노트 분리, 검증 노트 삭제 |
+| 레지스터 | [rdl_extract.py](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/rdl_extract.py), [registers.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/registers.rs) | 반복 그룹, 필드 설명, 변경 후 참조 |
+| Trace 화면 | [trace_view.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/trace_view.rs), [trace_display.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/editor/trace_display.rs) | 포트별 Driver·Load와 전체 경로의 구분 |
+| CLI와 외부 LLM 지침 | [cli.rs](https://github.com/jdkim93/SiliconWorks/blob/v0.9.0/src/cli.rs), [cli/](https://github.com/jdkim93/SiliconWorks/tree/v0.9.0/src/cli/), [project_guides/](https://github.com/jdkim93/SiliconWorks/tree/v0.9.0/src/project_guides/) | 동일 입력의 GUI 비교 결과, 페이지 제한, 오류 종료 코드 |
+
+Windows 빌드 방법은 [사용 가이드](USER_GUIDE.md#소스에서-빌드)에 있다. 테스트는 저장본만 필요한 경우와 RTL·RDL 도구가 필요한 경우를 구분한다. `cargo test --locked cli::`는 일반 CLI 테스트를 실행한다. RTL 도구를 준비한 후 `cargo test --locked cli:: -- --include-ignored`로 원본 분석과 영구 ID 변경까지 검사한다. OpenC906은 별도의 로컬 입력이 필요한 선택 검증이다.

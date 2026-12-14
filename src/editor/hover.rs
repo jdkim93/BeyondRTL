@@ -48,10 +48,15 @@ pub(super) fn port(
     let rows = def.ports.iter().filter(|q| q.output == output).count();
     let mut preview = def.clone();
     preview.ports.push(crate::model::Port {
+        real_type: None,
         id: 0,
         name: String::new(),
         width: 1,
         output,
+        rtl_gap: None,
+        review_incomplete: false,
+        rtl_pruned: false,
+        rtl_range: None,
         rtl_span: None,
     });
     let width = preview.diagram_width() * zoom;

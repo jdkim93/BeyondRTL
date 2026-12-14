@@ -1,14 +1,28 @@
 //! Compare normalized structural facts, never IDs from independently imported
 //! netlists. A decision keeps both observations when the user accepts a divergence.
+#[path = "rtl_identity.rs"]
+mod identity;
 use crate::model::{Definition, End, Id, Instance, Kind, Project};
+use identity::{token, Identities};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Module,
     Block(Kind, String, Option<String>, Option<bool>),
-    Port(bool, u16, Option<(String, usize)>),
+    Port(
+        bool,
+        u16,
+        Option<(String, usize)>,
+        #[serde(default)] Option<crate::model::RealType>,
+        #[serde(default)] Option<[i64; 2]>,
+        #[serde(default)] Option<String>,
+        #[serde(default)] bool,
+    ),
     Driver(String, String, u16, #[serde(default)] u16),
+    Logic(Vec<String>, Vec<crate::logic_block::LogicPath>),
+    Bundle(String, String),
+    GroupName(String),
     Ambiguous,
 }
 impl Value {
@@ -16,7 +30,16 @@ impl Value {
         match self {
             Self::Module => "module definition".into(),
             Self::Block(k, n, _, _) => format!("{k:?} {n}"),
-            Self::Port(o, w, span) => format!(
+            Self::Port(o, _, _, Some(t), _, _, _) => {
+                format!("{} {}", if *o { "OUT" } else { "IN" }, t.label())
+            }
+            Self::Port(o, w, _, None, Some([l, r]), gap, _) => format!(
+                "{} {w} bit [{l}:{r}] {}",
+                if *o { "OUT" } else { "IN" },
+                gap.as_deref().unwrap_or("")
+            ),
+            Self::Port(_, _, _, None, None, Some(s), _) => format!("{s} · disconnected"),
+            Self::Port(o, w, span, None, _, _, _) => format!(
                 "{} {w} bit{}",
                 if *o { "OUT" } else { "IN" },
                 span.as_ref()
@@ -27,8 +50,12 @@ impl Value {
                 "{i}.{p}[{}:{lsb}] ({w} bit)",
                 u32::from(*lsb) + u32::from(*w).saturating_sub(1)
             ),
+            Self::Logic(_, paths) => format!("{} input mappings", paths.len()),
+            Self::Bundle(_, name) => format!("Signal group {name}"),
+            Self::GroupName(name) => format!("Signal group {name}"),
             Self::Ambiguous => "ambiguous name".into(),
         }
+        .replace('\0', "ID ")
     }
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -51,6 +78,9 @@ enum Object {
     Block(String),
     Port(String, String),
     Driver(String, String),
+    Logic(String),
+    Bundle(String, String),
+    GroupName(String),
 }
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Debug)]
 struct Key(Option<String>, Object);
@@ -61,11 +91,15 @@ impl Key {
     fn label(&self) -> String {
         let scope = self.0.as_deref().unwrap_or("Top");
         match &self.1 {
+            Object::GroupName(_) => format!("{scope} · signal group name"),
             Object::Module => format!("{scope} · module"),
             Object::Block(b) => format!("{scope} / {b}"),
             Object::Port(b, p) => format!("{scope} / {b}.{p}"),
+            Object::Logic(b) => format!("{scope} / {b} · logic paths"),
+            Object::Bundle(b, n) => format!("{scope} / {b}.{n} · signal group"),
             Object::Driver(b, p) => format!("{scope} / {b}.{p} · driver"),
         }
+        .replace('\0', "ID ")
     }
 }
 fn sheet<'a>(p: &'a Project, scope: &Option<String>) -> Option<&'a Project> {
@@ -77,12 +111,46 @@ fn sheet<'a>(p: &'a Project, scope: &Option<String>) -> Option<&'a Project> {
 fn block_name(i: &Instance) -> &str {
     i.rtl_cell.as_deref().unwrap_or(&i.name)
 }
+// Compare local port names, never allocation order across two imports.
+fn logic_fact(d: &Definition, paths: &[crate::logic_block::LogicPath]) -> Value {
+    let mut ports: Vec<_> = d.ports.iter().map(|q| (q.name.clone(), q.id)).collect();
+    ports.sort();
+    if ports.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Value::Ambiguous;
+    }
+    let index: BTreeMap<_, _> = ports
+        .iter()
+        .enumerate()
+        .map(|(i, q)| (q.1, i as Id))
+        .collect();
+    let mut normalized = paths.to_vec();
+    for link in &mut normalized {
+        link.from = index[&link.from];
+        for to in &mut link.to {
+            *to = index[to];
+        }
+        link.to.sort();
+    }
+    normalized.sort();
+    Value::Logic(ports.into_iter().map(|q| q.0).collect(), normalized)
+}
 type Facts = BTreeMap<Key, (Value, [Id; 2])>;
-fn facts(root: &Project) -> Facts {
+// Compare only identities supplied by the incoming RTL. Legacy, name-only
+// sources must continue to match manually created objects that have IDs.
+fn facts(root: &Project, rtl: &Project) -> Facts {
     let mut out = Facts::new();
     for (scope, p) in
         std::iter::once((None, root)).chain(root.modules.iter().map(|(k, v)| (Some(k.clone()), v)))
     {
+        let ids = sheet(rtl, &scope)
+            .map(|src| Identities::for_sheet(p, src))
+            .unwrap_or_default();
+        let name = |id: Id| {
+            ids.blocks
+                .get(&id)
+                .map(String::as_str)
+                .unwrap_or_else(|| block_name(&p.instances[&id]))
+        };
         let mut add = |object, value, id| {
             let entry = out.entry(Key(scope.clone(), object));
             entry
@@ -94,32 +162,69 @@ fn facts(root: &Project) -> Facts {
         }
         for (&id, i) in &p.instances {
             let d = &p.definitions[&i.definition];
-            let b = block_name(i);
+            let b = name(id);
             add(
                 Object::Block(b.into()),
                 Value::Block(
                     d.kind,
-                    d.name.clone(),
+                    if p.logic_blocks.contains_key(&id) {
+                        i.name.clone()
+                    } else {
+                        d.name.clone()
+                    },
                     d.rtl_type.clone(),
                     d.boundary_output,
                 ),
                 [id, 0],
             );
+            if let Some(paths) = p.logic_blocks.get(&id).and_then(|g| g.paths.as_ref()) {
+                add(Object::Logic(b.into()), logic_fact(d, paths), [id, 0]);
+            }
             for q in &d.ports {
                 add(
                     Object::Port(b.into(), q.name.clone()),
-                    Value::Port(q.output, q.width, q.rtl_span.clone()),
+                    Value::Port(
+                        q.output,
+                        q.width,
+                        q.rtl_span.clone(),
+                        q.real_type,
+                        q.rtl_range,
+                        q.rtl_gap.clone(),
+                        q.rtl_pruned,
+                    ),
                     [id, q.id],
                 );
             }
         }
+        for (&id, g) in &p.groups {
+            if let Some(key) = ids.groups.get(&id) {
+                add(
+                    Object::GroupName(key.clone()),
+                    Value::GroupName(g.name.clone()),
+                    [id, 0],
+                );
+            }
+        }
         for w in &p.connections {
-            let a = &p.instances[&w.from.instance];
-            let b = &p.instances[&w.to.instance];
+            let a = name(w.from.instance);
+            let b = name(w.to.instance);
+            if let Some(group) = w.group.and_then(|k| p.groups.get(&k)) {
+                add(
+                    Object::Bundle(b.into(), p.port(w.to).unwrap().name.clone()),
+                    Value::Bundle(
+                        a.into(),
+                        w.group
+                            .and_then(|id| ids.groups.get(&id))
+                            .unwrap_or(&group.name)
+                            .clone(),
+                    ),
+                    [w.to.instance, w.to.port],
+                );
+            }
             add(
-                Object::Driver(block_name(b).into(), p.port(w.to).unwrap().name.clone()),
+                Object::Driver(b.into(), p.port(w.to).unwrap().name.clone()),
                 Value::Driver(
-                    block_name(a).into(),
+                    a.into(),
                     p.port(w.from).unwrap().name.clone(),
                     w.width,
                     w.source_lsb,
@@ -148,7 +253,7 @@ fn contents(key: &Key, old: &Facts, new: &Facts) -> BTreeMap<String, Value> {
         }
         let child = match (&key.1, &k.1) {
             (Object::Module, _) => k != key,
-            (Object::Block(b), Object::Port(n, _)) => b == n,
+            (Object::Block(b), Object::Port(n, _) | Object::Logic(n)) => b == n,
             _ => false,
         };
         if child {
@@ -158,6 +263,14 @@ fn contents(key: &Key, old: &Facts, new: &Facts) -> BTreeMap<String, Value> {
     out
 }
 fn block(p: &Project, name: &str) -> Result<Id, String> {
+    if let Some(token) = token(name) {
+        return p
+            .logic_blocks
+            .iter()
+            .find(|(_, b)| b.siw_id.as_deref() == Some(token))
+            .map(|(&id, _)| id)
+            .ok_or_else(|| format!("Missing logic block ID {token}"));
+    }
     let mut hits = p.instances.iter().filter(|(_, i)| block_name(i) == name);
     let id = *hits
         .next()
@@ -185,6 +298,7 @@ fn pin(p: &Project, b: &str, n: &str) -> Result<End, String> {
 }
 #[derive(Clone)]
 pub struct Change {
+    pub(crate) locations: [Option<[Id; 2]>; 2],
     key: Key,
     local: Option<Value>,
     rtl: Option<Value>,
@@ -194,8 +308,93 @@ pub struct Change {
     pub ambiguous: bool,
 }
 impl Change {
+    pub(crate) fn scope(&self) -> Option<&str> {
+        self.key.0.as_deref()
+    }
+    pub(crate) fn category(&self) -> &'static str {
+        match self.key.1 {
+            Object::Module => "module",
+            Object::Block(_) => "block",
+            Object::Port(..) => "port",
+            Object::Driver(..) => "driver",
+            Object::Logic(_) => "logic_paths",
+            Object::Bundle(..) => "group_member",
+            Object::GroupName(_) => "group_name",
+        }
+    }
+    pub(crate) fn renamed(&self) -> bool {
+        match (&self.key.1, &self.local, &self.rtl) {
+            (Object::Block(k), Some(Value::Block(_, a, ..)), Some(Value::Block(_, b, ..))) => {
+                token(k).is_some() && a != b
+            }
+            (Object::GroupName(_), Some(Value::GroupName(a)), Some(Value::GroupName(b))) => a != b,
+            _ => false,
+        }
+    }
+    pub(crate) fn detail(&self, project: &Project, incoming: &Project) -> serde_json::Value {
+        let prefix = self
+            .scope()
+            .map(|s| format!("/modules/{}", s.replace('~', "~0").replace('/', "~1")))
+            .unwrap_or_default();
+        let pointer = self.locations[0].and_then(|[id, port]| {
+            let p = sheet(project, &self.key.0)?;
+            Some(match self.key.1 {
+                Object::Module => prefix.clone(),
+                Object::GroupName(_) => format!("{prefix}/groups/{id}"),
+                Object::Logic(_) => format!("{prefix}/logic_blocks/{id}"),
+                Object::Port(..) => {
+                    let def = p.instances.get(&id)?.definition;
+                    let index = p
+                        .definitions
+                        .get(&def)?
+                        .ports
+                        .iter()
+                        .position(|q| q.id == port)?;
+                    format!("{prefix}/definitions/{def}/ports/{index}")
+                }
+                Object::Driver(..) | Object::Bundle(..) => {
+                    let index = p
+                        .connections
+                        .iter()
+                        .position(|w| w.to == End { instance: id, port })?;
+                    format!("{prefix}/connections/{index}")
+                }
+                _ => format!("{prefix}/instances/{id}"),
+            })
+        });
+        let identity = match &self.key.1 {
+            Object::Block(k)
+            | Object::Logic(k)
+            | Object::GroupName(k)
+            | Object::Port(k, _)
+            | Object::Driver(k, _)
+            | Object::Bundle(k, _) => token(k),
+            _ => None,
+        };
+        let source = self.locations[1].and_then(|[id, _]| {
+            sheet(incoming, &self.key.0)?
+                .instances
+                .get(&id)?
+                .rtl_source
+                .as_ref()
+        });
+        serde_json::json!({"scope":self.scope(),"kind":self.category(),"label":self.label().replace('\0',"ID "),"siw_id":identity,"status":self.status(),"renamed":self.renamed(),
+          "project_pointer":pointer,"project_object":self.locations[0],"rtl_source":source,
+          "project":self.local,"rtl":self.rtl,"previous_rtl":self.previous.as_ref().map(|v|&v.rtl),"description":self.values()})
+    }
     pub fn label(&self) -> String {
-        self.key.label()
+        let scope = self.key.0.as_deref().unwrap_or("Top");
+        match (&self.key.1, &self.local, &self.rtl) {
+            (Object::Block(key), Some(Value::Block(_, a, ..)), Some(Value::Block(_, b, ..)))
+                if token(key).is_some() && a != b =>
+            {
+                format!("{scope} · Logic Block {a} → {b}")
+            }
+            (Object::GroupName(_), Some(Value::GroupName(a)), Some(Value::GroupName(b))) => {
+                format!("{scope} · Signal Group {a} → {b}")
+            }
+            _ => self.key.label(),
+        }
     }
     pub fn status(&self) -> &'static str {
         if self.ambiguous {
@@ -235,8 +434,8 @@ impl Change {
     }
 }
 pub fn compare(a: &Project, b: &Project, source: &str) -> Vec<Change> {
-    let old = facts(a);
-    let new = facts(b);
+    let old = facts(a, b);
+    let new = facts(b, b);
     let baseline = a.rtl_review.get(source);
     let mut out = vec![];
     for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
@@ -244,6 +443,11 @@ pub fn compare(a: &Project, b: &Project, source: &str) -> Vec<Change> {
         let rtl = new.get(key);
         let v = local.map(|x| &x.0);
         let r = rtl.map(|x| &x.0);
+        // Groups are created by attaching wires. Only a matched group has
+        // a separate rename decision, even when there are many members.
+        if matches!(key.1, Object::GroupName(_)) && (v.is_none() || r.is_none()) {
+            continue;
+        }
         let parent = key.0.as_ref();
         if key.1 != Object::Module
             && parent.is_some_and(|k| !a.modules.contains_key(k) || !b.modules.contains_key(k))
@@ -251,13 +455,17 @@ pub fn compare(a: &Project, b: &Project, source: &str) -> Vec<Change> {
             continue;
         }
         let mut ambiguous = v == Some(&Value::Ambiguous) || r == Some(&Value::Ambiguous);
-        if let Object::Port(block, _) | Object::Driver(block, _) = &key.1 {
+        if let Object::Port(block, _)
+        | Object::Driver(block, _)
+        | Object::Logic(block)
+        | Object::Bundle(block, _) = &key.1
+        {
             let owner = Key(key.0.clone(), Object::Block(block.clone()));
             ambiguous |= [old.get(&owner), new.get(&owner)]
                 .into_iter()
                 .flatten()
                 .any(|x| x.0 == Value::Ambiguous);
-            if matches!(key.1, Object::Port(..))
+            if matches!(key.1, Object::Port(..) | Object::Logic(..))
                 && (!old.contains_key(&owner) || !new.contains_key(&owner))
             {
                 continue;
@@ -286,6 +494,7 @@ pub fn compare(a: &Project, b: &Project, source: &str) -> Vec<Change> {
                 && p.contents == contents(key, &old, &new)
         });
         out.push(Change {
+            locations: [local.map(|x| x.1), rtl.map(|x| x.1)],
             key: key.clone(),
             local: v.cloned(),
             rtl: r.cloned(),
@@ -332,7 +541,8 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 }
                 return Ok(());
             }
-            let si = &s.instances[&block(s, name)?];
+            let source_id = block(s, name)?;
+            let si = &s.instances[&source_id];
             let def = &s.definitions[&si.definition];
             if c.local.is_none() {
                 let reuse = p
@@ -345,11 +555,30 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                             && d.boundary_output == def.boundary_output
                             && d.ports
                                 .iter()
-                                .map(|q| (&q.name, q.output, q.width, &q.rtl_span))
-                                .eq(def
-                                    .ports
-                                    .iter()
-                                    .map(|q| (&q.name, q.output, q.width, &q.rtl_span)))
+                                .map(|q| {
+                                    (
+                                        &q.name,
+                                        q.output,
+                                        q.width,
+                                        &q.rtl_span,
+                                        q.real_type,
+                                        q.rtl_range,
+                                        &q.rtl_gap,
+                                        q.rtl_pruned,
+                                    )
+                                })
+                                .eq(def.ports.iter().map(|q| {
+                                    (
+                                        &q.name,
+                                        q.output,
+                                        q.width,
+                                        &q.rtl_span,
+                                        q.real_type,
+                                        q.rtl_range,
+                                        &q.rtl_gap,
+                                        q.rtl_pruned,
+                                    )
+                                }))
                     })
                     .map(|(k, _)| *k);
                 let at = s.layout[&block(s, name)?];
@@ -364,9 +593,40 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 dst.name = si.name.clone();
                 dst.rtl_cell = si.rtl_cell.clone();
                 dst.rtl_source.clone_from(&si.rtl_source);
+                // A new block is one comparison item, including its interface and
+                // paths. Never leave it temporarily behaving like a primitive.
+                if let Some(paths) = s
+                    .logic_blocks
+                    .get(&source_id)
+                    .and_then(|g| g.paths.as_ref())
+                {
+                    let mut paths = paths.clone();
+                    let ports: BTreeMap<_, _> = def
+                        .ports
+                        .iter()
+                        .zip(&p.definitions[&dst.definition].ports)
+                        .map(|(a, b)| (a.id, b.id))
+                        .collect();
+                    for path in &mut paths {
+                        path.from = ports[&path.from];
+                        for to in &mut path.to {
+                            *to = ports[to];
+                        }
+                    }
+                    let block = p.logic_blocks.entry(id).or_default();
+                    block.paths = Some(paths);
+                    block.siw_id.clone_from(&s.logic_blocks[&source_id].siw_id);
+                }
             } else {
                 let id = block(p, name)?;
-                p.instances.get_mut(&id).unwrap().rtl_source.clone_from(&si.rtl_source);
+                p.instances
+                    .get_mut(&id)
+                    .unwrap()
+                    .rtl_source
+                    .clone_from(&si.rtl_source);
+                if s.logic_blocks.contains_key(&source_id) {
+                    p.instances.get_mut(&id).unwrap().name.clone_from(&si.name);
+                }
                 let did = p.instances[&id].definition;
                 let dst = p.definitions.get_mut(&did).unwrap();
                 if dst.rtl_type != def.rtl_type
@@ -386,7 +646,7 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
             let owner = block(p, b)?;
             let did = p.instances[&owner].definition;
             let existing = pin(p, b, n).ok();
-            if let Some(Value::Port(output, width, span)) = &c.rtl {
+            if let Some(Value::Port(output, width, span, real_type, range, gap, pruned)) = &c.rtl {
                 let id = existing
                     .map(|e| e.port)
                     .unwrap_or_else(|| p.add_port(owner, *output));
@@ -401,7 +661,11 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 q.name = n.clone();
                 q.output = *output;
                 q.width = *width;
+                q.real_type = *real_type;
                 q.rtl_span = span.clone();
+                q.rtl_range = *range;
+                q.rtl_gap.clone_from(gap);
+                q.rtl_pruned = *pruned;
             } else if let Some(e) = existing {
                 p.definitions
                     .get_mut(&did)
@@ -459,6 +723,103 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 p.connections.push(wire);
             }
         }
+        Object::Logic(b) => {
+            if let Some(Value::Logic(names, paths)) = &c.rtl {
+                let id = block(p, b)?;
+                let mut mapped = paths.clone();
+                let keys = names
+                    .iter()
+                    .map(|name| pin(p, b, name).map(|end| end.port))
+                    .collect::<Result<Vec<_>, _>>()?;
+                for link in &mut mapped {
+                    link.from = keys[link.from as usize];
+                    for q in &mut link.to {
+                        *q = keys[*q as usize];
+                    }
+                }
+                let group = p.logic_blocks.entry(id).or_default();
+                if !group.members.is_empty() || !group.bindings.is_empty() {
+                    return Err(format!(
+                        "{b} has manually bound members. Resolve them before replacing its logic."
+                    ));
+                }
+                group.expanded = false;
+                group.paths = Some(mapped);
+            } else if let Ok(id) = block(p, b) {
+                if p.definitions[&p.instances[&id].definition].kind != Kind::Module {
+                    return Err(format!("Select the corresponding block change for {b}."));
+                }
+                p.logic_blocks.remove(&id);
+            }
+        }
+        Object::GroupName(key) => {
+            let token = token(key).ok_or("Missing group identity")?;
+            let group = p
+                .groups
+                .values_mut()
+                .find(|g| g.siw_id.as_deref() == Some(token))
+                .ok_or("Missing signal group")?;
+            if let Some(Value::GroupName(name)) = &c.rtl {
+                group.name.clone_from(name);
+            }
+        }
+        Object::Bundle(b, n) => {
+            if let Some(Value::Bundle(a, name)) = &c.rtl {
+                let from = block(p, a)?;
+                let to = pin(p, b, n)?;
+                let token = token(name);
+                let mut found = p
+                    .groups
+                    .iter()
+                    .filter(|(_, g)| {
+                        token.map_or_else(|| g.name == *name, |t| g.siw_id.as_deref() == Some(t))
+                            && g.blocks.contains(&from)
+                            && g.blocks.contains(&to.instance)
+                    })
+                    .map(|(&id, _)| id);
+                let first = found.next();
+                if found.next().is_some() {
+                    return Err(format!("Ambiguous signal group {name}"));
+                }
+                let group = if let Some(id) = first {
+                    id
+                } else {
+                    let label = if let Some(t) = token {
+                        &s.groups
+                            .values()
+                            .find(|g| g.siw_id.as_deref() == Some(t))
+                            .ok_or("Missing RTL group")?
+                            .name
+                    } else {
+                        name
+                    };
+                    if p.groups.values().any(|g| {
+                        g.name == *label
+                            && g.blocks.contains(&from)
+                            && g.blocks.contains(&to.instance)
+                    }) {
+                        return Err(format!(
+                            "Signal group {label} already has a different identity"
+                        ));
+                    }
+                    let id = p.create_group(from, to.instance)?;
+                    let group = p.groups.get_mut(&id).unwrap();
+                    group.name.clone_from(label);
+                    group.siw_id = token.map(str::to_owned);
+                    id
+                };
+                let w = p
+                    .connections
+                    .iter_mut()
+                    .find(|w| w.to == to && w.from.instance == from)
+                    .ok_or("Select the corresponding wire change first")?;
+                w.group = Some(group);
+            } else if let Ok(to) = pin(p, b, n) {
+                if let Some(w) = p.connections.iter_mut().find(|w| w.to == to) {
+                    w.group = None;
+                }
+            }
+        }
         Object::Module => unreachable!(),
     }
     Ok(())
@@ -476,12 +837,36 @@ pub fn prepare(
     selected: &[&Change],
     keep: bool,
 ) -> Result<Plan, String> {
-    let before = facts(original);
-    let incoming = facts(rtl);
+    let before = facts(original, rtl);
+    let incoming = facts(rtl, rtl);
     let mut next = original.clone();
+    if !keep {
+        Identities::for_sheet(original, rtl).adopt(&mut next);
+        for (key, p) in &mut next.modules {
+            if let Some(s) = rtl.modules.get(key) {
+                Identities::for_sheet(p, s).adopt(p);
+            }
+        }
+    }
     for c in selected {
         if c.ambiguous {
             return Err("Ambiguous names require manual matching".into());
+        }
+        if !keep {
+            if let Some(sheet) = sheet(original, &c.key.0) {
+                match (&c.key.1, &c.rtl) {
+                    (Object::Block(key), Some(Value::Block(_, name, ..)))
+                        if token(key).is_some() && c.local.is_none() =>
+                    {
+                        if sheet.instances.values().any(|i| i.name == *name) {
+                            return Err(format!(
+                                "Logic Block {name} already has a different identity"
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         if before.get(&c.key).map(|x| &x.0) != c.local.as_ref()
             || incoming.get(&c.key).map(|x| &x.0) != c.rtl.as_ref()
@@ -497,7 +882,9 @@ pub fn prepare(
             (Object::Block(_), _) => 2,
             (Object::Port(_, _), _) => 3,
             (Object::Driver(_, _), true) => 4,
-            (Object::Module, false) => 5,
+            (Object::Logic(_), _) => 5,
+            (Object::Bundle(..) | Object::GroupName(_), _) => 6,
+            (Object::Module, false) => 7,
         });
         for c in ordered {
             apply_one(&mut next, rtl, c)?;
@@ -539,8 +926,14 @@ pub fn prepare(
             }
         }
     }
+    if !keep {
+        next.trim_logic_paths();
+        for sheet in next.modules.values_mut() {
+            sheet.trim_logic_paths();
+        }
+    }
     next.validate()?;
-    let after = facts(&next);
+    let after = facts(&next, rtl);
     let baseline = next.rtl_review.entry(source.to_owned()).or_default();
     for (k, (v, id)) in &after {
         if incoming.get(k).is_some_and(|x| x.0 == *v) && *v != Value::Ambiguous {

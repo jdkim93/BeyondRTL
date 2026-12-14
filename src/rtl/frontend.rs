@@ -101,12 +101,18 @@ fn declarations(bytes: &[u8]) -> Vec<String> {
 
 impl TopImport {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let file = super::defines::default_file(path, None);
+        Self::configured(path, super::defines::Settings::load(file.as_deref(), &[])?)
+    }
+    pub fn configured(path: &Path, settings: super::defines::Settings) -> Result<Self, String> {
         let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
         let path = absolute.as_path();
         let root = path.parent().ok_or("Missing RTL folder")?.to_path_buf();
         let work = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut files = Vec::new();
+        super::progress::stage("Scanning RTL folder")?;
         collect(&root, &mut files)?;
+        super::progress::stage(format!("Reading top file · {} files found", files.len()))?;
         let mut entry = Self {
             slang: super::slang::Slang::installed(),
             top: path.to_owned(),
@@ -116,8 +122,11 @@ impl TopImport {
             choices: Vec::new(),
         };
         if let Some(engine) = &entry.slang {
-            entry.choices = engine.open(&entry.work, path, &entry.files)?;
+            entry.choices = engine.open(&entry.work, path, &entry.files, &settings)?;
             return Ok(entry);
+        }
+        if !settings.defines.is_empty() || !settings.includes.is_empty() {
+            return Err("RTL defines and include directories require the Slang runtime.".into());
         }
         let command = entry.read_command(path)?;
         let netlist = entry.run(&format!("{command}write_json design.json\n"))?;
@@ -157,7 +166,9 @@ impl TopImport {
     fn read_command(&self, path: &Path) -> Result<String, String> {
         let name = self.stage(path)?;
         let mode = if extension(path) == "sv" { "-sv" } else { "" };
-        Ok(format!("read_verilog -defer {mode} -Iinc \"{name}\"\n"))
+        Ok(format!(
+            "read_verilog -nosynthesis -defer {mode} -Iinc \"{name}\"\n"
+        ))
     }
     fn run(&self, script: &str) -> Result<Netlist, String> {
         loop {
@@ -223,6 +234,24 @@ impl TopImport {
                 .map_err(|e| e.to_string())?;
         }
     }
+    pub fn design(self, name: &str) -> Result<(crate::model::Project, Vec<String>), String> {
+        let netlist = self.compile(name)?;
+        let mut messages = netlist.warnings.clone();
+        let project = netlist.outline(name, &mut messages)?;
+        for sheet in std::iter::once(&project).chain(project.modules.values()) {
+            for inst in sheet.instances.values() {
+                for q in &sheet.definitions[&inst.definition].ports {
+                    if let Some(reason) = q.rtl_gap.as_ref().filter(|_| !q.output) {
+                        messages.push(format!(
+                            "{}.{}.{} · {reason} (no driver)",
+                            sheet.name, inst.name, q.name
+                        ));
+                    }
+                }
+            }
+        }
+        Ok((project, messages))
+    }
     pub fn compile(self, name: &str) -> Result<Netlist, String> {
         if !self.choices.iter().any(|n| n == name)
             || !name
@@ -231,6 +260,9 @@ impl TopImport {
         {
             return Err(format!("Unsupported top module name: {name}"));
         }
+        super::progress::stage(format!(
+            "Resolving {name} · Slang hierarchy and dependencies"
+        ))?;
         if let Some(engine) = &self.slang {
             return engine.compile(&self.work, name);
         }
@@ -239,7 +271,7 @@ impl TopImport {
         let mut index: BTreeMap<String, BTreeSet<PathBuf>> = BTreeMap::new();
         let mut indexed = false;
         loop {
-            let script = format!("{reads}hierarchy -check -top {name}\nproc\ndelete t:$print\nmemory\nopt\ncheck -assert\nwrite_json design.json\n");
+            let script = format!("{reads}hierarchy -check -top {name}\nproc\ndelete t:$print\nmemory\nopt\ntee -o checks.log check\nwrite_json design.json\n");
             let err = match self.run(&script) {
                 Ok(mut n) => {
                     n.warnings.insert(

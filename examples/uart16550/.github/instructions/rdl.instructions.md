@@ -10,6 +10,6 @@ addrmap fctrl {
     } ctrl @ 0x0;
 };
 ```
-This example defines fctrl.ctrl.enable at bit 0; choose names and values from the actual design. Use File → Import SystemRDL on the top-level file, review changes, then apply and save. Preserve stable source paths and field names where the design permits. Use the imported catalog IDs for regs./fields. note references.
+This example defines fctrl.ctrl.enable at bit 0; choose names and values from the actual design. When synchronization is requested, File → Import SystemRDL reads the top-level file. Use the imported catalog IDs for regs./fields. note references.
 
 For document-generation properties, defaults and worked examples, follow [Golden SystemRDL authoring rules](rdl-golden.instructions.md).

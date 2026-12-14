@@ -1,6 +1,6 @@
 # SiliconWorks 사용 가이드
 
-[사용 장면과 다운로드](../README.md) · [프로그램 설계 초안](PROGRAM.md)
+[사용 장면과 다운로드](../README.md) · [실습 가이드](WORKFLOWS.md) · [프로그램 구조](PROGRAM.md) · [RTL 분석](RTL_ENGINE.md)
 
 ## 시작
 
@@ -24,7 +24,7 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 
 ## Copilot 및 읽기 전용 CLI
 
-프로젝트 루트를 VS Code에서 열면 `.github/copilot-instructions.md`가 설계 탐색의 시작점이 된다. `.github/instructions/`에는 설계 JSON, RTL, SystemRDL용 경로별 지침이 있다. 새 프로젝트 생성·Save As·기존 프로젝트 열기에서 누락된 파일만 추가한다. 사용자 RTL 규칙은 `rtl.instructions.md`에 작성한다.
+프로젝트 루트를 VS Code에서 열면 `.github/copilot-instructions.md`가 설계 탐색의 시작점이 된다. `.github/instructions/`에는 설계 JSON, RTL, SystemRDL용 경로별 지침이 있다. 새 프로젝트 생성, Save As, 기존 프로젝트 열기에서 SiW는 `.github/copilot-instructions.md`와 `.github/instructions/` 아래의 `design-data.instructions.md`, `rtl.instructions.md`, `rdl.instructions.md`, `rdl-golden.instructions.md`, `siliconworks-cli.instructions.md`를 내장본으로 갱신한다. **이 여섯 파일에 직접 적은 사용자 규칙은 덮어쓰므로 기존 프로젝트를 열기 전에 별도 파일로 옮긴다.** 예를 들어 RTL 규칙은 `.github/instructions/rtl-coding-style.instructions.md`에 두고 앞부분에 `applyTo: 'rtl/**'`를 지정한다. 나머지 파일은 유지된다. RTL과 JSON은 독립적으로 편집할 수 있고 필요할 때만 동기화한다.
 
 PowerShell에서 아래의 실행 파일 경로를 실제 위치로 바꾼다. 인자에는 프로젝트 폴더를 지정하고, 출력의 경로 또는 ID 키를 다음 조회에 사용한다. 모든 조회는 디스크에 저장된 설계에서 실행된다.
 
@@ -38,6 +38,24 @@ $sw = 'C:/tools/SiliconWorks.exe'
 & $sw trace . 'FROM_PORT' 'TO_PORT' | Out-String
 ```
 
+### RTL 및 RDL 비교와 설계 탐색
+
+```powershell
+& $sw diff . --rtl rtl/uart_top.v --top uart_top | Out-String
+& $sw diff . --rtl rtl/uart_top.v --scope 'uart_top/regs' --details --limit 20 | Out-String
+& $sw diff . --rdl rdl/uart16550.rdl --details | Out-String
+& $sw analyze rtl/uart_top.v --output analysis.json | Out-String
+& $sw inspect analysis.json | Out-String
+& $sw diff . --analysis analysis.json --details --limit 20 | Out-String
+& $sw search . fifo --type note | Out-String
+& $sw registers . lcr | Out-String
+& $sw issues . | Out-String
+```
+
+`diff`는 GUI의 가져오기 검토 기준으로 저장된 구조를 비교한다. `--scope`에 인스턴스 경로를 넣으면 해당 모듈 정의의 차이를 확인할 수 있다. `--details`로 변경 위치와 양쪽 값을 조회한다. 같은 영구 ID의 이름 변경은 `renamed`로 표시한다. 이전 검토 기록이 없으면 변경 주체를 확정할 수 없다. 구형 프로젝트와 최신 분석의 표현 차이도 집계된다. 구조가 같아도 RTL 연산의 기능적 동등성은 별도 검증이 필요하다.
+
+`analyze`는 지정한 새 파일에만 분석본을 저장한다. 기존 파일을 덮어쓰지 않는다. 반복 비교에는 `diff --analysis`를 사용한다. 이때 분석 이후 RTL 변경, 컴파일 경고, 기존 검토 이력은 반영되지 않는다. 분석본 경로를 프로젝트 인자로 사용하면 원본 RTL 없이 조회할 수 있다. `references`는 노트와 HSR에 명시된 대상의 키를 받는다. 직접 배선은 `connections --driver` 또는 `--load`로, 영향 범위는 `trace --summary`로 확인한다. `--limit`과 `--offset`은 각 목록에 독립적으로 적용된다. [CLI 명령과 출력 해석](../src/project_guides/siliconworks-cli.instructions.md)을 참고한다.
+
 **File → Validate Design…**은 저장 전 편집을 포함해 설계를 검사한다. CLI의 `validate`는 프로젝트 폴더 또는 임의의 설계 JSON 파일을 읽고, 오류를 `errors`, 미연결 포트나 빈 Logic Block을 `incomplete`에 기록한다. 구조 오류나 읽기 실패는 종료 코드 1, 정상 설계와 미완성 항목만 있는 설계는 0을 반환한다.
 
 외부 파일은 약 1초 간격으로 확인한다. 연속 두 번 같은 내용이 관측되고 유효한 설계 변경이 있으면 로컬 편집이 없을 때 자동 반영한다. 공백·들여쓰기만 바뀌면 도면을 유지한다. JSON 작성이 끝나지 않았거나 검증에 실패하면 마지막 정상 도면을 유지한다. 양쪽에 변경이 있으면 **Save local copy…**로 로컬 작업을 다른 프로젝트에 보관하거나 **Reload disk version**으로 외부 버전을 채택한다. 일반 저장은 처음 읽은 디스크 버전과 일치할 때만 진행한다.
@@ -46,7 +64,9 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 도면에서 포트를 우클릭해 **Trace from this port** 또는 **Trace to this port**를 선택한다. Trace 탭에서 전체 인스턴스 경로와 포트 이름으로 검색할 수도 있다. From만 지정하면 도달 가능한 포트 목록이 나타난다. To부터 지정하면 From을 고를 때까지 기다린다. 두 포트를 지정하면 둘 사이의 경로가 표시된다. **Export .txt**로 현재 조회의 전체 포트와 경로를 저장한다.
 
-계층 박스에서 블록 본체를 한 번 클릭하면 모든 포트의 이웃이 펼쳐진다. 포트에 붙은 짧은 선을 더블클릭하면 해당 쪽만 펼쳐진다. 안쪽 선은 내부 로직, 바깥쪽 선은 외부 연결을 보여준다. 청록색은 추적 경로, 회색은 추가로 펼친 이웃, 주황색 점선은 내부 미완성으로 포함한 출력이다. 입력에서 출발한 가지 하나라도 내부에서 끊기면 그 입력이 해당 블록의 모든 출력에 영향을 줄 수 있다고 본다.
+포트 이름, 포트 점 또는 짧은 선을 한 번 클릭하면 선택한 포트에 테두리가 생긴다. **Driver** (`D`)는 이 포트로 신호를 보내는 쪽을, **Load** (`L`)는 이 포트에서 신호를 받는 쪽을 한 단계 펼친다. 해당 방향에 연결이 없으면 버튼이 비활성화된다. **Reset expansion**으로 추가한 이웃과 포트 선택을 초기화한다.
+
+계층 박스에서 블록 본체를 한 번 클릭하면 모든 포트의 이웃이 펼쳐진다. 포트에 붙은 짧은 선을 더블클릭하면 해당 쪽만 펼쳐진다. 안쪽 선은 내부 로직, 바깥쪽 선은 외부 연결을 보여준다. 청록색은 추적 경로, 회색은 추가로 펼친 이웃, 점선은 보수적으로 추정한 영향이다. 미사용 입력이나 내부에서 끊긴 가지는 그 지점에서 끝나고, 다른 가지의 실제 연결은 유지된다. 입출력만 있는 빈 Module과 Logic Block에도 같은 규칙을 적용한다. 정의를 찾지 못한 셀 등 Black Box는 입력이 모든 출력에 영향을 줄 수 있다고 본다.
 
 `3`을 누르고 도면을 클릭하면 그 자리에 빈 Logic Block이 생긴다. **Place → Group existing logic…**에서는 같은 도면의 Combi·Sequential 로직을 골라 묶는다. 외부로 이어지는 기존 배선에는 경계 포트가 생긴다. 처음부터 설계할 때는 Properties에서 포트와 노트를 작성하고, **Edit members**로 내부 로직을 지정한 뒤 **Internal port bindings**에서 각 경계 포트와 내부 포트를 연결한다. 하이라키뷰와 도면에는 그룹 이름 앞에 `$`가 표시된다. Properties에서는 이름만 입력한다. 그룹을 더블클릭하면 같은 도면에서 경계 안에 멤버와 배선이 펼쳐진다. 하이라키뷰의 Logic 및 FF 필터로 멤버 표시를 조절한다.
 
@@ -81,7 +101,66 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 ## Verilog 가져오기
 
-**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택한다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Slang 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
+실수 모델을 포함한 회로에서는 Import 경고에 표시된 인스턴스와 출력을 먼저 확인한다. **Analog conservative**는 해당 영역의 입력 중 실제보다 많은 신호가 Trace에 포함될 수 있다는 뜻이다. **Analog blackbox**는 내부 동작을 해석할 수 없어 경계의 모든 입력을 영향 후보로 연결했다는 뜻이다. 저장 후에도 해당 블록을 선택하면 **Properties**에서 처리 유형을 볼 수 있다. 경계가 불명확하면 Import가 멈추므로 오류가 지목한 신호의 선언과 구동원을 확인한다. [혼합 회로 지원 범위](RTL_ENGINE.md)에 구체적인 예제가 있다.
+
+RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `realtime`이 표시된다. 신호 전체를 연결하며 비트 범위는 선택할 수 없다. 실수와 디지털 신호 사이에는 변환을 수행하는 로직이 필요하다. 여러 프로세스가 한 실수 변수를 갱신하면 Trace에 초기값, 이벤트와 데이터 입력이 함께 나올 수 있다.
+
+**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택하고 전처리 설정을 확인한 뒤 **Import**를 누른다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Slang 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
+
+#### Import 결과 확인
+
+**File → Import RTL…**에서 Top 파일을 선택하면 **Importing RTL**에 현재 단계와 경과 시간이 표시된다. **Cancel**을 누르면 완료된 결과가 뒤늦게 도착해도 현재 프로젝트에 반영하지 않는다. 오류와 경고는 **RTL import diagnostics**에서 확인한다.
+
+- **열린 입력과 미구동 신호**는 연결되지 않은 상태로 남는다. **File → Validate Design…**에서 항목을 누르면 해당 블록으로 이동한다. 예를 들어 `y = a & enable`에서 enable의 공급원이 없어도 a에서 y까지 추적할 수 있다. enable 쪽 선을 더블클릭하면 추가로 펼칠 공급원이 없다.
+- **부분 Import**에서 포트 선언을 신뢰할 수 있는 자식의 본문에 구문 오류나 미선언 식별자 오류가 있으면 해당 인스턴스만 블랙박스로 표시한다. Top 또는 경계를 복원할 수 없는 오류는 수정한 후 다시 가져온다.
+- **Trace**에서 점선은 보수적으로 추정한 영향을 나타낸다. 포트 이름에 마우스를 올려 입력 역할과 관계별 근거를 확인한다. 상류에 불확실한 경로가 하나라도 있으면 확정된 경로와 별도로 해당 포트에 안내가 뜬다. 새로 내보낸 Review Copy에도 이 안내가 남는다.
+- **범위 선택**은 RTL의 비트 번호를 사용한다. 예를 들어 [4:7]의 하위 두 비트를 선택할 때 MSB에는 6, LSB에는 7을 넣는다.
+- **View → Show optimized-out RTL**은 이름으로 확인한 최적화 제거 항목의 표시를 전환한다. Hierarchy에서는 기존 FF 및 Combi 필터도 적용된다. 리뷰 표시에는 연결 포트가 없으며 Trace에서 제외된다. 제거된 FF에만 쓰인 입력과 처음부터 사용처가 없는 입력 모두 후속 경로가 없으면 추적이 끝난다. 최적화된 JSON만 열면 비교할 원본이 없으므로 이 기능을 사용하려면 RTL을 가져온다.
+- **고정 전원**은 단독 구동이 확인되면 상수로 연결된다. 중복 구동이나 해석할 수 없는 강도·지연이 있으면 오류를 확인한다.
+
+#### RTL에서 가져온 Logic Block
+
+설계 의도는 `project.json`과 기능 노트를 기준으로 한다. 명세가 달라지면 JSON을 먼저 변경하고 구현 상세는 필요할 때 동기화한다.
+
+새 Logic Block과 Signal Group에는 이름과 독립적인 `siw_id`가 생성된다. 실제 프로젝트의 값을 다음 예제의 ID 자리에 넣는다.
+
+```systemverilog
+(* siw_group="ctrl", siw_group_id="g_ctrl_01" *) wire enable;
+(* siw_block="decode", siw_block_id="b_decode_01" *) assign enable = valid & ready;
+```
+
+한 시트에서 같은 종류의 객체마다 서로 다른 ID를 사용한다. 같은 객체에 속하는 구문은 같은 ID를 공유한다. 이름을 바꿀 때는 ID만 유지하면 된다. 재Import에서 이름 차이는 같은 객체의 변경으로 표시된다. **Keep project**는 현재 프로젝트 이름을 유지한다. ID가 없는 RTL은 기존 이름 기준으로 비교한다. 기존 프로젝트에 ID가 없으면 이름과 그룹의 양쪽 블록이 일치할 때 처음으로 ID를 연결할 수 있다. 일반 모듈, 포트, 개별 배선은 이 규칙의 대상에서 제외된다.
+
+`(* siw_block="decode" *)`를 같은 기능의 assign 또는 always 구문 앞에 반복해서 붙이면 해당 구문과 대응되는 로직을 `$decode`로 표시한다. 속성이 없는 조합·순차 로직은 내부에서 직접 연결된 것끼리 묶는다. 같은 클럭이나 모듈 출력을 받는 것만으로 두 블록을 합치지 않는다. 실제 하위 모듈과 Black Box는 독립적으로 표시한다.
+
+`(* siw_group="ctrl" *)`을 각 포트나 신호 선언 앞에 붙이면 블록 쌍별로 신호를 묶는다. 부모에서 특정 연결만 다르게 지정하려면 `u_ctrl((* siw_group="cmd" *) .valid(req), ...)`처럼 작성한다. 서로 충돌하는 지정은 경고를 확인한다.
+
+- 가져온 블록을 선택하면 Properties에 저장된 비트 범위 매핑 수가 표시된다. 내부 게이트 목록은 저장하지 않는다. 수동으로 구성한 블록에서는 기존 멤버 편집 기능을 계속 사용할 수 있다.
+- Trace의 입력과 출력 관계는 프로젝트에 저장된다. 포트 도움말과 텍스트 보고서에서 조합 경로인지, 처음 만나는 순차 소자의 데이터·클럭·리셋·제어 입력을 경유하는지 확인할 수 있다.
+- 재Import 시 같은 시트의 같은 블록 이름을 기준으로 비교한다. 비교 화면에서 `logic paths`와 `signal group` 변경을 검토한다. 자동 생성된 번호는 구조 변경에 따라 달라질 수 있으므로 노트를 유지할 중요한 블록은 명시적인 이름을 권장한다.
+- RTL을 가져올 때 활성화된 `siw_block`의 경계와 포트는 최적화 전에 정한다. 예를 들어 같은 주소를 비교하는 두 블록은 각각 주소 입력을 받는다. 출력이 상수로 고정되면 입력 배선이 보여도 Trace는 해당 출력까지 이어지지 않는다. 기존 파일은 열 때 자동으로 변환하지 않는다.
+
+<a id="rtl-defines"></a>
+#### RTL 전처리 설정
+
+기본적으로 SiW는 `SYNTHESIS`를 정의하지 않는다. 이전 버전과 같은 합성 분기를 원하면 프로젝트의 `siliconworks/defines.f`에 첫 줄을 추가한다. 나머지 줄은 필요한 경우에만 사용한다.
+
+```text
++define+SYNTHESIS
++define+CHIP_REV=2
++incdir+../rtl/include
+```
+
+- 새 프로젝트에는 주석 예시가 담긴 파일을 만든다. 기존 파일은 덮어쓰지 않는다. 빈 파일과 파일이 없는 경우에는 실행 인자만 적용한다.
+- UTF-8 파일에 한 줄에 한 옵션씩 적는다. `//` 또는 `#`으로 시작하는 설명 줄은 무시한다. 상대 경로는 설정 파일이 있는 폴더 기준이다. `+incdir+`는 헤더 검색 경로를 추가한다.
+- **Browse**로 이번 Import에 쓸 파일을 고른다. **Project default**는 기본 파일로 돌아가고 **No file**은 파일 설정만 제외한다. 편집한 내용은 **Reload**로 다시 읽는다. 설정 파일과 추가 헤더 경로는 Slang 설치가 필요하다.
+- 값 없는 매크로는 1이다. 같은 이름이 여러 번 나오면 마지막 정의가 우선한다. 실행 인자는 파일보다 우선하며 파일을 변경하지 않는다. `SYNTHESIS=0`도 정의된 상태이므로 미정의 분기를 선택하려면 그 항목을 삭제한다.
+
+```powershell
+.\SiliconWorks.exe --open-project .\fctrl --define SYNTHESIS --define CHIP_REV=3
+```
+
+설정은 다음 RTL Import에 사용한다. 저장된 프로젝트의 Trace는 설정을 바꿔도 이전 설계를 유지한다. 다른 분기를 반영하려면 다시 가져와 검토하고 저장한다.
 
 **Compare with original project**를 열면 현재 설계와 처음 가져온 RTL 구조를 비교한다. 항목을 선택하고 **Preview RTL changes**에서 추가·삭제·폭 축소·배선 교체의 영향과 관련 노트를 확인한 후 **Apply**한다. 새 블록과 그 배선은 함께 선택할 수 있다. **Keep project**는 현재 설계를 유지한 결정을 기록한다. **Decide later**는 검토 기준을 변경하지 않는다. 이름만으로 대응이 모호한 항목은 직접 확인한다.
 
@@ -132,7 +211,7 @@ SiliconWorks는 앱 버전을 `MAJOR.MINOR.PATCH`로 표기한다. 호환성은 
 
 일반판은 OpenGL을 사용한다. GPU 없는 Windows 클라우드 PC에서는 릴리스의 **SiliconWorks-Windows-x64-Software.zip**을 풀어 `SiliconWorks.exe`를 실행한다. 이 버전은 Windows의 Direct3D 12 WARP 소프트웨어 어댑터가 필요하다. 두 버전은 같은 편집기와 프로젝트 형식을 사용한다.
 
-두 배포 ZIP을 함께 만들려면 Windows에서 `./scripts/package-windows.ps1`을 실행한다. 결과는 `dist/`에 저장된다. 소프트웨어판만 개발용으로 실행하려면 `cargo run --locked --no-default-features --features software`를 사용한다.
+두 배포 ZIP을 함께 만들려면 Windows에서 Git으로 복제한 소스 루트에서 `./scripts/package-windows.ps1`을 실행한다. 기본 타깃은 x86_64-pc-windows-msvc다. GNU 도구 체인에서는 `./scripts/package-windows.ps1 -Target x86_64-pc-windows-gnu`를 사용한다. 결과는 `dist/`에 저장된다. 소프트웨어판만 개발용으로 실행하려면 `cargo run --locked --no-default-features --features software`를 사용한다.
 
 Windows용 Rust 1.89 이상과 해당 Rust 타깃에 맞는 Windows 링커가 필요하다.
 

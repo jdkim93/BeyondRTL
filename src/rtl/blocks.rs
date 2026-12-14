@@ -1,5 +1,5 @@
 //! Map module boundaries, cells and literals to view blocks.
-use super::{Bit, Interface, Module, Netlist};
+use super::{Bit, Module, Netlist};
 use crate::model::Kind;
 use std::collections::BTreeMap;
 pub(super) struct Pin {
@@ -23,24 +23,27 @@ fn direction(s: &str) -> Result<bool, String> {
         _ => Err(format!("Unsupported port direction: {s}")),
     }
 }
-fn ordinary_range(p: &Interface) -> Result<(), String> {
-    if p.offset != 0 || p.upto != 0 {
-        return Err("Non-zero-based or ascending port range is unsupported".into());
-    }
-    Ok(())
-}
 impl Netlist {
     fn classify(&self, ty: &str) -> Result<Kind, String> {
         let hierarchical = self.modules.contains_key(ty);
         let seq = matches!(ty, "$mem_v2" | "$sr")
             || ty.starts_with('$') && (ty.contains("dff") || ty.contains("latch"));
+        if ty.starts_with("SIW_analog_state_")
+            && self
+                .modules
+                .get(ty)
+                .is_some_and(|m| m.attributes.contains_key("blackbox"))
+        {
+            return Ok(Kind::Sequential);
+        }
         Ok(if hierarchical {
             Kind::Module
         } else if seq {
             Kind::Sequential
         } else if matches!(
             ty,
-            "$mux"
+            "$buf"
+                | "$mux"
                 | "$pmux"
                 | "$bmux"
                 | "$demux"
@@ -93,7 +96,6 @@ impl Netlist {
         for (dir, name, column) in [("input", "$inputs", 0), ("output", "$outputs", 3)] {
             let mut pins = vec![];
             for (n, p) in &m.ports {
-                ordinary_range(p)?;
                 direction(&p.direction)?;
                 if p.direction == dir {
                     pins.push(Pin {
@@ -122,21 +124,16 @@ impl Netlist {
                 if bits.is_empty() && c.ty == "$mem_v2" {
                     continue;
                 }
-                if bits.is_empty()
-                    && self
+                if bits.is_empty() {
+                    if self
                         .modules
                         .get(&c.ty)
-                        .is_some_and(|m| m.attributes.contains_key("blackbox"))
-                {
+                        .and_then(|m| m.ports.get(n))
+                        .is_none()
+                    {
+                        return Err(format!("Unknown open port {name}.{n}"));
+                    }
                     continue;
-                }
-                if bits.is_empty() {
-                    return Err(format!(
-                        "Open port {name}.{n}: explicit open ports are unsupported"
-                    ));
-                }
-                if let Some(port) = self.modules.get(&c.ty).and_then(|m| m.ports.get(n)) {
-                    ordinary_range(port)?;
                 }
                 let output = direction(
                     c.port_directions
@@ -148,6 +145,17 @@ impl Netlist {
                     output,
                     bits: bits.clone(),
                 });
+            }
+            if let Some(child) = self.modules.get(&c.ty) {
+                for (n, decl) in &child.ports {
+                    if c.connections.get(n).is_none_or(Vec::is_empty) {
+                        pins.push(Pin {
+                            name: n.clone(),
+                            output: direction(&decl.direction)?,
+                            bits: vec![Bit::Open; decl.bits.len()],
+                        });
+                    }
+                }
             }
             let sequence = counts.entry(&c.ty).or_insert(0);
             *sequence += 1;

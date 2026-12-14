@@ -16,7 +16,8 @@ impl Editor {
         let error = w.error.clone();
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         let root = self.root();
-        let busy = self.search.open || self.has_changes()
+        let busy = self.search.open
+            || self.has_changes()
             || self.note_pick.is_some()
             || self.logic_dialog.open
             || root.review_source.is_some()
@@ -145,10 +146,16 @@ mod tests {
         base.modules.insert("logic".into(), Project::example());
         project_files::create(root.path(), &base).unwrap();
         let rules = root.path().join(".github/instructions/rtl.instructions.md");
-        fs::write(&rules, "my RTL rules").unwrap();
+        fs::write(&rules, "old managed rules").unwrap();
+        let custom = rules.with_file_name("local.instructions.md");
+        fs::write(&custom, "my RTL rules").unwrap();
         let mut editor = Editor::with_project(Project::empty());
         editor.open_disk(root.path().into()).unwrap();
-        assert_eq!(fs::read_to_string(rules).unwrap(), "my RTL rules");
+        assert_eq!(
+            fs::read_to_string(rules).unwrap(),
+            include_str!("../project_guides/rtl.instructions.md")
+        );
+        assert_eq!(fs::read_to_string(custom).unwrap(), "my RTL rules");
         editor.enter_module(owner, None);
         let path = root.path().join("siliconworks/project.json");
         let ctx = Context::default();

@@ -11,6 +11,7 @@ mod logic;
 mod note_pick;
 mod note_view;
 mod projects;
+mod rtl_options;
 mod registers;
 mod search;
 mod shortcuts;
@@ -148,8 +149,11 @@ pub struct Editor {
     import_review: import_review::State,
     inbox_open: bool,
     review_source: Option<Box<Editor>>,
-    import_job: Option<std::thread::JoinHandle<Result<RtlImportStep, String>>>,
+    import_job: Option<crate::rtl::progress::Job<RtlImportStep>>,
+    import_messages: Vec<String>,
     rtl_top: Option<crate::rtl::TopImport>,
+    pub(crate) launch_defines: Vec<String>,
+    rtl_options: Option<rtl_options::Dialog>,
     properties_manual: bool,
     grid: bool,
     grid_pattern: Grid,
@@ -183,9 +187,8 @@ enum RtlImportStep {
 }
 impl RtlImportStep {
     fn compile(input: crate::rtl::TopImport, name: String) -> Result<Self, String> {
-        let netlist = input.compile(&name)?;
-        let project = netlist.project(&name)?;
-        Ok(Self::Ready(Box::new(project), name, netlist.warnings))
+        let (project, messages) = input.design(&name)?;
+        Ok(Self::Ready(Box::new(project), name, messages))
     }
 }
 impl Editor {
@@ -268,7 +271,10 @@ impl Editor {
             inbox_open: false,
             review_source: None,
             import_job: None,
+            import_messages:vec![],
             rtl_top: None,
+            launch_defines: Vec::new(),
+            rtl_options: None,
             properties_manual: false,
             grid: true,
             grid_pattern: Grid::Dots,
@@ -322,6 +328,7 @@ impl Editor {
             self.properties_manual,
             self.grid,
             self.grid_pattern,
+            std::mem::take(&mut self.launch_defines),
         );
         *self = Self::with_project(p);
         (
@@ -330,6 +337,7 @@ impl Editor {
             self.properties_manual,
             self.grid,
             self.grid_pattern,
+            self.launch_defines,
         ) = preferences;
         self.directory = dir;
         self.navigation = Some(Navigate::Fit);
@@ -346,9 +354,13 @@ impl Editor {
     }
     fn import_top(&mut self, input: crate::rtl::TopImport, name: String) {
         self.message = format!("Resolving RTL dependencies for {name}…");
-        self.import_job = Some(std::thread::spawn(move || RtlImportStep::compile(input, name)));
+        self.import_job = Some(crate::rtl::progress::Job::spawn(move || RtlImportStep::compile(input, name)));
     }
     fn import_dialog(&mut self, ctx: &Context) {
+        if self.rtl_options.is_some() {
+            self.show_rtl_options(ctx);
+            return;
+        }
         if let Some(input) = &self.rtl_top {
             let mut open = true;
             let mut choice = None;
@@ -383,8 +395,10 @@ impl Editor {
                 });
             });
         if let Some(key) = choice {
-            match netlist.project(&key) {
+            let mut warnings = netlist.warnings.clone();
+            match netlist.outline(&key, &mut warnings) {
                 Ok(project) => {
+                    self.import_messages = warnings;
                     let path = self.import_review.pending_source.take().unwrap_or_default();
                     if self.begin_review(project) {
                         self.import_review.source = serde_json::to_string(&(path, key)).unwrap();
@@ -469,6 +483,7 @@ impl Editor {
                         {
                             self.properties_manual = true;
                         }
+                        ui.checkbox(&mut self.tree.show_removed,"Show optimized-out RTL");
                         ui.menu_button("Workspace theme", |ui| {
                             for (theme, name) in [
                                 (CanvasTheme::Porcelain, "Porcelain · Light"),
@@ -774,7 +789,14 @@ impl Editor {
                 for &i in self.index.receivers(source) {
                     let w = &self.project.connections[i];
                     if ui
-                        .link(format!("{}  [{}:0]", self.end_label(w.to), w.width - 1))
+                        .link(format!(
+                            "{}  {}",
+                            self.end_label(w.to),
+                            self.project.port(w.to).and_then(|p| p.real_type).map_or_else(
+                                || format!("[{}:0]", w.width - 1),
+                                |t| t.label().to_owned()
+                            )
+                        ))
                         .clicked()
                     {
                         self.navigation = Some(Navigate::Instance(w.to.instance));
@@ -784,8 +806,8 @@ impl Editor {
                             if let Some((msb, lsb)) = source_range_menu(
                                 ui,
                                 w,
-                                self.project.port(w.from).unwrap().width,
-                                self.project.port(w.to).unwrap().width,
+                                self.project.port(w.from).unwrap(),
+                                self.project.port(w.to).unwrap(),
                             ) {
                                 range_edit = Some((w.to, msb, lsb));
                             }
@@ -1030,7 +1052,10 @@ impl Editor {
                     instance,
                     port: p.id,
                 };
-                if p.output == source.output || p.width != source.width {
+                if p.output == source.output
+                    || p.width != source.width
+                    || p.real_type.is_some() != source.real_type.is_some()
+                {
                     continue;
                 }
                 let input = if p.output { start } else { end };
@@ -1309,7 +1334,7 @@ impl Editor {
                 self.world_pin(src),
                 self.world_pin(dst),
                 Line::Signal(w.from),
-                (w.source_lsb > 0).then(|| w.range_label()),
+                (w.source_lsb > 0).then(|| self.project.port(w.from).unwrap().slice(w.source_lsb,w.width)),
                 marked,
                 (src.instance, dst.instance),
             );
@@ -1441,6 +1466,7 @@ impl Editor {
                 continue;
             }
             let def = &self.project.definitions[&inst.definition];
+            if !self.tree.show_removed && def.removed(){continue;}
             let r = self.screen_block(id, origin);
             let top = r.min;
             let expanded = self
@@ -1486,7 +1512,7 @@ impl Editor {
                     self.message = "Choose the second block".into();
                 }
             }
-            if !picking && over_canvas && response.clicked() && self.tool == Tool::Port {
+            if !def.removed() && !picking && over_canvas && response.clicked() && self.tool == Tool::Port {
                 add = Some((
                     id,
                     response.interact_pointer_pos().unwrap().x >= r.center().x,
@@ -1507,6 +1533,14 @@ impl Editor {
             }
             let selected = self.selected == Some(id);
             let counts = self.project.logic_blocks.get(&id).map(|g| {
+                if let Some(paths) = &g.paths {
+                    let seq = paths.iter().any(|p| p.stage != crate::logic_block::Stage::Combi);
+                    return if seq {
+                        "LOGIC BLOCK  ·  Sequential".to_owned()
+                    } else {
+                        "LOGIC BLOCK  ·  RTL".to_owned()
+                    };
+                }
                 let ff = g
                     .members
                     .iter()
@@ -1545,6 +1579,7 @@ impl Editor {
                 } else {
                     match self.tool {
                         Tool::Select => CursorIcon::Grab,
+                        Tool::Port if def.removed()=>CursorIcon::NotAllowed,
                         Tool::Port => {
                             hover::port(&painter, r, mouse, self.zoom, def, &colors);
                             CursorIcon::Crosshair
@@ -1596,11 +1631,14 @@ impl Editor {
                 if snapped == Some(e) {
                     painter.circle_stroke(pos, radius + 3., Stroke::new(1.5, colors.combi.0));
                 }
-                let name = if p.width > 1 && !p.name.ends_with(']') {
-                    format!("{} [{}:0]", p.name, p.width - 1)
+                let name = if let Some(t) = p.real_type {
+                    format!("{} · {}", p.name, t.label())
+                } else if p.width > 1 && !p.name.ends_with(']') {
+                    format!("{} {}",p.name,p.slice(0,p.width))
                 } else {
                     p.name.clone()
                 };
+                let name=if let Some(gap)=p.rtl_gap.as_ref().filter(|_|!p.output && !self.project.connections.iter().any(|w|w.to.instance==id && w.to.port==p.id)){format!("{name} · ⚠ {gap}")}else{name};
                 if self.zoom >= 0.55 || traced {
                     let (x, align, clip) = if p.output {
                         (
@@ -1976,36 +2014,46 @@ fn workspace_tab(ui: &mut Ui, label: &str, selected: bool) -> Response {
 fn source_range_menu(
     ui: &mut Ui,
     wire: &crate::model::Wire,
-    source_width: u16,
-    sink_width: u16,
+    source: &crate::model::Port,
+    sink: &crate::model::Port,
 ) -> Option<(u16, u16)> {
     let mut result = None;
-    let key = ui.make_persistent_id(("source_range", wire.source_lsb, wire.width));
-    let response = ui.menu_button(format!("Source {}", wire.range_label()), |ui| {
-        let mut bits = ui
-            .data(|d| d.get_temp::<(u16, u16)>(key))
-            .unwrap_or((wire.source_lsb + (wire.width - 1), wire.source_lsb));
-        ui.horizontal(|ui| {
-            ui.label("MSB");
-            ui.add(DragValue::new(&mut bits.0).range(0..=source_width - 1));
-            ui.label("LSB");
-            ui.add(DragValue::new(&mut bits.1).range(0..=source_width - 1));
-        });
-        ui.data_mut(|d| d.insert_temp(key, bits));
-        let width = bits.0.checked_sub(bits.1).map(|n| n + 1);
-        let valid = width.is_some_and(|n| n <= sink_width);
-        if valid {
-            ui.label(format!("Input [{}:0]", width.unwrap() - 1));
-        } else {
-            ui.weak(format!("Use MSB ≥ LSB and at most {sink_width} bits."));
-        }
-        if ui.add_enabled(valid, Button::new("Apply")).clicked() {
-            result = Some(bits);
-            ui.close_menu();
-        }
-    });
+    let [l, r] = source.bounds();
+    let step = if l < r { -1 } else { 1 };
+    let key = ui.make_persistent_id(("source_range", l, r, wire.source_lsb, wire.width));
+    let response = ui.menu_button(
+        format!("Source {}", source.slice(wire.source_lsb, wire.width)),
+        |ui| {
+            let mut bits = ui.data(|d| d.get_temp::<(i64, i64)>(key)).unwrap_or((
+                r + step * i64::from(wire.source_lsb + (wire.width - 1)),
+                r + step * i64::from(wire.source_lsb),
+            ));
+            ui.horizontal(|ui| {
+                ui.label("MSB");
+                ui.add(DragValue::new(&mut bits.0).range(l.min(r)..=l.max(r)));
+                ui.label("LSB");
+                ui.add(DragValue::new(&mut bits.1).range(l.min(r)..=l.max(r)));
+            });
+            ui.data_mut(|d| d.insert_temp(key, bits));
+            let bits = (((bits.0 - r) * step) as u16, ((bits.1 - r) * step) as u16);
+            let width = bits.0.checked_sub(bits.1).and_then(|n| n.checked_add(1));
+            let sink_width = sink.width;
+            let valid = width.is_some_and(|n| n <= sink_width);
+            if valid {
+                ui.label(format!("Input {}", sink.slice(0, width.unwrap())));
+            } else {
+                ui.weak(format!(
+                    "Follow [{l}:{r}] and use at most {sink_width} bits."
+                ));
+            }
+            if ui.add_enabled(valid, Button::new("Apply")).clicked() {
+                result = Some(bits);
+                ui.close_menu();
+            }
+        },
+    );
     if response.inner.is_none() || result.is_some() {
-        ui.data_mut(|d| d.remove::<(u16, u16)>(key));
+        ui.data_mut(|d| d.remove::<(i64, i64)>(key));
     }
     result
 }
@@ -2079,15 +2127,50 @@ impl eframe::App for Editor {
                     if self.begin_review(*project) {
                         self.import_review.source = serde_json::to_string(&(path, name)).unwrap();
                         if !warnings.is_empty() {
-                            self.message = format!("RTL warnings: {}", warnings.join(" · "));
+                            self.message = format!("RTL import · {} warnings", warnings.len());
+                            self.import_messages = warnings;
                         }
                     }
                 }
-                Ok(Err(e)) => self.message = e,
+                Ok(Err(e)) => {
+                    if e != "RTL import cancelled" {
+                        self.import_messages = vec![format!("Error · {e}")];
+                    }
+                    self.message = e;
+                }
                 Err(_) => self.message = "Import worker stopped".into(),
             }
-        } else if self.root().import_job.is_some() {
+        } else if let Some(job) = &self.root().import_job {
+            Window::new("Importing RTL")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(job.status());
+                    });
+                    if ui.button("Cancel").clicked() {
+                        job.cancel();
+                    }
+                });
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        if !self.import_messages.is_empty() {
+            let mut open = true;
+            Window::new("RTL import diagnostics")
+                .open(&mut open)
+                .default_width(520.)
+                .show(ctx, |ui| {
+                    ScrollArea::vertical().max_height(400.).show(ui, |ui| {
+                        for m in &self.import_messages {
+                            ui.label(m);
+                            ui.separator();
+                        }
+                    });
+                });
+            if !open {
+                self.import_messages.clear();
+            }
         }
         self.import_dialog(ctx);
         TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -2106,7 +2189,7 @@ impl eframe::App for Editor {
                 } else if !self.message.is_empty() {
                     ui.label(&self.message);
                 } else if self.trace_view.open {
-                    ui.label("Click a block to expand its neighbors · Double-click a port stub for one side");
+                    ui.label("Select a port · D Driver · L Load · Double-click a stub to expand one side");
                 } else if self.registers.open {
                     ui.label("Register map");
                 } else {

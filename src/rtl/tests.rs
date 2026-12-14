@@ -3,8 +3,109 @@ use crate::model::{End, Kind};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+#[test]
+fn original_indices() {
+    let n:Netlist=serde_json::from_str(r#"{"modules":{"top":{"cells":{},"ports":{"a":{"direction":"input","offset":4,"upto":1,"bits":[2,3,4,5]},"y":{"direction":"output","offset":8,"bits":[2,3,4,5]}}}}}"#).unwrap();
+    let p = n.project("top").unwrap();
+    let p: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    let w = &p.connections[0];
+    assert_eq!(p.port(w.from).unwrap().slice(0, 2), "[6:7]");
+    assert_eq!(p.port(w.to).unwrap().slice(0, 2), "[9:8]");
+    let mut legacy = p.port(w.from).unwrap().clone();
+    legacy.rtl_range = None;
+    legacy.rtl_span = Some(("a".into(), 4));
+    assert_eq!(legacy.slice(0, 2), "[5:4]");
+}
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/axis_uart")
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn project_defines_select_same_branch_during_discovery_compile_and_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let rtl = root.join("rtl/src");
+    let inc = root.join("rtl/common headers");
+    let cfg = root.join("siliconworks/defines.f");
+    std::fs::create_dir_all(&rtl).unwrap();
+    std::fs::create_dir_all(&inc).unwrap();
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let top = rtl.join("entry.sv");
+    std::fs::write(
+        &top,
+        r#"
+`ifdef SYNTHESIS
+    `include "model.svh"
+    module synth(input logic a,b,output wire y);
+        assign y = (`REV == 2) ? b : `DEFAULT_INPUT;
+    endmodule
+`else
+    module behavior(input logic a,b,output wire y);
+        assign y = a;
+    endmodule
+`endif"#,
+    )
+    .unwrap();
+    std::fs::write(inc.join("model.svh"), "`define DEFAULT_INPUT a\n").unwrap();
+    let check = |entry: TopImport, name: &str, expected: &str| {
+        assert_eq!(entry.choices, [name]);
+        let n = entry.compile(name).unwrap();
+        let p = n.project(name).unwrap();
+        let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+        let g = crate::trace::Graph::build(&p);
+        let pin = |name: &str| g.pins.iter().position(|p| p.name == name).unwrap();
+        for input in ["a", "b"] {
+            assert_eq!(
+                g.query(pin(input), None).pins.contains(&pin("y")),
+                input == expected
+            );
+        }
+    };
+    check(TopImport::open(&top).unwrap(), "behavior", "a");
+    std::fs::write(
+        &cfg,
+        "+define+SYNTHESIS\n+define+REV=1\n+incdir+../rtl/common headers\n",
+    )
+    .unwrap();
+    let entry = TopImport::open(&top).unwrap();
+    let settings = defines::Settings::load(Some(&cfg), &["REV=2".into()]).unwrap();
+    std::fs::write(&cfg, "// cleared\n").unwrap();
+    check(entry, "synth", "a");
+    check(TopImport::configured(&top, settings).unwrap(), "synth", "b");
+    check(TopImport::open(&top).unwrap(), "behavior", "a");
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn mixed_timescale_package_and_explicit_units() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().join("top.sv");
+    std::fs::write(
+        dir.path().join("cfg.sv"),
+        "package cfg; parameter real GAIN=2.0; endpackage",
+    )
+    .unwrap();
+    std::fs::write(
+        &top,
+        r#"
+`timescale 10ns/1ps
+module top(input logic a,en,output reg y);
+    timeunit 1fs; timeprecision 1fs;
+    import cfg::*;
+    real td;
+    assign td = en ? GAIN : 1.0;
+    always @(a) y <= #(td) a;
+endmodule"#,
+    )
+    .unwrap();
+    let n = TopImport::open(&top).unwrap().compile("top").unwrap();
+    let p = n.project("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |name: &str| g.pins.iter().position(|p| p.name == name).unwrap();
+    for input in ["a", "en"] {
+        assert!(g.query(pin(input), None).pins.contains(&pin("y")));
+    }
 }
 
 fn signal(project: &Project, end: End) -> (&str, &str, usize) {
@@ -278,6 +379,11 @@ fn missing_cell_keeps_positional_holes_and_warns() {
     assert!(net.warnings.iter().any(|w| w.contains("unknown")));
     let p = net.project("top").unwrap();
     assert!(p.modules.is_empty());
+    assert!(!p
+        .definitions
+        .values()
+        .flat_map(|d| &d.ports)
+        .any(|q| q.name == "p1"));
     assert_eq!(p.connections.len(), 2);
     assert!(p
         .definitions
@@ -342,7 +448,8 @@ endmodule"#,
     .unwrap();
     let net = TopImport::open(&file).unwrap().compile("mixed").unwrap();
     assert!(net.warnings.iter().any(|w| w.contains("Real-valued")));
-    let p = net.project("mixed").unwrap();
+    check_mixed(&net.project("mixed").unwrap());
+    let p = net.outline("mixed", &mut vec![]).unwrap();
     check_mixed(&p);
     let saved = tempfile::tempdir().unwrap();
     p.save(saved.path()).unwrap();
@@ -405,9 +512,35 @@ fn ff_data_keeps_lanes_but_enable_clock_reset_fan_out() {
         let pin = |s: &str| g.pins.iter().position(|p| p.name == s).unwrap();
         !g.query(pin(from), Some(pin(to))).pins.is_empty()
     };
+    let compact = n.outline("top", &mut vec![]).unwrap();
+    let compact = Project::decode(&serde_json::to_vec(&compact).unwrap()).unwrap();
+    let cg = crate::trace::Graph::build(&compact);
+    assert_eq!(
+        cg.stages
+            .values()
+            .map(|s| s.label())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["FF clock", "FF data", "FF reset", "FF enable"])
+    );
     for a in ["lo", "hi", "clk", "rst", "en"] {
+        for y in ["y0", "y1"] {
+            assert_eq!(path(&compact, a, y), path(&p, a, y));
+        }
         assert_eq!(path(&p, a, "y0"), a != "hi", "{a}");
         assert_eq!(path(&p, a, "y1"), a != "lo", "{a}");
+    }
+    let graph = crate::trace::Graph::build(&p);
+    for (name, role) in [
+        ("D", "data"),
+        ("CLK", "clock"),
+        ("ARST", "reset"),
+        ("EN", "enable"),
+    ] {
+        let n = graph.pins.iter().position(|pin| pin.name == name).unwrap();
+        assert_eq!(graph.input_roles.get(&n), Some(&role));
+        assert!(graph.down[n]
+            .iter()
+            .all(|&i| graph.edges[i].kind.evidence() == "confirmed"));
     }
     let ff = p
         .definitions
@@ -420,6 +553,15 @@ fn ff_data_keeps_lanes_but_enable_clock_reset_fan_out() {
         .unwrap()
         .rtl_span = None;
     assert!(path(&p, "lo", "y1"));
+    let widened = crate::trace::Graph::build(&p);
+    assert!(widened
+        .edges
+        .iter()
+        .any(|e| widened.pins[e.a].name == "D" && e.kind.evidence() == "conservative"));
+    assert!(widened
+        .uncertain_fanin
+        .iter()
+        .any(|&n| widened.pins[n].name == "y1"));
     p.connections.retain(|w| {
         w.from.port
             != p.definitions
@@ -578,23 +720,144 @@ fn incomplete_black_box_evidence_and_driver_conflicts_stop_before_synthesis() {
 #[test]
 #[ignore = "requires pyslang and Yosys read_slang"]
 fn mixed_regression_through_import_and_trace() {
+    check_mixed_cases(include_str!("../../tests/fixtures/slang/mixed.json"));
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn opaque_leaf_does_not_absorb_parent_logic() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("source.sv");
+    std::fs::write(
+        &file,
+        r#"
+module sensor(input a, b, output y);
+  real v;
+  task sample(input logic x); v = x ? 2.5 : 0.0; endtask
+  always_comb sample(a);
+  assign y = v > 1.0;
+endmodule
+module top(input a, b, clk, enable, outside, output logic q, output direct);
+  wire pre = a & enable;
+  wire value;
+  sensor u_sensor(pre,b,value);
+  always_ff @(posedge clk) q <= value;
+  assign direct = ~outside;
+endmodule
+"#,
+    )
+    .unwrap();
+    let net = TopImport::open(&file).unwrap().compile("top").unwrap();
+    assert!(net
+        .warnings
+        .iter()
+        .any(|w| w.contains("Analog blackbox top.u_sensor.y")));
+    let p = net.project("top").unwrap();
+    assert_eq!(p.modules.len(), 1);
+    let saved = tempfile::tempdir().unwrap();
+    p.save(saved.path()).unwrap();
+    drop((p, net));
+    dir.close().unwrap();
+    let p = Project::load(saved.path()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| {
+        *g.interface_pins
+            .iter()
+            .find(|&&i| g.pins[i].name == s)
+            .unwrap()
+    };
+    for name in ["a", "enable", "b", "clk", "outside"] {
+        let result = g.query(pin(name), None);
+        assert_eq!(result.pins.contains(&pin("q")), name != "outside", "{name}");
+        assert_eq!(
+            result.pins.contains(&pin("direct")),
+            name == "outside",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn mixed_real_hierarchy() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("source.sv");
+    std::fs::write(&file, "module top(input real voltage,input shortreal offset,input realtime ref_time,input logic en,output real out,output logic flag);
+        real link; child u(voltage,offset,link); assign out=link; assign flag=(out>ref_time)&&en; endmodule
+        module child(input real v,input shortreal a,output real x); assign x=v+a; endmodule").unwrap();
+    let bytes = {
+        let n = TopImport::open(&file).unwrap().compile("top").unwrap();
+        serde_json::to_vec(&n.project("top").unwrap()).unwrap()
+    };
+    drop(dir);
+    let mut p = Project::decode(&bytes).unwrap();
+    for (name, label) in [
+        ("voltage", "real"),
+        ("offset", "shortreal"),
+        ("ref_time", "realtime"),
+        ("x", "real"),
+        ("out", "real"),
+    ] {
+        let port = p
+            .definitions
+            .values()
+            .flat_map(|d| &d.ports)
+            .find(|q| q.name == name)
+            .unwrap();
+        assert_eq!(port.width, 1);
+        assert_eq!(port.type_label(), label);
+    }
+    let to = p
+        .connections
+        .iter()
+        .find(|w| p.port(w.from).unwrap().real_type.is_some())
+        .unwrap()
+        .to;
+    assert!(p.set_source_range(to, 0, 0).is_err());
+    let g = crate::trace::Graph::build(&p);
+    let pin = |name: &str| {
+        g.interface_pins
+            .iter()
+            .copied()
+            .find(|&i| g.pins[i].block.len() == 1 && g.pins[i].name == name)
+            .unwrap()
+    };
+    for name in ["voltage", "offset", "ref_time", "en"] {
+        let reached = g.query(pin(name), None);
+        assert!(reached.pins.contains(&pin("flag")), "{name}");
+        assert_eq!(
+            reached.pins.contains(&pin("out")),
+            matches!(name, "voltage" | "offset"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn mixed_extended_boundaries() {
+    check_mixed_cases(include_str!(
+        "../../tests/fixtures/slang/mixed_extended.json"
+    ));
+}
+
+fn check_mixed_cases(data: &str) {
     #[derive(Deserialize)]
     struct Case {
         name: String,
         src: String,
         expected: BTreeSet<String>,
         review: Option<String>,
+        #[serde(default)]
+        level: String,
     }
-    let cases: Vec<Case> =
-        serde_json::from_str(include_str!("../../tests/fixtures/slang/mixed.json")).unwrap();
+    let cases: Vec<Case> = serde_json::from_str(data).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("source.sv");
     let mut failures = Vec::new();
     for c in cases {
         std::fs::write(&file, c.src).unwrap();
-        let result = TopImport::open(&file)
-            .and_then(|top| top.compile("top"))
-            .and_then(|n| n.project("top"));
+        let result = TopImport::open(&file).and_then(|top| top.compile("top"));
         if let Some(reason) = c.review {
             if !result.err().is_some_and(|e| e.contains(&reason)) {
                 failures.push(format!("{}: expected review for {reason}", c.name));
@@ -603,8 +866,60 @@ fn mixed_regression_through_import_and_trace() {
         }
         match result {
             Err(e) => failures.push(format!("{}: {e}", c.name)),
-            Ok(p) => {
+            Ok(n) => {
+                if matches!(c.level.as_str(), "blackbox" | "conservative") {
+                    let warning = format!("Analog {} top.y", c.level);
+                    assert!(
+                        n.warnings.iter().any(|w| w.contains(&warning)),
+                        "{}: {:?}",
+                        c.name,
+                        n.warnings
+                    );
+                }
+                let p = n.project("top").unwrap();
+                let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+                if matches!(
+                    c.name.as_str(),
+                    "delay_variable" | "delay_clock" | "delay_wire"
+                ) {
+                    let g = crate::trace::Graph::build(&p);
+                    let start = g.pins.iter().position(|pin| pin.name == "en").unwrap();
+                    assert!(
+                        g.query(start, None)
+                            .pins
+                            .iter()
+                            .any(|&i| g.pins[i].name.starts_with("timing")),
+                        "{}",
+                        c.name
+                    );
+                }
+                if !c.level.is_empty() {
+                    let prefix = format!("SIW_analog_{}_", c.level);
+                    assert!(
+                        p.definitions.values().any(|d| d
+                            .rtl_type
+                            .as_deref()
+                            .is_some_and(|t| t.starts_with(&prefix))
+                            && (c.level != "state" || d.kind == Kind::Sequential)),
+                        "{}",
+                        c.name
+                    );
+                }
                 let graph = crate::trace::Graph::build(&p);
+                if c.name == "opaque" {
+                    let pin = |s: &str| graph.pins.iter().position(|p| p.name == s).unwrap();
+                    for (source, hit) in [
+                        ("offset[0]", true),
+                        ("offset[7:1]", false),
+                        ("code", false),
+                        ("limit", false),
+                    ] {
+                        assert_eq!(
+                            graph.query(pin(source), None).pins.contains(&pin("other")),
+                            hit
+                        );
+                    }
+                }
                 let target = graph.pins.iter().position(|p| p.name == "y").unwrap();
                 let actual: BTreeSet<_> = graph
                     .interface_pins
@@ -615,6 +930,25 @@ fn mixed_regression_through_import_and_trace() {
                             .then(|| port.name.clone())
                     })
                     .collect();
+                let outline = n.outline("top", &mut vec![]).unwrap();
+                let offline = Project::decode(&serde_json::to_vec(&outline).unwrap()).unwrap();
+                let graph = crate::trace::Graph::build(&offline);
+                let target = graph
+                    .interface_pins
+                    .iter()
+                    .copied()
+                    .find(|&i| !graph.pins[i].output && graph.pins[i].name == "y")
+                    .unwrap();
+                let compact: BTreeSet<_> = graph
+                    .interface_pins
+                    .iter()
+                    .filter_map(|&i| {
+                        let q = &graph.pins[i];
+                        (q.output && !graph.query(i, Some(target)).pins.is_empty())
+                            .then(|| q.name.clone())
+                    })
+                    .collect();
+                assert_eq!(compact, actual, "contracted {}", c.name);
                 if actual != c.expected {
                     failures.push(format!(
                         "{}: {:?} expected {:?}",
@@ -764,4 +1098,1086 @@ fn bit_mapping_matrix() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn gaps_no_phantom_edges() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(&f,"module child(input clk,test_mode,output error);assign error=test_mode;endmodule
+ module top(input a,clk,output y,output bad);wire enable;assign y=a&enable;child u(.clk(clk),.test_mode(),.error());endmodule").unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = n.project("top").unwrap();
+    let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+    let gaps: Vec<_> = p
+        .definitions
+        .values()
+        .flat_map(|d| &d.ports)
+        .filter_map(|q| q.rtl_gap.as_deref())
+        .collect();
+    assert!(
+        gaps.contains(&"enable")
+            && gaps.contains(&"bad")
+            && gaps.iter().filter(|s| **s == "Open").count() == 2,
+        "{gaps:?}"
+    );
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.pins.iter().position(|p| p.name == s).unwrap();
+    assert!(g.query(pin("a"), None).pins.contains(&pin("y")));
+    assert!(g.uncertain_fanin.contains(&pin("y")));
+    assert_eq!(g.neighbors(pin("B"), false).count(), 0);
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn fixed_supplies() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    let source="module top(input a,output [1:0] y); supply0 GND; supply1 VDD; assign y={VDD,GND}; endmodule";
+    std::fs::write(&f, source).unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = n.project("top").unwrap();
+    assert_eq!(p.connections.len(), 2);
+    for w in &p.connections {
+        assert_eq!(
+            p.port(w.from).unwrap().name,
+            format!("1'b{}", p.port(w.to).unwrap().rtl_span.as_ref().unwrap().1)
+        );
+    }
+    std::fs::write(&f, source.replace("endmodule", "assign GND=a; endmodule")).unwrap();
+    assert!(TopImport::open(&f)
+        .unwrap()
+        .compile("top")
+        .err()
+        .unwrap()
+        .contains("Conflicting supply"));
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn damaged_child_is_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    let bad = dir.path().join("bad.sv");
+    std::fs::write(
+        &f,
+        "module top(input a,output y,z);bad u(a,y); assign z=~a; endmodule",
+    )
+    .unwrap();
+    std::fs::write(&bad, "module bad(input a,output y); assign y=; endmodule").unwrap();
+    std::fs::write(dir.path().join("unused.sv"), "module unused(!!").unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    assert!(n.warnings.iter().any(|w| w.contains("bad.sv:1")));
+    assert!(n.warnings.iter().any(|w| w.contains("unused.sv:1")));
+    let p = n.project("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert!(g
+        .edges
+        .iter()
+        .any(|e| e.kind == crate::trace::Relation::BlackBox));
+    assert!(g
+        .edges
+        .iter()
+        .any(|e| e.kind == crate::trace::Relation::Logic));
+    assert!(TopImport::open(&bad)
+        .and_then(|i| i.compile("bad"))
+        .is_err());
+    std::fs::write(
+        &bad,
+        "module bad(a,y); input a; output y; assign y=; endmodule",
+    )
+    .unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    assert!(n.warnings.iter().any(|s| s.contains("Black box bad")));
+    std::fs::write(&bad, "module bad(input a, output [ y);assign y=a;endmodule").unwrap();
+    assert!(TopImport::open(&f).unwrap().compile("top").is_err());
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn optimized_review_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(&f,"module top(input a,b,clk,output y);logic debug_reg; wire probe=a&b; always_ff @(posedge clk) debug_reg<=b;assign y=a;endmodule").unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = n.project("top").unwrap();
+    drop(dir);
+    let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    for (name, kind) in [("debug_reg", Kind::Sequential), ("probe", Kind::Combi)] {
+        let (&id, i) = p.instances.iter().find(|(_, i)| i.name == name).unwrap();
+        let d = &p.definitions[&i.definition];
+        assert!(d.removed() && d.kind == kind);
+        assert!(!g.names.contains_key(&vec![id]));
+    }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn background_ranges_and_partial_bus() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module child #(parameter W=4)(input [4:W+3] d,output [W-1:0] q);assign q=d;endmodule
+ module top(input [4:7] a,input [15:8] b,output [3:0] x,output [7:0] y,output [1:0] broken);
+ child u(a,x); child #(.W(8)) v(b,y); assign broken[0]=a[4]; endmodule",
+    )
+    .unwrap();
+    let job = progress::Job::spawn(move || TopImport::open(&f)?.compile("top")?.project("top"));
+    let p = job.join().unwrap().unwrap();
+    drop(dir);
+    let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+    let report = crate::diagnostics::design(&p);
+    assert!(report
+        .incomplete
+        .iter()
+        .any(|i| i.code == "undriven" && i.message.contains("broken[1]")));
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.pins.iter().position(|p| p.name == s).unwrap();
+    assert_eq!(g.pins[pin("b")].rtl_range, Some([15, 8]));
+    for (from, to, other) in [("a[4]", "x", "y"), ("b", "y", "x")] {
+        let r = g.query(pin(from), None);
+        assert!(r.pins.contains(&pin(to)) && !r.pins.contains(&pin(other)));
+    }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn confirmed_path_and_uncertain_fanin_coexist_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(&f, "module top(input a,b,output y);wire tmp; unknown u(.x(b),.z(tmp)); assign y=a & tmp;endmodule").unwrap();
+    let p = TopImport::open(&f)
+        .unwrap()
+        .compile("top")
+        .unwrap()
+        .project("top")
+        .unwrap();
+    drop(dir);
+    let p = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.pins.iter().position(|p| p.name == s).unwrap();
+    let y = pin("y");
+    let known = g.query(pin("a"), Some(y));
+    assert!(!known.edges.is_empty());
+    assert!(known
+        .edges
+        .iter()
+        .all(|&e| g.edges[e].kind.evidence() == "confirmed"));
+    let possible = g.query(pin("b"), Some(y));
+    assert!(possible
+        .edges
+        .iter()
+        .any(|&e| g.edges[e].kind.evidence() == "black_box"));
+    assert!(g.uncertain_fanin.contains(&y));
+    assert!(!g.uncertain_fanin.contains(&pin("a")));
+}
+
+#[test]
+fn partial_retention_compares_names_and_ranges_not_local_net_ids() {
+    let snapshot = |q: &str, bits: &str| -> Netlist {
+        let data = r#"{"modules":{"top":{"ports":{},"cells":{"r":{"type":"$dff",
+           "port_directions":{"Q":"output"},"connections":{"Q":Q_BITS}}},
+           "netnames":{"state":{"offset":4,"upto":1,"bits":NET_BITS}}}}}"#;
+        serde_json::from_str(&data.replace("Q_BITS", q).replace("NET_BITS", bits)).unwrap()
+    };
+    let mut after = snapshot("[24,25]", "[24,25,26,27]");
+    retention::compare(&mut after, snapshot("[4,5,6,7]", "[4,5,6,7]"));
+    let p = after.project("top").unwrap();
+    assert!(p
+        .instances
+        .values()
+        .any(|i| i.name == "state[4:5]" && p.definitions[&i.definition].removed()));
+}
+
+#[test]
+#[ignore = "optional fresh OpenC906 RTL via SIW_C906_RTL"]
+fn c906_original_rtl() {
+    let Some(path) = std::env::var_os("SIW_C906_RTL") else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    let input = TopImport::open(Path::new(&path)).unwrap();
+    println!("Discovery {:?}", start.elapsed());
+    let n = input.compile("openC906").unwrap();
+    println!(
+        "Synthesis {:?}, {} warnings: {:?}",
+        start.elapsed(),
+        n.warnings.len(),
+        n.warnings.iter().take(5).collect::<Vec<_>>()
+    );
+    let p = n.project("openC906").unwrap();
+    let sheets = std::iter::once(&p).chain(p.modules.values());
+    let mut removed = 0;
+    let mut pruned = 0;
+    for s in sheets {
+        removed += s
+            .instances
+            .values()
+            .filter(|i| s.definitions[&i.definition].removed())
+            .count();
+        pruned += s
+            .definitions
+            .values()
+            .flat_map(|d| &d.ports)
+            .filter(|q| q.rtl_pruned)
+            .count();
+    }
+    println!(
+        "Projected {:?}, {} sheets, {removed} review markers, {pruned} pruned input fragments",
+        start.elapsed(),
+        p.modules.len() + 1
+    );
+    assert_eq!(p.modules.len(), 2024);
+    let sinks: usize = std::iter::once(("openC906", &p))
+        .chain(p.modules.iter().map(|(k, v)| (k.as_str(), v)))
+        .map(|(k, m)| verify_module(&n, k, m))
+        .sum();
+    println!("Verified {sinks} scalar sinks {:?}", start.elapsed());
+    assert!(sinks > 1_000_000);
+
+    let dir = tempfile::tempdir().unwrap();
+    // Avoid one filesystem write per JSON token in this large test fixture.
+    let json = dir.path().join("project.json");
+    std::fs::write(&json, serde_json::to_vec(&p).unwrap()).unwrap();
+    drop(p);
+    let p = Project::load(dir.path()).unwrap();
+    println!("Reloaded project {:?}", start.elapsed());
+    let graph = crate::trace::Graph::build(&p);
+    println!(
+        "Graph {} pins {} edges {:?}",
+        graph.pins.len(),
+        graph.edges.len(),
+        start.elapsed()
+    );
+    let pin = |name: &str| {
+        graph
+            .labels
+            .iter()
+            .position(|s| s == name)
+            .unwrap_or_else(|| panic!("Missing {name}"))
+    };
+    let src = pin("openC906/$inputs.pad_biu_arready");
+    let via = pin("openC906/x_aq_biu_top/x_aq_biu_read_channel.pad_biu_arready");
+    let dst = pin("openC906/x_aq_biu_top/x_aq_biu_read_channel.arready");
+    let result = graph.query(src, Some(dst));
+    assert!(result.pins.contains(&via) && result.pins.contains(&dst));
+    // Independent channel input. There is no edge entering this top-level source.
+    assert!(graph
+        .query(src, Some(pin("openC906/$inputs.pad_biu_rvalid")))
+        .pins
+        .is_empty());
+    println!(
+        "Trace {} -> {} via {} pins {:?}",
+        graph.labels[src],
+        graph.labels[dst],
+        result.pins.len(),
+        start.elapsed()
+    );
+    drop((graph, p));
+    check_outline(n);
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn review_preserves_missing_fanin_without_private_names() {
+    for body in [
+    "module top(input a,output y);wire private_enable;assign y=a & private_enable;endmodule",
+    "module top(input a,output y);child u(.a(a),.b(),.y(y));endmodule module child(input a,b,output y);assign y=a&b;endmodule",
+    "module top(input a,output y);wire [1:0] private_enable;assign private_enable[0]=a;assign y=a&private_enable[1];endmodule"
+ ]{
+    let d=tempfile::tempdir().unwrap();
+    let f=d.path().join("top.sv");
+    std::fs::write(&f,body).unwrap();
+    let p=TopImport::open(&f).unwrap().compile("top").unwrap().project("top").unwrap();
+    let review=crate::audit::project(&p).unwrap();
+    let data=serde_json::to_string(&review).unwrap();
+    assert!(!data.contains("private_enable"));
+    let saved=Project::decode(data.as_bytes()).unwrap();
+    for s in [&p,&saved]{
+      let g=crate::trace::Graph::build(s);
+      let pin=|name:&str|g.pins.iter().position(|p|p.block.len()==1 && p.name==name).unwrap();
+      let y=pin("y");
+      let r=g.query(pin("a"),Some(y));
+      assert!(!r.edges.is_empty() && r.edges.iter().all(|&i|!g.edges[i].kind.uncertain()));
+      assert!(g.uncertain_fanin.contains(&y));
+      assert!(!g.uncertain_fanin.contains(&pin("a")));
+    }
+ }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn semantic_child_failure_and_removed_ff() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    let body="module top(input a,b,clk,unused,output y,z);child u(a,b,clk,unused,y);bad v(b,z);endmodule
+ module bad(input a,output y);assign y=a & undeclared;endmodule
+ module child(input a,b,clk,unused,output y);logic debug_reg;always_ff @(posedge clk) debug_reg<=~b;assign y=a;endmodule";
+    std::fs::write(&f, body).unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    assert!(n
+        .warnings
+        .iter()
+        .any(|w| w.contains("Black box bad") && w.contains("UndeclaredIdentifier")));
+    let p = n.project("top").unwrap();
+    for pr in [&p, &crate::audit::project(&p).unwrap()] {
+        let saved = Project::decode(&serde_json::to_vec(pr).unwrap()).unwrap();
+        let g = crate::trace::Graph::build(&saved);
+        let pin = |name: &str| {
+            g.pins
+                .iter()
+                .position(|p| p.block.len() == 1 && p.name == name)
+                .unwrap()
+        };
+        for (a, b, hit) in [
+            ("a", "y", true),
+            ("b", "y", false),
+            ("clk", "y", false),
+            ("unused", "y", false),
+            ("b", "z", true),
+        ] {
+            assert_eq!(
+                g.query(pin(a), Some(pin(b))).pins.contains(&pin(b)),
+                hit,
+                "{a} -> {b}"
+            );
+        }
+    }
+    for broken in ["module top(input a,output y);assign y=a&undeclared;endmodule",
+ "module top(input a,output y);bad u(a,y);endmodule module bad(input [undeclared:0] a,output y);assign y=a;endmodule"]{
+    std::fs::write(&f,broken).unwrap();
+    assert!(TopImport::open(&f).and_then(|i|i.compile("top")).is_err());
+ }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn removed_ff_bus_and_nested_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(&f,"module top(input a,b,spare,clk,output y);wrap w(a,b,spare,clk,y);endmodule
+ module wrap(input a,b,spare,clk,output y);child u(a,{spare,b},clk,y);endmodule
+ module child(input a,input [1:0] d,input clk,output y);logic debug_reg;always_ff @(posedge clk) debug_reg<=d[0];assign y=a;endmodule").unwrap();
+    let p = TopImport::open(&f)
+        .unwrap()
+        .compile("top")
+        .unwrap()
+        .project("top")
+        .unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |name: &str| {
+        g.pins
+            .iter()
+            .position(|p| p.block.len() == 1 && p.name == name)
+            .unwrap()
+    };
+    for (input, hit) in [("a", true), ("spare", false), ("b", false), ("clk", false)] {
+        assert_eq!(
+            g.query(pin(input), Some(pin("y"))).pins.contains(&pin("y")),
+            hit,
+            "{input}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn empty_rtl_sheet_is_distinct_from_an_explicit_black_box() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input a,output x,y);
+        empty u(a,x); opaque v(a,y); endmodule
+        module empty(input a,output x); endmodule
+        (* blackbox *) module opaque(input a,output x); endmodule",
+    )
+    .unwrap();
+    let p = TopImport::open(&f)
+        .unwrap()
+        .compile("top")
+        .unwrap()
+        .project("top")
+        .unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |port: &str| {
+        g.pins
+            .iter()
+            .position(|p| p.block.len() == 1 && p.name == port)
+            .unwrap()
+    };
+    assert!(g.query(pin("a"), Some(pin("x"))).pins.is_empty());
+    let opaque = g.query(pin("a"), Some(pin("y")));
+    assert!(opaque
+        .edges
+        .iter()
+        .any(|&i| g.edges[i].kind == crate::trace::Relation::BlackBox));
+}
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn attribute_ranges_and_connections() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    std::fs::write(
+        &f,
+        r#"module sub(input a,output y);assign y=a;endmodule
+ module top((* siw_group="ctrl" *) input a, input b, output y,z,q);
+ (* siw_group="lines" *) wire x;
+ (* siw_block="left" *) assign x=a&b; (* siw_block="right" *) assign z=a|b;
+ sub u((* siw_group="local" *) .a(x),.y(y));
+ (* siw_block="" *) assign q=a^b;
+ endmodule"#,
+    )
+    .unwrap();
+    let n = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let tags = &n.tags["top"];
+    assert_eq!(tags.signals["a"], "ctrl");
+    assert_eq!(tags.signals["x"], "lines");
+    assert_eq!(tags.connections["u"]["a"], "local");
+    let tags_by_type: BTreeMap<_, _> = n.modules["top"]
+        .cells
+        .values()
+        .map(|c| {
+            let key = n.title(&c.ty);
+            let owner = n.regions.get(key);
+            let ty = if owner.is_some() {
+                n.modules[&c.ty].cells.values().next().unwrap().ty.as_str()
+            } else {
+                c.ty.as_str()
+            };
+            (ty, owner.map(String::as_str))
+        })
+        .collect();
+    assert_eq!(tags_by_type["$and"], Some("left"));
+    assert_eq!(tags_by_type["$or"], Some("right"));
+    assert_eq!(tags_by_type["$xor"], None);
+    assert!(n
+        .warnings
+        .iter()
+        .any(|w| w.contains("Invalid or duplicate")));
+    let p = n.outline("top", &mut vec![]).unwrap();
+    assert_eq!(p.logic_blocks.len(), 3);
+    let groups = p
+        .groups
+        .values()
+        .map(|g| g.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(groups.iter().filter(|&&v| v == "ctrl").count(), 3);
+    assert!(groups.contains(&"local") && !groups.contains(&"lines"));
+    assert!(p.instances.values().any(|i| i.name == "left"));
+    // Analysis wrappers are private. Compare public endpoints to the untagged design.
+    let raw = std::fs::read_to_string(&f)
+        .unwrap()
+        .replace("siw_block", "foreign_block");
+    std::fs::write(&f, raw).unwrap();
+    let plain = TopImport::open(&f)
+        .unwrap()
+        .compile("top")
+        .unwrap()
+        .project("top")
+        .unwrap();
+    assert_eq!(named_pairs(&p), named_pairs(&plain));
+}
+
+#[test]
+#[ignore = "local OpenC906"]
+fn contracted_c906() {
+    let Some(file) = std::env::var_os("SIW_C906_JSON") else {
+        return;
+    };
+    let n = Netlist::read(Path::new(&file)).unwrap();
+    check_outline(n);
+}
+fn check_outline(n: Netlist) {
+    let now = std::time::Instant::now();
+    let p = n.outline("openC906", &mut vec![]).unwrap();
+    drop(n);
+    let count = std::iter::once(&p)
+        .chain(p.modules.values())
+        .flat_map(|s| s.logic_blocks.values())
+        .map(|b| b.paths.as_ref().unwrap().len())
+        .sum::<usize>();
+    println!("C906 contracted {count} paths {:?}", now.elapsed());
+    let bytes = serde_json::to_vec(&p).unwrap();
+    println!("{} bytes", bytes.len());
+    drop(p);
+    let p = Project::decode(&bytes).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |name: &str| g.labels.iter().position(|s| s == name).unwrap();
+    let from = pin("openC906/$inputs.pad_biu_arready");
+    let to = pin("openC906/x_aq_biu_top/x_aq_biu_read_channel.arready");
+    let r = g.query(from, Some(to));
+    assert!(r.pins.contains(&pin(
+        "openC906/x_aq_biu_top/x_aq_biu_read_channel.pad_biu_arready"
+    )));
+    assert!(g
+        .query(from, Some(pin("openC906/$inputs.pad_biu_rvalid")))
+        .pins
+        .is_empty());
+    println!(
+        "{} pins {} edges {} route {:?}",
+        g.pins.len(),
+        g.edges.len(),
+        r.pins.len(),
+        now.elapsed()
+    );
+}
+
+// Scalar walk stopping at modules and connectors. Includes literal drivers.
+fn boundary_pairs(p: &Project) -> BTreeSet<(End, u16, End, u16, bool)> {
+    let g = crate::trace::Graph::local(p);
+    let mut pairs = BTreeSet::new();
+    let end = |i: usize| End {
+        instance: g.pins[i].block[0],
+        port: g.pins[i].id,
+    };
+    let public = |i| {
+        let id = end(i).instance;
+        p.definitions[&p.instances[&id].definition].kind == Kind::Module
+            || p.instances[&id].name == "$constants"
+    };
+    for (i, q) in g
+        .pins
+        .iter()
+        .enumerate()
+        .filter(|(i, q)| public(*i) && q.output)
+    {
+        for bit in 0..q.width {
+            let mut todo = vec![(i, bit, false)];
+            let mut seen = BTreeSet::new();
+            while let Some((n, j, u)) = todo.pop() {
+                if !seen.insert((n, j, u)) {
+                    continue;
+                }
+                if public(n) && !g.pins[n].output {
+                    pairs.insert((end(i), bit, end(n), j, u));
+                    continue;
+                }
+                for &e in &g.down[n] {
+                    let edge = &g.edges[e];
+                    if let Some(bits) = edge.transfer.destinations(j, false) {
+                        for b in bits {
+                            todo.push((edge.b, b, u || edge.kind.uncertain()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pairs
+}
+#[test]
+fn contracted_uart_equivalence() {
+    let n = Netlist::read(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550/netlist.json"),
+    )
+    .unwrap();
+    let raw = n.project("uart_top").unwrap();
+    let compact = n.outline("uart_top", &mut vec![]).unwrap();
+    let bytes = serde_json::to_vec(&compact).unwrap();
+    println!(
+        "UART bytes {} -> {}",
+        serde_json::to_vec(&raw).unwrap().len(),
+        bytes.len()
+    );
+    let p = Project::decode(&bytes).unwrap();
+    let mut total = 0;
+    for (a, b) in
+        std::iter::once((&raw, &p)).chain(raw.modules.iter().map(|(k, v)| (v, &p.modules[k])))
+    {
+        let pairs = boundary_pairs(a);
+        total += pairs.len();
+        assert_eq!(pairs, boundary_pairs(b), "{}", a.name);
+    }
+    println!("UART {total} bit pairs with evidence");
+    assert!(total > 0);
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn outline_reimport() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("t.sv");
+    let load = |op: &str| {
+        std::fs::write(
+            &file,
+            format!(
+                r#"module top((* siw_group="bus" *) input [3:0] a, input [3:0] b, output [3:0] y);
+            (* siw_block="decode" *) assign y=a {op} b; endmodule"#
+            ),
+        )
+        .unwrap();
+        TopImport::open(&file)
+            .unwrap()
+            .compile("top")
+            .unwrap()
+            .outline("top", &mut vec![])
+            .unwrap()
+    };
+    let incoming = load("&");
+    let mut draft = Project::empty();
+    let id = draft.place_logic_block([51., 68.]);
+    draft.instances.get_mut(&id).unwrap().name = "decode".into();
+    draft
+        .notes
+        .entry(id)
+        .or_default()
+        .functions
+        .push(vec![crate::notes::Part::Text("design intent".into())].into());
+    let merge = |p: &Project, rtl: &Project| {
+        let rows = crate::rtl_changes::compare(p, rtl, "test");
+        assert!(!rows.is_empty());
+        let plan =
+            crate::rtl_changes::prepare(p, rtl, "test", &rows.iter().collect::<Vec<_>>(), false)
+                .unwrap();
+        assert!(crate::rtl_changes::compare(&plan.project, rtl, "test").is_empty());
+        plan.project
+    };
+    let empty = merge(&Project::empty(), &incoming);
+    assert!(empty.logic_blocks.values().any(|g| g.paths.is_some()));
+    let first = merge(&draft, &incoming);
+    assert_eq!(first.groups.len(), 1);
+    let add = load("+");
+    let second = merge(&first, &add);
+    assert_eq!(second.layout[&id], [51., 68.]);
+    assert!(second.notes[&id].functions == draft.notes[&id].functions);
+    assert_ne!(
+        first.logic_blocks[&id].paths,
+        second.logic_blocks[&id].paths
+    );
+    assert!(Project::decode(&serde_json::to_vec(&second).unwrap()).unwrap() == second);
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_boundaries_before_optimization() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    let source = r#"module top(input [7:0] addr, input wr,rd,output w,r);
+(* siw_block="write" *) assign w=(addr==16)&&wr;
+(* siw_block="read" *) assign r=(addr==16)&&rd;endmodule"#;
+    std::fs::write(&f, source).unwrap();
+    let net = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = net.outline("top", &mut vec![]).unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), source);
+    let saved = tempfile::tempdir().unwrap();
+    p.save(saved.path()).unwrap();
+    drop((net, p));
+    d.close().unwrap();
+    let p = Project::load(saved.path()).unwrap();
+    assert!(p.modules.is_empty());
+    assert_eq!(p.logic_blocks.len(), 2);
+    assert_eq!(p.connections.len(), 6);
+    assert!(!serde_json::to_string(&p).unwrap().contains("siw_region_"));
+    for w in &p.connections {
+        let q = p.port(w.to).unwrap();
+        assert_eq!(q.width, if q.name == "addr" { 8 } else { 1 });
+    }
+    let nets: BTreeSet<_> = p
+        .connections
+        .iter()
+        .map(|w| {
+            (
+                p.instances[&w.from.instance].name.as_str(),
+                p.port(w.from).unwrap().name.as_str(),
+                p.instances[&w.to.instance].name.as_str(),
+                p.port(w.to).unwrap().name.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        nets,
+        BTreeSet::from([
+            ("$inputs", "addr", "write", "addr"),
+            ("$inputs", "wr", "write", "wr"),
+            ("$inputs", "addr", "read", "addr"),
+            ("$inputs", "rd", "read", "rd"),
+            ("write", "w", "$outputs", "w"),
+            ("read", "r", "$outputs", "r")
+        ])
+    );
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    for (input, output, hit) in [
+        ("addr", "w", true),
+        ("addr", "r", true),
+        ("rd", "w", false),
+        ("wr", "r", false),
+        ("wr", "w", true),
+        ("rd", "r", true),
+    ] {
+        let from = pin(&format!("top/$inputs.{input}"));
+        let to = pin(&format!("top/$outputs.{output}"));
+        assert_eq!(g.query(from, Some(to)).pins.contains(&to), hit);
+    }
+}
+
+fn named_pairs(p: &Project) -> BTreeSet<(String, u16, String, u16, bool)> {
+    let label = |e: End| {
+        format!(
+            "{}.{}",
+            p.instances[&e.instance].name,
+            p.port(e).unwrap().name
+        )
+    };
+    boundary_pairs(p)
+        .into_iter()
+        .map(|(a, x, b, y, u)| (label(a), x, label(b), y, u))
+        .collect()
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_boundaries_alias_and_constant() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    std::fs::write(
+        &f,
+        r#"module top(input [7:0] data, input en, output [7:0] y, output z);
+wire [7:0] w;
+(* siw_block="pass" *) assign w=data;
+(* siw_block="use_data" *) assign y=en?w:0;
+(* siw_block="masked" *) assign z=en & 1'b0;
+endmodule"#,
+    )
+    .unwrap();
+    let net = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = net.outline("top", &mut vec![]).unwrap();
+    assert_eq!(p.logic_blocks.len(), 3);
+    assert!(p
+        .connections
+        .iter()
+        .any(|w| p.instances[&w.from.instance].name == "pass"
+            && p.instances[&w.to.instance].name == "use_data"
+            && p.port(w.to).unwrap().name == "w"
+            && p.port(w.to).unwrap().width == 8));
+    assert!(p.connections.iter().any(
+        |w| p.instances[&w.to.instance].name == "masked" && p.port(w.to).unwrap().name == "en"
+    ));
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    for (a, b, hit) in [("data", "y", true), ("en", "y", true), ("en", "z", false)] {
+        let to = pin(&format!("top/$outputs.{b}"));
+        assert_eq!(
+            g.query(pin(&format!("top/$inputs.{a}")), Some(to))
+                .pins
+                .contains(&to),
+            hit
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_boundaries_modport_input() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    std::fs::write(
+        &f,
+        r#"interface link; logic a; modport mp(input a);endinterface
+module leaf(link.mp p,output y);
+(* siw_block="decode" *) assign y=~p.a;
+endmodule
+module top(input a,output y);link t();assign t.a=a;leaf u(t,y);endmodule"#,
+    )
+    .unwrap();
+    let net = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = net.outline("top", &mut vec![]).unwrap();
+    assert!(p
+        .modules
+        .values()
+        .any(|m| m.instances.values().any(|i| i.name == "decode")));
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let to = pin("top/$outputs.y");
+    assert!(g.query(pin("top/$inputs.a"), Some(to)).pins.contains(&to));
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_boundaries_distinct_alias_inputs() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    std::fs::write(
+        &f,
+        r#"module top(input a, output y);
+wire left, right;
+assign left=a;
+assign right=a;
+(* siw_block="compare" *) assign y=left & right;
+endmodule"#,
+    )
+    .unwrap();
+    let net = TopImport::open(&f).unwrap().compile("top").unwrap();
+    let p = net.outline("top", &mut vec![]).unwrap();
+    let inputs: BTreeSet<_> = p
+        .connections
+        .iter()
+        .filter(|w| p.instances[&w.to.instance].name == "compare")
+        .map(|w| p.port(w.to).unwrap().name.as_str())
+        .collect();
+    assert_eq!(inputs, BTreeSet::from(["left", "right"]));
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_partial_bus_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    let saved = tempfile::tempdir().unwrap();
+    let source = r#"module top(input a, input [3:0] d, mask, input clk, output [1:0] y, output [7:0] data, output logic [1:0] q);
+assign y[0]=a;
+(* siw_block="decode" *) assign y[1]=~y[0];
+(* siw_block="low" *) assign data[3:0]=d;
+(* siw_block="high" *) assign data[7:4]=data[3:0]&mask;
+assign q[0]=a;
+(* siw_block="counter" *) always_ff @(posedge clk) q[1]<=q[1]^q[0];
+endmodule"#;
+    std::fs::write(&file, source).unwrap();
+    let load = || {
+        TopImport::open(&file)
+            .unwrap()
+            .compile("top")
+            .unwrap()
+            .outline("top", &mut vec![])
+            .unwrap()
+    };
+    let p = load();
+    p.save(saved.path()).unwrap();
+    drop(p);
+    std::fs::write(&file, source.replace("siw_block", "other")).unwrap();
+    let reference = load();
+    dir.close().unwrap();
+    let p = Project::load(saved.path()).unwrap();
+    let inputs = |host: &str| {
+        p.connections
+            .iter()
+            .filter(|w| p.instances[&w.to.instance].name == host)
+            .map(|w| {
+                (
+                    p.instances[&w.from.instance].name.as_str(),
+                    p.port(w.to).unwrap().name.as_str(),
+                    w.width,
+                )
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(inputs("decode"), BTreeSet::from([("$inputs", "y[0]", 1)]));
+    assert_eq!(
+        inputs("high"),
+        BTreeSet::from([("low", "data[3:0]", 4), ("$inputs", "mask", 4)])
+    );
+    assert_eq!(
+        inputs("counter"),
+        BTreeSet::from([("$inputs", "q[0]", 1), ("$inputs", "clk", 1)])
+    );
+    let pairs = named_pairs(&p);
+    assert!(
+        pairs
+            .iter()
+            .any(|(a, _, y, _, _)| a == "$inputs.a" && y == "$outputs.y[1]"),
+        "{pairs:?}"
+    );
+    let counter = p
+        .instances
+        .iter()
+        .find(|(_, i)| i.name == "counter")
+        .unwrap()
+        .0;
+    let paths = p.logic_blocks[counter].paths.as_ref().unwrap();
+    assert!(paths
+        .iter()
+        .any(|path| path.stage == crate::logic_block::Stage::Data));
+    assert!(paths
+        .iter()
+        .any(|path| path.stage == crate::logic_block::Stage::Clock));
+    assert_eq!(pairs, named_pairs(&reference));
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn slang_partial_bus_selects() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    let load = |source: &str| {
+        std::fs::write(&file, source).unwrap();
+        TopImport::open(&file)
+            .unwrap()
+            .compile("top")
+            .and_then(|n| n.outline("top", &mut vec![]))
+    };
+    let source = r#"module top(input [1:0] a, input clk, input idx, output [4:7] asc, output [3:0] gen_bus, output [2:0] split, output logic [2:0] dyn);
+assign asc[6:7]=a;
+(* siw_block="ascending" *) assign asc[4 +: 2]=~asc[7 -: 2];
+assign gen_bus[1:0]=a;
+for(genvar j=0;j<2;j++) begin:g
+ (* siw_block="generated" *) assign gen_bus[j+2]=~gen_bus[j];
+end
+assign split[0]=a[0];
+assign split[2]=a[1];
+(* siw_block="disjoint" *) assign split[1]=split[2]^split[0];
+assign dyn[1:0]=a;
+(* siw_block="indexed" *) always_ff @(posedge clk) dyn[2]<=dyn[idx];
+endmodule"#;
+    let p = load(source).unwrap();
+    let labels = |host: &str| {
+        p.connections
+            .iter()
+            .filter(|w| p.instances[&w.to.instance].name == host)
+            .map(|w| p.port(w.to).unwrap().name.as_str())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(labels("ascending"), BTreeSet::from(["asc[6]", "asc[7]"]));
+    assert_eq!(
+        labels("generated"),
+        BTreeSet::from(["gen_bus[0]", "gen_bus[1]"])
+    );
+    assert_eq!(labels("disjoint"), BTreeSet::from(["split[0]", "split[2]"]));
+    assert!(labels("indexed").contains("idx"));
+    let reference = load(&source.replace("siw_block", "other")).unwrap();
+    assert_eq!(named_pairs(&p), named_pairs(&reference));
+    let dynamic = r#"module top(input clk, d, input [1:0] i, output logic [3:0] y);
+(* siw_block="store" *) always_ff @(posedge clk) y[i]<=d;
+endmodule"#;
+    let err = load(dynamic)
+        .err()
+        .expect("cannot infer a fixed write range");
+    assert!(
+        err.contains("store") && err.contains("dynamic write to y"),
+        "{err}"
+    );
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn permanent_design_ids_preserve_renames() {
+    use crate::rtl_changes::{compare, prepare};
+    let dir = tempfile::tempdir().unwrap();
+    let mut draft = Project::empty();
+    let a = draft.place_logic_block([12., 15.]);
+    let b = draft.place_logic_block([500., 20.]);
+    draft.instances.get_mut(&a).unwrap().name = "decode".into();
+    draft.instances.get_mut(&b).unwrap().name = "write".into();
+    let g = draft.create_group(a, b).unwrap();
+    draft.groups.get_mut(&g).unwrap().name = "ctrl".into();
+    draft
+        .notes
+        .entry(b)
+        .or_default()
+        .functions
+        .push(vec![crate::notes::Part::Text("intent".into())].into());
+    let aid = draft.logic_blocks[&a].siw_id.clone().unwrap();
+    let bid = draft.logic_blocks[&b].siw_id.clone().unwrap();
+    let gid = draft.groups[&g].siw_id.clone().unwrap();
+    let file = dir.path().join("top.sv");
+    let load = |name: &str, group: &str| {
+        std::fs::write(
+            &file,
+            format!(
+                r#"module top(input a,b,c,output y);
+ (* siw_group="{group}", siw_group_id="{gid}" *) wire en,valid;
+ (* siw_block="decode", siw_block_id="{aid}" *) assign en=a & b;
+ (* siw_block="decode", siw_block_id="{aid}" *) assign valid=a | c;
+ (* siw_block="{name}", siw_block_id="{bid}" *) assign y=en ^ valid;
+ endmodule"#
+            ),
+        )
+        .unwrap();
+        TopImport::open(&file)
+            .unwrap()
+            .compile("top")
+            .unwrap()
+            .outline("top", &mut vec![])
+            .unwrap()
+    };
+    let merge = |p: &Project, rtl: &Project| {
+        let rows = compare(p, rtl, "t");
+        let plan = prepare(p, rtl, "t", &rows.iter().collect::<Vec<_>>(), false).unwrap();
+        assert!(compare(&plan.project, rtl, "t").is_empty());
+        plan.project
+    };
+    let initial = load("write", "ctrl");
+    let mut first = merge(&draft, &initial);
+    assert_eq!(first.groups.len(), 1);
+    assert_eq!(
+        first
+            .connections
+            .iter()
+            .filter(|w| w.group == Some(g))
+            .count(),
+        2
+    );
+    first.groups.get_mut(&g).unwrap().collapsed = false;
+    let renamed = load("store", "command");
+    let changes = compare(&first, &renamed, "t");
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|c| c.status() == "RTL changed"));
+    let second = merge(&first, &renamed);
+    assert_eq!(second.instances[&b].name, "store");
+    assert_eq!(second.groups[&g].name, "command");
+    assert!(!second.groups[&g].collapsed);
+    assert!(first.connections == second.connections);
+    assert!(first.notes == second.notes);
+    assert_eq!(first.layout, second.layout);
+    assert!(first.logic_blocks == second.logic_blocks);
+    let saved = tempfile::tempdir().unwrap();
+    second.save(saved.path()).unwrap();
+    let mut local = Project::load(saved.path()).unwrap();
+    local.instances.get_mut(&b).unwrap().name = "store_local".into();
+    local.groups.get_mut(&g).unwrap().name = "command_local".into();
+    let changes = compare(&local, &renamed, "t");
+    assert_eq!(changes.len(), 2);
+    assert!(changes.iter().all(|c| c.status() == "Project changed"));
+    let kept = prepare(
+        &local,
+        &renamed,
+        "t",
+        &changes.iter().collect::<Vec<_>>(),
+        true,
+    )
+    .unwrap()
+    .project;
+    assert!(compare(&kept, &renamed, "t").iter().all(|c| c.reviewed));
+    assert_eq!(kept.groups[&g].name, "command_local");
+    assert_eq!(kept.instances[&b].name, "store_local");
+    // Before IDs were introduced these objects had only local numeric keys.
+    let mut legacy = first.clone();
+    for x in legacy.logic_blocks.values_mut() {
+        x.siw_id = None;
+    }
+    legacy.groups.get_mut(&g).unwrap().siw_id = None;
+    let linked = prepare(&legacy, &initial, "t", &[], false).unwrap().project;
+    assert_eq!(linked.groups[&g].siw_id, Some(gid.clone()));
+    assert_eq!(linked.logic_blocks[&b].siw_id, Some(bid.clone()));
+    assert_eq!(compare(&linked, &renamed, "t").len(), 2);
+    let mut duplicate = first.clone();
+    duplicate.logic_blocks.get_mut(&b).unwrap().siw_id = Some(aid.clone());
+    assert!(duplicate.validate().unwrap_err().contains("siw_id"));
+    let mut changed = first.clone();
+    changed.logic_blocks.get_mut(&b).unwrap().siw_id = Some("other".into());
+    let rows = compare(&changed, &initial, "t");
+    assert!(prepare(
+        &changed,
+        &initial,
+        "t",
+        &rows.iter().collect::<Vec<_>>(),
+        false
+    )
+    .is_err());
+    let mut changed = first.clone();
+    changed.groups.get_mut(&g).unwrap().siw_id = Some("other".into());
+    let rows = compare(&changed, &initial, "t");
+    assert!(prepare(
+        &changed,
+        &initial,
+        "t",
+        &rows.iter().collect::<Vec<_>>(),
+        false
+    )
+    .is_err());
+    let fresh = merge(&Project::empty(), &initial);
+    assert_eq!(compare(&fresh, &renamed, "t").len(), 2);
 }

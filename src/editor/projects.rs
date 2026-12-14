@@ -49,6 +49,7 @@ impl Editor {
         self.theme = previous.theme;
         self.grid = previous.grid;
         self.grid_pattern = previous.grid_pattern;
+        self.launch_defines = previous.launch_defines.clone();
         self.review_source = Some(
             previous
                 .review_source
@@ -90,18 +91,9 @@ impl Editor {
             }
         }
         let result = if new {
-            project_files::create(&dir, &saved).and_then(|_| {
-                serde_json::to_vec_pretty(&saved)
-                    .map(|b| {
-                        (
-                            crate::disk::Watch::new(
-                                project_files::data_dir(&dir).join("project.json"),
-                                b.into(),
-                            ),
-                            None,
-                        )
-                    })
-                    .map_err(|e| e.to_string())
+            project_files::create(&dir, &saved).map(|bytes| {
+                let path = project_files::data_dir(&dir).join("project.json");
+                (crate::disk::Watch::new(path, bytes), None)
             })
         } else if let Some(d) = self.disk.as_ref() {
             crate::disk::save(&d.path, &d.baseline, &saved)
@@ -141,12 +133,10 @@ impl Editor {
             project.name = name.to_string_lossy().into_owned();
         }
         match project_files::create(&dir, &project) {
-            Ok(()) => {
-                let bytes =
-                    serde_json::to_vec_pretty(&project).expect("project already serialized");
+            Ok(bytes) => {
                 let watch = crate::disk::Watch::new(
                     project_files::data_dir(&dir).join("project.json"),
-                    bytes.into(),
+                    bytes,
                 );
                 self.reset(project, Some(dir));
                 self.disk = Some(watch);
@@ -235,12 +225,56 @@ impl Editor {
             Err(e) => self.message = e,
         }
     }
+    fn locate_diagnostic(&mut self, path: &str) {
+        let snapshot = self.design_snapshot();
+        let Some(rest) = path
+            .strip_prefix(&snapshot.name)
+            .and_then(|s| s.strip_prefix('/'))
+        else {
+            return;
+        };
+        let mut sheet = &snapshot;
+        let mut route = vec![];
+        let mut names = rest.split('/').peekable();
+        while let Some(name) = names.next() {
+            let mut found = sheet.instances.iter().filter(|(_, inst)| inst.name == name);
+            let Some((&id, instance)) = found.next() else {
+                return;
+            };
+            if found.next().is_some() {
+                self.message = "Ambiguous instance path".into();
+                return;
+            }
+            if names.peek().is_none() {
+                self.trace_view.open = false;
+                self.registers.open = false;
+                self.open_tree_target(hierarchy_tree::Target {
+                    module: route,
+                    block: Some(id),
+                });
+                return;
+            }
+            let Some(key) = sheet
+                .definitions
+                .get(&instance.definition)
+                .and_then(|def| def.rtl_type.as_ref())
+            else {
+                return;
+            };
+            let Some(child) = sheet.modules.get(key).or_else(|| snapshot.modules.get(key)) else {
+                return;
+            };
+            sheet = child;
+            route.push(id);
+        }
+    }
     pub(super) fn diagnostics_window(&mut self, ctx: &Context) {
         let Some(report) = &self.diagnostics else {
             return;
         };
         let mut open = true;
         let mut rerun = false;
+        let mut locate = None;
         Window::new("Design diagnostics")
             .open(&mut open)
             .resizable(true)
@@ -259,10 +293,15 @@ impl Editor {
                         ("Incomplete", &report.incomplete),
                     ] {
                         for item in items {
-                            ui.label(format!(
-                                "{label} · {} · {}",
-                                item.instance_path, item.message
-                            ));
+                            let text =
+                                format!("{label} · {} · {}", item.instance_path, item.message);
+                            if matches!(item.code, "undriven" | "open_input" | "unconnected_port") {
+                                if ui.link(text).clicked() {
+                                    locate = Some(item.instance_path.clone());
+                                }
+                            } else {
+                                ui.label(text);
+                            }
                             ui.weak(&item.field);
                         }
                     }
@@ -270,6 +309,8 @@ impl Editor {
             });
         if !open {
             self.diagnostics = None
+        } else if let Some(path) = locate {
+            self.locate_diagnostic(&path);
         } else if rerun {
             self.diagnostics = Some(crate::diagnostics::design(&self.design_snapshot()));
         }
@@ -288,7 +329,8 @@ impl Editor {
             .add_enabled(
                 self.root().import_job.is_none()
                     && self.root().rdl_job.is_none()
-                    && self.root().rtl_top.is_none(),
+                    && self.root().rtl_top.is_none()
+                    && self.root().rtl_options.is_none(),
                 Button::new("Import RTL…"),
             )
             .clicked()
@@ -301,11 +343,9 @@ impl Editor {
                 .pick_file()
             {
                 self.return_to_root();
-                self.remember_import_path(&path);
-                self.message = "Reading top RTL file…".into();
-                self.import_job = Some(std::thread::spawn(move || {
-                    crate::rtl::TopImport::open(&path).map(RtlImportStep::Choose)
-                }));
+                let project = self.directory.as_deref()
+                    .or_else(|| self.review_source.as_ref()?.directory.as_deref());
+                self.rtl_options = Some(rtl_options::Dialog::new(path, project, &self.launch_defines));
             }
         }
         if ui.button("Open Yosys Netlist…").clicked() {

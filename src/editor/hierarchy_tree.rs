@@ -11,6 +11,7 @@ pub(super) struct Target {
 pub(super) struct HierarchyTree {
     expanded: BTreeSet<Vec<Id>>,
     search: String,
+    pub(super) show_removed: bool,
     sequential: bool,
     logic: bool,
     unfold: Option<Id>,
@@ -22,6 +23,7 @@ impl Default for HierarchyTree {
         Self {
             expanded: BTreeSet::from([vec![]]),
             search: String::new(),
+            show_removed: true,
             sequential: false,
             logic: false,
             unfold: None,
@@ -334,10 +336,11 @@ impl HierarchyTree {
         for (&id, inst) in instances {
             let def = &project.definitions[&inst.definition];
             let group = project.logic_blocks.get(&id);
-            if project.logic_owner(id).is_some()
+            if (def.removed() && !self.show_removed)
+                || project.logic_owner(id).is_some()
                 || def.boundary_output.is_some()
                 || (def.kind == Kind::Sequential && !self.sequential)
-                || (group.is_none() && def.kind == Kind::Combi && !self.logic)
+                || (group.is_none_or(|g| g.paths.is_some()) && def.kind == Kind::Combi && !self.logic)
             {
                 continue;
             }

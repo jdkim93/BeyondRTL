@@ -67,7 +67,11 @@ pub fn signature(root: &Project, sheet: &Project, owner: Id, target: Target) -> 
         p.width
     );
     if let Some((name, low)) = &p.rtl_span {
-        s += &format!(" · {name}[{low}]");
+        if p.rtl_range.is_some() {
+            s += &format!(" · {name}{}", p.slice(0, p.width));
+        } else {
+            s += &format!(" · {name}[{low}]");
+        }
     }
     if let Some(w) = context.connections.iter().find(|w| w.to == end) {
         let from = context.port(w.from)?;
@@ -75,8 +79,8 @@ pub fn signature(root: &Project, sheet: &Project, owner: Id, target: Target) -> 
             " ← {}.{} ({} bit)",
             context.instances[&w.from.instance].name, from.name, w.width
         );
-        if w.source_lsb != 0 {
-            s += &format!(" · source {}", w.range_label());
+        if w.source_lsb != 0 || from.rtl_range.is_some() {
+            s += &format!(" · source {}", from.slice(w.source_lsb, w.width));
         }
     }
     Some(s)

@@ -27,19 +27,30 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        match cmd
-            .current_dir(work.path())
-            .args(["-Q", "-q", "-s", "import.ys"])
-            .output()
-        {
+        super::progress::stage("Analyzing digital logic · Yosys")?;
+        match super::progress::output(cmd.current_dir(work.path()).args([
+            "-Q",
+            "-q",
+            "-s",
+            "import.ys",
+        ])) {
             Ok(out) if out.status.success() => {
+                if script.contains("tee -o checks.log") {
+                    let log = std::fs::read_to_string(work.path().join("checks.log"))
+                        .map_err(|e| e.to_string())?;
+                    for line in log.lines().filter(|s| s.starts_with("Warning:")) {
+                        if !line.ends_with("is used but has no driver.") {
+                            return Err(format!("RTL check failed: {line}"));
+                        }
+                    }
+                }
+                super::progress::stage("Reading optimized hierarchy")?;
                 let mut netlist = Netlist::read(&work.path().join("design.json"))?;
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 netlist.warnings.extend(
                     stderr
                         .lines()
                         .filter(|s| s.contains("Warning:"))
-                        .take(4)
                         .map(str::to_owned),
                 );
                 return Ok(netlist);

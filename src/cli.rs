@@ -7,7 +7,22 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, ffi::OsString};
-pub const HELP:&str="SiliconWorks validate PROJECT_OR_JSON\nSiliconWorks inspect PROJECT [INSTANCE]\nSiliconWorks connections PROJECT PORT\nSiliconWorks trace PROJECT FROM [TO]\nSiliconWorks --font-license\nPROJECT is a project directory. Paths and @ID keys come from inspect.";
+mod analysis;
+mod catalog;
+mod options;
+use options::Args;
+pub const HELP:&str="SiliconWorks [--open-project PROJECT] [--define NAME[=value]] ...
+SiliconWorks validate|issues PROJECT
+SiliconWorks inspect PROJECT [INSTANCE | --id SIW_ID [--scope INSTANCE]] [--details]
+SiliconWorks analyze TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--output NEW_JSON]
+SiliconWorks diff PROJECT (--rtl TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--scope INSTANCE] | --analysis SNAPSHOT [--scope INSTANCE] | --rdl FILE) [--details]
+SiliconWorks search PROJECT TEXT [--scope INSTANCE] [--type module|logic|port|group|note|hsr|register|field]
+SiliconWorks references PROJECT KEY_OR_PATH
+SiliconWorks registers PROJECT [TEXT]
+SiliconWorks connections PROJECT PORT [--driver | --load]
+SiliconWorks trace PROJECT FROM [TO] [--from-bits L:R] [--to-bits L:R] [--summary | --reachable]
+All queries accept --limit N --offset N per collection. PROJECT is a folder or JSON file. Use paths or @keys from inspect.
+SiliconWorks --font-license";
 fn key(path: &[Id]) -> String {
     format!(
         "@{}",
@@ -19,7 +34,18 @@ fn key(path: &[Id]) -> String {
 }
 fn pin(g: &Graph, n: Pin) -> Value {
     let p = &g.pins[n];
-    json!({"key":format!("{}#{}",key(&p.block),p.id),"path":g.labels[n],"name":p.name,"direction":if p.output{"output"}else{"input"},"width":p.width})
+    let mut info = json!({"key":format!("{}#{}",key(&p.block),p.id),"path":g.labels[n],"name":p.name,"direction":if p.output{"output"}else{"input"},"width":p.width});
+    if let Some(role) = g.input_roles.get(&n) {
+        info["input_role"] = json!(role);
+    }
+    info["uncertain_fanin"] = json!(g.uncertain_fanin.contains(&n));
+    if let Some(r) = p.rtl_range {
+        info["rtl_range"] = json!(r);
+    }
+    if let Some(t) = p.real_type {
+        info["real_type"] = json!(t);
+    }
+    info
 }
 fn one<T>(mut matches: impl Iterator<Item = T>, arg: &str) -> Result<T, String> {
     let first = matches
@@ -35,12 +61,14 @@ fn one<T>(mut matches: impl Iterator<Item = T>, arg: &str) -> Result<T, String> 
 fn port(g: &Graph, arg: &str) -> Result<Pin, String> {
     one(
         (0..g.pins.len()).filter(|&i| {
-            g.labels[i] == arg || format!("{}#{}", key(&g.pins[i].block), g.pins[i].id) == arg
+            g.labels[i] == arg
+                || (arg.starts_with('@')
+                    && format!("{}#{}", key(&g.pins[i].block), g.pins[i].id) == arg)
         }),
         arg,
     )
 }
-fn inspect(root: &Project, g: &Graph, path: &Path) -> Result<Value, String> {
+fn inspect(root: &Project, g: &Graph, path: &Path, a: &Args) -> Result<Value, String> {
     let mut sheet = root;
     let mut tree = Some(&root.notes);
     let mut note: Option<&Notes> = None;
@@ -63,7 +91,8 @@ fn inspect(root: &Project, g: &Graph, path: &Path) -> Result<Value, String> {
             tree = note.map(|n| &n.children);
         }
     }
-    let notes = note.cloned().unwrap_or_default();
+    let empty = Notes::default();
+    let notes = note.unwrap_or(&empty);
     let ids: BTreeSet<_> = notes
         .functions
         .iter()
@@ -77,112 +106,212 @@ fn inspect(root: &Project, g: &Graph, path: &Path) -> Result<Value, String> {
             _ => None,
         })
         .collect();
-    let children = g
-        .names
-        .keys()
-        .filter(|p| p.len() == path.len() + 1 && p.starts_with(path))
-        .map(|p| json!({"key":key(p),"path":g.path_name(p),"name":g.names[p]}))
-        .collect::<Vec<_>>();
-    Ok(
-        json!({"instance":g.path_name(path),"key":key(path),"definition":definition.map(|d|&d.name),"kind":definition.map(|d|d.kind),"logic_group":g.virtual_groups.contains(path),"children":children,
-    "ports":g.ports.get(path).into_iter().flatten().map(|&n|pin(g,n)).collect::<Vec<_>>(),"function_notes":notes.functions,"verification_notes":notes.checks,
-    "rdl":ids.into_iter().map(|id|json!({"id":id,"item":root.rdl.lookup(id).map(|(_,i)|i)})).collect::<Vec<_>>() }),
+    let mut out = json!({"instance":g.path_name(path),"key":key(path),"definition":definition.map(|d|&d.name),"kind":definition.map(|d|d.kind),"logic_group":g.virtual_groups.contains(path)});
+    if let Some(id) = path.last() {
+        out["rtl_source"] = json!(sheet.instances[id].rtl_source);
+        if let Some(b) = sheet.logic_blocks.get(id) {
+            out["siw_id"] = json!(b.siw_id);
+            out["logic_paths"] = json!(b.paths.as_ref().map(Vec::len));
+            if a.has("details") {
+                if let Some(paths) = &b.paths {
+                    a.page(&mut out, "paths", paths)
+                }
+            }
+        }
+    }
+    let inner = if path.is_empty() {
+        Some(root)
+    } else {
+        definition
+            .and_then(|d| d.rtl_type.as_ref())
+            .and_then(|ty| sheet.modules.get(ty).or_else(|| root.modules.get(ty)))
+    };
+    if let Some(inner) = inner {
+        a.page(
+            &mut out,
+            "signal_groups",
+            inner
+                .groups
+                .keys()
+                .map(|id| catalog::group(inner, path, *id, a)),
+        );
+    }
+    a.page(&mut out,"children",g.names.keys().filter(|p|p.len()==path.len()+1&&p.starts_with(path)).map(|p|json!({"key":key(p),"path":g.path_name(p),"name":g.names[p],"role":format!("{:?}",g.roles.get(p).unwrap()),"siw_id":inner.and_then(|s|s.logic_blocks.get(p.last()?)).and_then(|b|b.siw_id.as_ref())})));
+    a.page(
+        &mut out,
+        "ports",
+        g.ports.get(path).into_iter().flatten().map(|&n| pin(g, n)),
+    );
+    a.page(&mut out, "function_notes", &notes.functions);
+    a.page(&mut out, "verification_notes", &notes.checks);
+    a.page(
+        &mut out,
+        "rdl",
+        ids.into_iter()
+            .map(|id| json!({"id":id,"item":root.rdl.lookup(id).map(|(_,i)|i)})),
+    );
+    Ok(out)
+}
+fn load(file: &std::path::Path) -> Result<Project, String> {
+    if file.is_dir() {
+        crate::project_files::load(file)
+    } else {
+        Project::decode(&std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?)
+    }
+}
+fn scope(g: &Graph, name: &str) -> Result<Path, String> {
+    one(
+        g.names.keys().filter(|p| {
+            if name.starts_with('@') {
+                key(p) == name
+            } else {
+                g.path_name(p) == name
+            }
+        }),
+        name,
     )
+    .cloned()
 }
 pub fn run(args: &[OsString]) -> Result<Value, String> {
-    let cmd = args.first().and_then(|v| v.to_str()).unwrap_or("");
-    if cmd == "validate" && args.len() == 2 {
-        return serde_json::to_value(crate::diagnostics::file(std::path::Path::new(&args[1])))
-            .map_err(|e| e.to_string());
+    let a = Args::parse(args)?;
+    let cmd = args[0].to_str().unwrap();
+    let file = std::path::Path::new(&a.pos[0]);
+    if cmd == "validate" {
+        return catalog::report(crate::diagnostics::file(file), &a);
     }
-    if !matches!(
-        (cmd, args.len()),
-        ("inspect", 2 | 3) | ("connections", 3) | ("trace", 3 | 4)
-    ) {
-        return Err(HELP.into());
+    if cmd == "analyze" {
+        return analysis::analyze(file, &a);
     }
-    let project = crate::project_files::load(std::path::Path::new(&args[1]))?;
-    let graph = Graph::build(&project);
-    let arg = |i: usize| args[i].to_str().ok_or("Path must be Unicode");
+    let project = load(file)?;
+    match cmd {
+        "diff" => return analysis::diff(&project, file, &a),
+        "registers" => return catalog::registers(&project, &a),
+        "issues" => return catalog::issues(&project, &a),
+        _ => {}
+    }
+    let graph = match cmd {
+        "inspect" if a.pos.len() == 1 && !a.has("id") => catalog::hierarchy(&project, false),
+        "search" | "references" => catalog::hierarchy(&project, true),
+        _ => Graph::build(&project),
+    };
+    let arg = |i: usize| {
+        a.pos
+            .get(i - 1)
+            .map(String::as_str)
+            .ok_or("Missing argument")
+    };
     let edge = |i: usize| {
         let e = &graph.edges[i];
-        let mut value = json!({"from":pin(&graph,e.a),"to":pin(&graph,e.b),"relation":format!("{:?}",e.kind),"span":e.span()});
-        if graph.audit {
+        let mut value = json!({"from":pin(&graph,e.a),"to":pin(&graph,e.b),"evidence":e.kind.evidence(),"relation":format!("{:?}",e.kind),"span":e.span()});
+        if let Some(stage) = graph.stages.get(&i) {
+            value["stage"] = json!(stage);
+            value["transfer"] = json!(e.transfer);
+        }
+        if graph.audit || matches!(e.kind, Relation::Boundary | Relation::Wire) {
             value["transfer"] = json!(e.transfer);
         }
         value
     };
     match cmd {
         "inspect" => {
-            let path = if args.len() == 2 {
-                vec![]
+            let path = if let Some(id) = a.get("id") {
+                return catalog::by_id(&project, &graph, id, &a);
+            } else if a.pos.len() == 2 {
+                scope(&graph, arg(2)?)?
             } else {
-                let name = arg(2)?;
-                one(
-                    graph
-                        .names
-                        .keys()
-                        .filter(|p| graph.path_name(p) == name || key(p) == name),
-                    name,
-                )?
-                .clone()
+                vec![]
             };
-            inspect(&project, &graph, &path)
+            inspect(&project, &graph, &path, &a)
         }
+        "search" | "references" => catalog::query(&project, &graph, &a, cmd == "references"),
         "connections" => {
             let n = port(&graph, arg(2)?)?;
             let direct =
                 |i: &&usize| matches!(graph.edges[**i].kind, Relation::Wire | Relation::Boundary);
-            Ok(
-                json!({"port":pin(&graph,n),"incoming":graph.up[n].iter().filter(direct).copied().map(edge).collect::<Vec<_>>(),
-                "outgoing":graph.down[n].iter().filter(direct).copied().map(edge).collect::<Vec<_>>() }),
-            )
+            let mut out = json!({"port":pin(&graph,n)});
+            if !a.has("load") {
+                a.page(
+                    &mut out,
+                    "incoming",
+                    graph.up[n].iter().filter(direct).copied().map(edge),
+                )
+            }
+            if !a.has("driver") {
+                a.page(
+                    &mut out,
+                    "outgoing",
+                    graph.down[n].iter().filter(direct).copied().map(edge),
+                )
+            }
+            Ok(out)
         }
         _ => {
             let from = port(&graph, arg(2)?)?;
-            let to = if args.len() == 4 {
+            let to = if a.pos.len() == 3 {
                 Some(port(&graph, arg(3)?)?)
             } else {
                 None
             };
-            let result = graph.query_task(from, to, &Default::default());
-            Ok(
-                json!({"from":pin(&graph,from),"to":to.map(|n|pin(&graph,n)),"reachable":to.map(|n|result.pins.contains(&n)),
-                "ports":result.pins.into_iter().map(|n|pin(&graph,n)).collect::<Vec<_>>(),"edges":result.edges.into_iter().map(edge).collect::<Vec<_>>() }),
-            )
+            let source = bits(&graph, from, a.get("from-bits"))?;
+            let sink = to
+                .map(|n| bits(&graph, n, a.get("to-bits")))
+                .transpose()?
+                .flatten();
+            let result = graph.query_bits(from, to, source, sink, &Default::default());
+            let uncertain = result
+                .edges
+                .iter()
+                .filter(|&&i| graph.edges[i].kind.uncertain())
+                .count();
+            let mut out = json!({"from":pin(&graph,from),"to":to.map(|n|pin(&graph,n)),"from_bits":a.get("from-bits"),"to_bits":a.get("to-bits"),"reachable":to.map(|n|result.pins.contains(&n)),"uncertain_edges":uncertain,"incomplete_fanin":result.pins.iter().any(|n|graph.uncertain_fanin.contains(n))});
+            if a.has("summary") {
+                let blocks = result
+                    .pins
+                    .iter()
+                    .map(|&n| &graph.pins[n].block)
+                    .collect::<BTreeSet<_>>();
+                out["port_count"] = json!(result.pins.len());
+                out["edge_count"] = json!(result.edges.len());
+                a.page(&mut out,"blocks",blocks.into_iter().map(|b|json!({"key":key(b),"path":graph.path_name(b),"role":format!("{:?}",graph.roles[b])})));
+                a.page(
+                    &mut out,
+                    "outputs",
+                    result
+                        .pins
+                        .iter()
+                        .copied()
+                        .filter(|&n| graph.interface_pins.contains(&n) && !graph.pins[n].output)
+                        .map(|n| pin(&graph, n)),
+                );
+            } else if !a.has("reachable") {
+                a.page(
+                    &mut out,
+                    "ports",
+                    result.pins.into_iter().map(|n| pin(&graph, n)),
+                );
+                a.page(&mut out, "edges", result.edges.into_iter().map(edge));
+            }
+            Ok(out)
         }
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn inspect_direct_and_transitive_queries_share_saved_occurrence_keys() {
-        let p = Project::example();
-        let folder = tempfile::tempdir().unwrap();
-        crate::project_files::create(folder.path(), &p).unwrap();
-        let g = Graph::build(&p);
-        let w = &p.connections[0];
-        let src = g.ids[&(vec![w.from.instance], w.from.port)];
-        let dst = g.ids[&(vec![w.to.instance], w.to.port)];
-        let run_cmd = |cmd: &str, args: &[&str]| {
-            let mut argv = vec![OsString::from(cmd), folder.path().as_os_str().to_owned()];
-            argv.extend(args.iter().map(OsString::from));
-            run(&argv)
-        };
-        let root = run_cmd("inspect", &[]).unwrap();
-        assert!(!root["children"].as_array().unwrap().is_empty());
-        let block = run_cmd("inspect", &[&key(&[w.from.instance])]).unwrap();
-        assert!(!block["function_notes"].as_array().unwrap().is_empty());
-        let src_key = pin(&g, src)["key"].as_str().unwrap().to_owned();
-        assert!(!run_cmd("connections", &[&src_key]).unwrap()["outgoing"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            run_cmd("trace", &[&src_key, &g.labels[dst]]).unwrap()["reachable"],
-            true
-        );
-        assert!(run_cmd("connections", &["missing"]).is_err());
+fn bits(g: &Graph, n: Pin, arg: Option<&str>) -> Result<Option<std::ops::Range<u16>>, String> {
+    let Some(text) = arg else { return Ok(None) };
+    let p = &g.pins[n];
+    if p.real_type.is_some() {
+        return Err("Real ports do not have bit lanes".into());
     }
+    let [l, r] = p.rtl_range.unwrap_or([i64::from(p.width) - 1, 0]);
+    let offset = |s: &str| -> Result<u16, String> {
+        let b = s.parse::<i64>().map_err(|_| "Invalid bit index")?;
+        if !(l.min(r)..=l.max(r)).contains(&b) {
+            return Err(format!("Bit {b} outside [{l}:{r}]"));
+        }
+        Ok(b.abs_diff(r) as u16)
+    };
+    let (x, y) = text.split_once(':').unwrap_or((text, text));
+    let (x, y) = (offset(x)?, offset(y)?);
+    Ok(Some(x.min(y)..x.max(y) + 1))
 }
+#[cfg(test)]
+mod tests;

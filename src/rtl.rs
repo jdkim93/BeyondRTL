@@ -1,10 +1,17 @@
 //! Structural import of a single elaborated module in Yosys write_json format.
 mod blocks;
+pub(crate) mod defines;
 mod frontend;
+mod grouping;
+mod outline;
+mod signals;
 mod slang;
+mod wiring;
 mod yosys;
 pub use frontend::TopImport;
+pub mod progress;
 mod projection;
+mod retention;
 #[cfg(test)]
 mod tests;
 use crate::model::Project;
@@ -14,6 +21,8 @@ use std::{collections::BTreeMap, fs::File, io::BufReader, path::Path};
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(untagged)]
 enum Bit {
+    #[serde(skip)]
+    Open,
     Signal(u64),
     Literal(String),
 }
@@ -43,14 +52,47 @@ struct Cell {
     connections: BTreeMap<String, Vec<Bit>>,
 }
 #[derive(Deserialize)]
+struct NetName {
+    bits: Vec<Bit>,
+    #[serde(default)]
+    hide_name: u8,
+    #[serde(default)]
+    offset: i64,
+    #[serde(default)]
+    upto: u8,
+}
+#[derive(Deserialize)]
 struct Module {
+    #[serde(skip)]
+    input_slices: wiring::InputSlices,
+    #[serde(skip)]
+    removed: Vec<retention::Removed>,
+    #[serde(skip)]
+    pruned_inputs: std::collections::BTreeSet<Bit>,
+    #[serde(default)]
+    netnames: BTreeMap<String, NetName>,
     ports: BTreeMap<String, Interface>,
     cells: BTreeMap<String, Cell>,
     #[serde(default)]
     attributes: BTreeMap<String, serde_json::Value>,
 }
+#[derive(Default, Deserialize)]
+struct Tags {
+    #[serde(default)]
+    block_ids: BTreeMap<String, String>,
+    #[serde(default)]
+    group_ids: BTreeMap<String, String>,
+    signals: BTreeMap<String, String>,
+    connections: BTreeMap<String, BTreeMap<String, String>>,
+}
 #[derive(Deserialize)]
 pub struct Netlist {
+    #[serde(skip)]
+    tags: BTreeMap<String, Tags>,
+    #[serde(skip)]
+    regions: BTreeMap<String, String>,
+    #[serde(skip)]
+    real_ports: BTreeMap<String, BTreeMap<String, crate::model::RealType>>,
     #[serde(skip)]
     pub warnings: Vec<String>,
     modules: BTreeMap<String, Module>,
@@ -95,10 +137,15 @@ impl Netlist {
             }
             &found.0
         };
+        progress::stage(format!(
+            "Building diagrams · {} module definitions",
+            self.modules.len()
+        ))?;
         let mut project = self.single_project(key)?;
         let mut pending = vec![key.to_string()];
         let mut visited = std::collections::BTreeSet::from([key.to_string()]);
         while let Some(module) = pending.pop() {
+            progress::stage(format!("Building diagrams · {} sheets", visited.len()))?;
             for ty in self.modules[&module].cells.values().map(|c| &c.ty) {
                 if self
                     .modules
@@ -119,12 +166,13 @@ impl Netlist {
             .get(key)
             .ok_or_else(|| format!("Unknown module: {key}"))?;
         let blocks = self.blocks(key, m)?;
-        let mut project = projection::project(self, self.title(key), &blocks)?;
+        let mut project = projection::project(self, key, &blocks)?;
         for instance in project.instances.values_mut() {
             if let Some(cell) = instance.rtl_cell.as_ref().and_then(|k| m.cells.get(k)) {
                 instance.rtl_source.clone_from(&cell.source);
             }
         }
+        retention::show(&mut project, &m.removed);
         Ok(project)
     }
 }

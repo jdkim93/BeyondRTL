@@ -1,0 +1,452 @@
+[
+  {
+    "name": "task_nested",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task automatic a(input logic z, output real x);x=z?code:0;endtask task automatic b(input logic z,output real t);a(z,t);endtask always_comb b(en,v);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "nested_external",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task automatic a(input logic z);v=z?code:0;endtask task automatic b(input logic z);a(z);endtask always_comb b(en);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "task_repeat",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v,r;task automatic sample(input logic [7:0] z, output real x);x=z;endtask always_comb begin sample(code,v);sample(offset,r);end assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "two_outputs",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v,r;task automatic sample(output real a,output real b);a=code;b=offset;endtask always_comb sample(v,r);assign y=r>limit; endmodule",
+    "expected": [
+      "limit",
+      "offset"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "task_inout",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task automatic inc(inout real x);x=x+code;endtask always_comb begin v=limit;inc(v);end assign y=v>0; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "task_ref",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v; task automatic sample(ref real x);x=code;endtask always_comb sample(v);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "task_branch",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task automatic sample(input logic a,output real x);if(a)x=code;else x=offset;endtask always_comb sample(en,v);assign y=v>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit",
+      "offset"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "static_read",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real a[3:2];always_comb begin a[2]=code;a[3]=offset;end assign y=a[2]>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "after_overwrite",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real a[0:1];always_comb begin a[0]=code;a[1]=offset;a[sel[0]]=limit;a[0]=en;end assign y=a[0]>0; endmodule",
+    "expected": [
+      "en"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "fields_reverse",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);typedef struct {real a;real b;} rec;rec r;always_comb begin r.a=offset;r.b=code;end assign y=r.b>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "async",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;always_ff @(posedge clk or negedge en)if(!en)v<=0;else v<=v+code;assign y=v>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "mutual",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;always @(posedge clk)begin r<=v+code;v<=r+offset;end assign y=r>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "offset",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "nba_order",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;always @(posedge clk) begin r<=code;r<=offset;v<=r;end assign y=v>limit; endmodule",
+    "expected": [
+      "clk",
+      "offset",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "blocking",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;always @(posedge clk)begin r=code;v=r;r=offset;end assign y=v>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "partial",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real a,b;always_comb case(sel) 0:begin a=code;b=offset;end default:begin a=0;b=0;end endcase assign y=a>limit; endmodule",
+    "expected": [
+      "code",
+      "offset",
+      "limit",
+      "sel"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "opaque",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y,other);wire pre=^code; real v;always begin #5 v=pre?1.0:0.0;end assign y=v>limit;assign other=offset[0]; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "unknown",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;assign y=v>limit; endmodule",
+    "expected": [],
+    "level": "stop",
+    "review": "Unresolved mixed dependency"
+  },
+  {
+    "name": "real_port",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,input real raw,output wire y);assign y=raw>limit; endmodule",
+    "expected": ["raw", "limit"],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "real_init_update",
+    "src": "module top(input logic start,a,b,clk,output wire y);real r;initial r=start;always @(posedge clk)r<=a;assign y=r>0.5;endmodule",
+    "expected": ["start","a","clk"], "level": "conservative"
+  },
+  {
+    "name": "real_decl_update",
+    "src": "module top(input logic start,a,b,clk,output wire y);real r=start;always @(posedge clk)r<=a;assign y=r>0.5;endmodule",
+    "expected": ["start","a","clk"], "level": "conservative"
+  },
+  {
+    "name": "real_writers",
+    "src": "module top(input logic a,b,c,clk,output wire y);real r;always @(posedge clk)r<=a;always @(negedge clk)r<=b;assign y=r>0.5;endmodule",
+    "expected": ["a","b","clk"], "level": "conservative"
+  },
+  {
+    "name": "real_output_decl_update",
+    "src": "module top(input real a,input logic clk,c,output real y=0.0);always @(posedge clk)y<=a;endmodule",
+    "expected": ["a","clk"], "level": "conservative"
+  },
+  {
+    "name": "mixed_distinct_edges",
+    "src": "module top(input real a,b,input logic clk,c,output reg y=0);always @(posedge clk)y<=a>0.5;always @(negedge clk)y<=b>0.5;endmodule",
+    "expected": ["a","b","clk"], "level": "conservative"
+  },
+  {
+    "name": "mixed_same_edge",
+    "src": "module top(input real a,b,input logic clk,output reg y);always @(posedge clk)y<=a>0.5;always @(posedge clk)y<=b>0.5;endmodule",
+    "expected": [], "review": "overlapping drivers"
+  },
+  {
+    "name": "digital_conflict_in_mixed",
+    "src": "module top(input logic a,b,clk,output reg y);real r,s;always @(posedge clk)begin r=1.0;y<=a;end always @(negedge clk)begin s=2.0;y<=b;end endmodule",
+    "expected": [], "review": "overlapping drivers"
+  },
+  {
+    "name": "competing_initials",
+    "src": "module top(input logic a,b,output wire y);real r;initial r=a;initial r=b;assign y=r>0.5;endmodule",
+    "expected": [], "review": "overlapping drivers"
+  },
+  {
+    "name": "static_leaf",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real v;task sample(input logic a);v=a?code:0;endtask always_comb sample(en);assign y=v>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "en",
+      "limit",
+      "offset",
+      "sel"
+    ],
+    "level": "blackbox",
+    "review": null
+  },
+  {
+    "name": "held",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always @(posedge clk)if(en)r<=code;assign y=r>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "field_overwrite",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);typedef struct {real a;real b;} rec;rec r;always_comb begin r.a=code;r.b=r.a;r.a=offset;end assign y=r.b>limit; endmodule",
+    "expected": [
+      "code",
+      "limit"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "dynamic_read_fixed_write",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r[0:1];always_comb begin r[0]=code;r[1]=offset;r[1]=limit;end assign y=r[sel[0]]>0.0; endmodule",
+    "expected": [
+      "code",
+      "limit",
+      "sel"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "self_task",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;task automatic bump(ref real v);v=v+offset;endtask always_comb begin r=code;bump(r);end assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "limit",
+      "offset"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "partial_task",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);logic [1:0] t;task automatic setv(input real a);t[0]=a>1.0;endtask always_comb setv(code);assign t[1]=^offset;assign y=t[0]; endmodule",
+    "expected": [
+      "code"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "branch_outputs",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r,v;task automatic sample(input logic a,output real x,output real z);if(a)begin x=code;z=offset;end else begin x=0;z=limit;end endtask always_comb sample(en,r,v);assign y=r>0; endmodule",
+    "expected": [
+      "code",
+      "en"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "event_delay",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always @(en) begin #1 r=code; end assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "event_wait",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always begin wait(en);r=code;wait(!en);end assign y=r>limit; endmodule",
+    "expected": [
+      "code",
+      "en",
+      "limit"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "bad_index",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r[0:1];always_comb begin r[0]=code;r[1]=offset;end assign y=r[2]>0; endmodule",
+    "expected": [],
+    "level": "stop",
+    "review": "Unknown real element"
+  },
+  {
+    "name": "edge_delay",
+    "src": "module top(input logic en,clk,input logic [1:0] sel,input logic [7:0] code,offset,limit,output wire y);real r;always @(posedge clk) r<=#5 code;assign y=r>limit; endmodule",
+    "expected": [
+      "clk",
+      "code",
+      "limit"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "seeded_rng",
+    "src": "module top(input logic [31:0] seed,input logic spare,output wire y);assign y=$urandom(seed)>1;endmodule",
+    "expected": ["seed"],
+    "level": ""
+  },
+  {
+    "name": "forever_wait",
+    "src": "module top(input logic a,en,other,output reg y);initial forever begin wait(en);#1 y=a;wait(!en);end endmodule",
+    "expected": ["a","en"],
+    "level": "conservative"
+  },
+  {
+    "name": "delay_variable",
+    "src": "module top(input logic en,a,other,output reg y);real td;assign td=en?2.0:1.0;always @(a) y<=#(td) a;endmodule",
+    "expected": [
+      "en",
+      "a"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "delay_wire",
+    "src": "module top(input logic a,en,other,output wire y);assign #(en?1:2) y=a;endmodule",
+    "expected": [
+      "a",
+      "en"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "delay_clock",
+    "src": "module top(input logic en,a,other,output reg y);always @(posedge a) y<=#(en?1:2) 1;endmodule",
+    "expected": [
+      "en",
+      "a"
+    ],
+    "level": "state",
+    "review": null
+  },
+  {
+    "name": "delayed_initial",
+    "src": "module top(input logic power_good,en,other,output reg y);initial begin y=0; #100; wait(power_good); y=en; end endmodule",
+    "expected": [
+      "power_good",
+      "en"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "two_events",
+    "src": "module top(input logic start,done,a,other,output reg y);reg tmp;always begin @(posedge start);tmp=a;@(posedge done);y=tmp;end endmodule",
+    "expected": [
+      "start",
+      "done",
+      "a"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "math",
+    "src": "module top(input real a,b,other,output real y);assign y=$exp(a)*$sqrt(b);endmodule",
+    "expected": [
+      "a",
+      "b"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "rng",
+    "src": "module top(input real a,other,output real y);assign y=a+$urandom();endmodule",
+    "expected": [
+      "a"
+    ],
+    "level": "",
+    "review": null
+  },
+  {
+    "name": "class_gain",
+    "src": "package cfg;class M;real scale;function new();scale=$urandom();endfunction function real f(input real x);return x*scale;endfunction endclass endpackage module top(input real v,input logic clk,output real y);import cfg::*;M m;initial m=new();always @(posedge clk)y<=m.f(v)+m.scale;endmodule",
+    "expected": [
+      "clk",
+      "v"
+    ],
+    "level": "conservative",
+    "review": null
+  },
+  {
+    "name": "external_state",
+    "src": "package cfg;real shared; class M;real scale;function new();scale=$urandom();endfunction function real f(input real x);shared=x;return x*scale;endfunction endclass endpackage module top(input real v,input logic clk,output real y);import cfg::*;M m;initial m=new();always @(posedge clk)y<=m.f(v)+m.scale;endmodule",
+    "expected": [],
+    "level": "stop",
+    "review": "Unclear object boundary"
+  },
+  {
+    "name": "package_parameter",
+    "src": "package cfg; parameter real SCALE=3.0; endpackage module top(input real a,other,output real y);import cfg::*;assign y=$sin(a*SCALE);endmodule",
+    "expected": [
+      "a"
+    ],
+    "level": "",
+    "review": null
+  }
+]

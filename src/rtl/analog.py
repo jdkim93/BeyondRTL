@@ -3,71 +3,12 @@ from collections import defaultdict
 import re
 import pyslang as sv
 
-from boundaries import identifier, port, stub
+from boundaries import identifier, port, stub, simple_initial
+from mixed_flow import Cut, OpaqueModel, Process, inspect_process, real_parts, safe_system_call
+from real_ports import interface
+from analog_objects import check_object
 
-
-def scalar_dependencies(symbol, targets):
-    """Track blocking updates in simple mixed processes, including branch joins.
-
-    Never narrow a dependency for a partial write, a call or a timed process.
-    Slang supplies control flow; each state maps symbols to their input sets.
-    """
-    if symbol.kind.name != "ProceduralBlock":
-        return None
-    unsupported = set()
-    def eligible(x):
-        if isinstance(x, sv.ast.Statement) and x.kind.name not in (
-                "List", "Block", "Conditional", "ExpressionStatement", "Empty"):
-            unsupported.add(x.kind.name)
-        if x.kind.name in ("Call", "HierarchicalValue", "Increment", "Decrement"):
-            unsupported.add(x.kind.name)
-        if x.kind.name == "Assignment" and (
-                x.left.kind.name != "NamedValue" or x.isCompound or x.isNonBlocking):
-            unsupported.add("nonblocking or partial assignment")
-    symbol.body.visit(eligible)
-    if unsupported:
-        return None
-
-    flow = sv.analysis.FlowAnalysis(symbol)
-    controls = set()
-    def inputs(expr):
-        env = flow.currentState or {}
-        result = set()
-        def read(x):
-            if x.kind.name == "NamedValue" and x.symbol.kind.name not in ("Parameter", "EnumValue"):
-                result.update(env.get(x.symbol.name, {x.symbol.name}))
-        expr.visit(read)
-        return result
-
-    def write(expr):
-        if flow.currentState is None:
-            unsupported.add("unreachable")
-        else:
-            flow.currentState[expr.left.symbol.name] = inputs(expr.right)
-
-    def condition(stmt):
-        for cond in stmt.conditions:
-            controls.update(inputs(cond.expr))
-
-    def join(left, right):
-        left, right = left or {}, right or {}
-        return {k: left.get(k, {k}) | right.get(k, {k}) for k in left.keys() | right.keys()}
-
-    flow.currentState = {}
-    flow.createTopState = dict
-    flow.onStateCopy = lambda state: dict(state or {})
-    flow.onBranchMerge = join
-    flow.onAssignment = write
-    flow.onConditionalBegin = condition
-    try:
-        flow.run(symbol.body)
-        state = flow.currentState or {}
-        if unsupported or flow.bad or not targets.keys() <= state.keys():
-            return None
-        return {key: state[key] | controls for key in targets}
-    finally:
-        # Avoid retaining the compilation through the callback closures.
-        flow.onAssignment = flow.onConditionalBegin = lambda _: None
+DEFAULT_SCALE = "1ns/1ps"
 
 
 def reads_and_writes(symbol):
@@ -162,73 +103,133 @@ def reads_and_writes(symbol):
                         unsupported.add("function side effect")
             fn.body.visit(captured)
             continue
-        if call.subroutineName not in (
-                "$itor", "$rtoi", "$bitstoreal", "$realtobits", "$signed", "$unsigned"):
+        if not safe_system_call(call):
             unsupported.add("unsupported call")
     if unsupported or not writes:
         raise ValueError(f"Review mixed process {symbol.hierarchicalPath}: {sorted(unsupported)}")
-    return scalar_dependencies(symbol, writes) or {key: reads for key in writes}, writes
+    return {key: reads for key in writes}, writes
 
 
-def model(instance):
+def merged_initial(s, merges):
+    if not merges or s.kind.name != "ProceduralBlock" or s.procedureKind.name != "Initial":
+        return False
+    writes = set()
+    def collect(x):
+        if x.kind.name == "Assignment" and x.left.kind.name == "NamedValue":
+            writes.add(x.left.symbol.name)
+    s.visit(collect)
+    return bool(writes & merges.keys()) and simple_initial(s)
+
+
+def model(instance, qualities=None, exposed=None, merges=None, roles=None):
+    merges = merges or {}
     body = instance.body
+    if exposed is None:
+        exposed = interface(instance)[1]
     widths = {}
     reals = set()
+    members = {s.name: s for s in body if s.kind.name in ("Net", "Variable")}
+    parts = {}
+    remove = set()
+    cuts = defaultdict(list)
+    objects = set()
+    object_reads = defaultdict(set)
+
+    def discard(node):
+        remove.add((node.sourceRange.start.offset, node.sourceRange.end.offset))
+
     for s in body:
         if s.kind.name in ("Net", "Variable", "Port"):
-            if s.type.isFloating:
+            if s.type.isClass:
+                if s.kind.name != "Variable" or s.syntax.parent.kind.name != "DataDeclaration":
+                    raise ValueError(f"Unsupported class boundary {s.hierarchicalPath}")
+                check_object(s)
+                discard(s.syntax.parent)
+                parts[s.name] = {s.name}
+                reals.add(s.name)
+                objects.add(s.name)
+                continue
+            if s.name in exposed:
+                widths[s.name] = 1
+                continue
+            keys = real_parts(s.type, s.name)
+            if keys:
                 if s.kind.name == "Port":
                     raise ValueError(f"Review real interface {s.hierarchicalPath}")
-                reals.add(s.name)
+                node = s.syntax.parent
+                if node.kind.name != "DataDeclaration" or (s.initializer and not s.type.isFloating):
+                    raise ValueError(f"Review initialized real variable {s.hierarchicalPath}")
+                discard(node)
+                parts[s.name] = keys
+                reals.update(keys)
             else:
                 widths[s.name] = s.type.bitWidth
     graph = defaultdict(set)
+    port_inits = {s.name: s.initializer for s in body if s.kind.name == "Port" and s.initializer}
+    for key in parts.keys() | merges.keys():
+        init = members[key].initializer or port_inits.get(key)
+        if init is not None:
+            if key not in parts:
+                discard(members[key].syntax.initializer)
+            graph[key].update(Process(parts, members).read(init, {}))
+    joined = set()
     outputs = {}
-    remove = set()
-    for node in body.syntax.members:
-        if node.kind.name == "DataDeclaration" and node.type.kind.name in ("RealType", "ShortRealType", "RealTimeType"):
-            if any(d.kind.name == "Declarator" and d.initializer for d in node.declarators):
-                raise ValueError("Review initialized real variable")
-            remove.add((node.sourceRange.start.offset, node.sourceRange.end.offset))
     for s in body:
         if s.kind.name not in ("ContinuousAssign", "ProceduralBlock"):
             continue
         # The loop interpreter is reserved for mixed processes. Purely
         # digital procedural loops belong to read_slang.
-        signals = set()
-        def detect(x):
-            if x.kind.name in ("MemberAccess", "ElementSelect") and x.type.isFloating:
-                raise ValueError(f"Review real array or field access in {instance.hierarchicalPath}")
-            if x.kind.name == "NamedValue" and x.symbol.type.isFloating:
-                signals.add(x.symbol.name)
-            if x.kind.name == "RealLiteral" or (x.kind.name == "Call" and x.type.isFloating):
-                signals.add("real")
-        s.visit(detect)
-        if not signals:
+        mixed, use_flow, calls = inspect_process(s)
+        if not mixed and not merged_initial(s, merges):
             continue
-        info = reads_and_writes(s)
-        if info is None:
-            continue
-        reads, writes = info
+        if use_flow:
+            cut = Process(parts, members).analyze(s, calls)
+            reads, writes = cut.reads, cut.writes
+            for obj in cut.objects:
+                for deps in reads.values():
+                    object_reads[obj].update(deps)
+            for target in writes:
+                cuts[target].append(cut)
+            for fn in calls:
+                if fn.subroutineKind.name == "Task" and fn in body:
+                    discard(fn.syntax)
+        else:
+            info = reads_and_writes(s)
+            if not info:
+                raise ValueError(f"Unresolved mixed process {s.hierarchicalPath}")
+            reads, writes = info
+            for target in writes:
+                cuts[target].append(Cut(reason="function or loop input union"))
+        if not writes:
+            raise ValueError(f"No mixed output boundary at {s.hierarchicalPath}")
         node = s.syntax
         if s.kind.name == "ContinuousAssign":
             node = node.parent
             if node.kind.name != "ContinuousAssign" or len(node.assignments) != 1:
                 raise ValueError("Review multiple or inline real assignments")
-        if node.kind.name not in ("AlwaysCombBlock", "ContinuousAssign", "AlwaysBlock"):
+        if node.kind.name not in ("AlwaysCombBlock", "ContinuousAssign", "AlwaysBlock", "AlwaysFFBlock") and not (
+                node.kind.name == "InitialBlock" and (simple_initial(s) or use_flow)):
             raise ValueError("Review sequential mixed logic")
-        remove.add((node.sourceRange.start.offset, node.sourceRange.end.offset))
+        discard(node)
         for target, (base, width) in writes.items():
-            if target in graph or (base not in reals and base not in widths):
+            if target in graph and target in merges:
+                joined.add(target)
+            elif target in graph or (base not in reals and base not in widths):
                 raise ValueError(f"Conflicting or unknown mixed driver: {target}")
             graph[target].update(reads[target])
             if base not in reals:
-                outputs[target] = width
+                outputs[target] = 1 if base in exposed else width
 
+    for obj in objects:
+        if obj not in graph:
+            raise ValueError(f"Uninitialized class object {obj}")
+        graph[obj].update(object_reads[obj])
+    if joined != merges.keys():
+        raise ValueError(f"Cannot isolate analog writers {sorted(merges.keys()-joined)}")
     result = []
     for target, width in sorted(outputs.items()):
         pending = list(graph[target])
-        visited = set()
+        visited = {target}
         inputs = {}
         while pending:
             key = pending.pop()
@@ -243,17 +244,86 @@ def model(instance):
                 inputs[identifier(key)] = widths[key]
             else:
                 raise ValueError(f"Unresolved mixed dependency {key}")
+        if qualities is not None:
+            affected = [c for k in visited for c in cuts.get(k, [])]
+            if roles is not None:
+                # Resolve timing/control expressions through internal real temporaries.
+                labels = {}
+                for kind in ("control", "timing"):
+                    todo = [k for c in affected for k in getattr(c, kind)]
+                    seen = set()
+                    while todo:
+                        key = todo.pop()
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        if key in inputs:
+                            labels[key] = kind
+                        elif key in reals:
+                            todo.extend(graph.get(key, ()))
+                roles[target] = labels
+            reasons = sorted({c.reason for c in affected if c.reason} |
+                             {merges[k] for k in visited if k in merges})
+            level = ("blackbox" if any(c.opaque for c in affected) else
+                     "conservative" if reasons else "state" if any(c.state for c in affected) else "")
+            qualities[target] = (level, ", ".join(reasons))
         result.append((target, width, sorted(inputs.items())))
     return sorted(remove), result
 
 
-def partition(texts, name, warnings):
-    if not any(re.search(r"\b(?:real|shortreal|realtime)\b", text) for text in texts):
+def opaque_leaf(instance, qualities, reason, merges=None):
+    """Only remove an isolated analog leaf with explicit input and output ports."""
+    inputs, outputs = [], []
+    removed = []
+    body = instance.body
+    for s in body:
+        k = s.kind.name
+        if k == "Port":
+            if s.name in (merges or {}) and s.initializer:
+                init = s.internalSymbol.syntax.initializer.sourceRange
+                removed.append((init.start.offset, init.end.offset))
+            if (s.direction.name not in ("In", "Out") or not (s.type.isIntegral or s.type.isFloating)
+                    or s.type.bitWidth < 1):
+                raise ValueError(f"Unclear analog port {s.hierarchicalPath}")
+            (inputs if s.direction.name == "In" else outputs).append(
+                (identifier(s.name), 1 if s.type.isFloating else s.type.bitWidth))
+        elif k in ("ContinuousAssign", "ProceduralBlock"):
+            if not inspect_process(s)[0] and not merged_initial(s, merges):
+                raise ValueError(f"Cannot isolate analog region from digital logic ({reason})")
+        elif k not in ("Net", "Variable", "Parameter", "TypeAlias", "Subroutine"):
+            raise ValueError(f"Cannot isolate analog boundary containing {k} ({reason})")
+    if not outputs:
+        raise ValueError(f"No outputs for opaque model ({reason})")
+
+    def guard(x):
+        if x.kind.name in ("HierarchicalValue", "HierarchicalReference"):
+            raise ValueError(f"External reference in opaque model {x.syntax}")
+
+    body.visit(guard)
+    for node in body.syntax.members:
+        if node.kind.name not in ("PortDeclaration", "ParameterDeclarationStatement"):
+            removed.append((node.sourceRange.start.offset, node.sourceRange.end.offset))
+    for target, _ in outputs:
+        qualities[target] = ("blackbox", str(reason))
+    return removed, [(key, width, sorted(inputs)) for key, width in sorted(outputs)]
+
+
+def needs_partition(text):
+    return re.search(r"\b(?:real|shortreal|realtime|wait|forever|class)\b|"
+                     r"\$(?:u?random|time|stime)", text)
+
+
+def partition(texts, name, warnings, port_types=None, merges=None, temporal=None):
+    merges = dict(merges or {})
+    if port_types is None:
+        port_types = {}
+    if temporal is not None and not temporal and not merges and not any(map(needs_partition, texts)):
         return texts
     # Reparse the expanded copy. Its byte offsets are independent of includes and macros.
     source = "\n".join(texts)
     tree = sv.syntax.SyntaxTree.fromText(source)
     options = sv.ast.CompilationOptions()
+    options.defaultTimeScale = sv.TimeScale.fromString(DEFAULT_SCALE)
     options.topModules = {name}
     options.flags |= sv.ast.CompilationFlags.DisableInstanceCaching
     compilation = sv.ast.Compilation(sv.Bag([options]))
@@ -263,16 +333,37 @@ def partition(texts, name, warnings):
     if errors:
         raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     plans = {}
+    replacements = set()
 
     def inspect(x):
         if x.kind.name != "Instance":
             return
         syntax = x.body.syntax
-        if not syntax or not re.search(r"\b(?:real|shortreal|realtime)\b", str(syntax)):
+        if not syntax:
             return
         key = syntax.endmodule.location.offset
-        plan = model(x)
-        removed, outputs = plan
+        qualities = {}
+        roles = {}
+        try:
+            writers = merges.pop(x.hierarchicalPath, {})
+            ports, signals, changes = interface(x, warnings, writers)
+            if (temporal is not None and x.definition.name not in temporal and
+                    not writers and not signals and not needs_partition(str(syntax))):
+                return
+            if ports and port_types.setdefault(x.definition.name, ports) != ports:
+                raise ValueError("Conflicting real port specializations")
+            replacements.update(changes)
+            try:
+                removed, outputs = model(x, qualities, signals, writers, roles)
+            except OpaqueModel as reason:
+                roles.clear()
+                removed, outputs = opaque_leaf(x, qualities, reason, writers)
+        except ValueError as error:
+            raise ValueError(f"Mixed boundary {x.hierarchicalPath}: {error}") from error
+        for target, (level, reason) in qualities.items():
+            if reason:
+                warnings.add(f"Analog {level} {x.hierarchicalPath}.{target}: {reason}")
+        outputs = [(t, w, ins, qualities[t][0], signals, roles.get(t, {})) for t, w, ins in outputs]
         known, variants = plans.setdefault(key, (removed, []))
         if removed != known:
             raise ValueError(f"Review parameter-dependent real boundary at {x.hierarchicalPath}")
@@ -281,25 +372,34 @@ def partition(texts, name, warnings):
             variants.append(outputs)
 
     root.visit(inspect)
-    edits = []
+    if merges:
+        raise ValueError(f"Unresolved analog writers in {sorted(merges)}")
+    edits = list(replacements)
     stubs = []
     for end, (removed, variants) in plans.items():
         edits.extend((a, b, "") for a, b in removed)
         signatures = set()
         for outputs in variants:
-            signature = tuple(sorted((signal, width) for target, w, inputs in outputs
+            signature = tuple(sorted((signal, width) for target, w, inputs, _, _, _ in outputs
                                      for signal, width in [*inputs, (target, w)]))
             if signature in signatures:
                 raise ValueError("Ambiguous mixed boundary specialization")
             signatures.add(signature)
             condition = " && ".join(f"$bits({key}) == {w}" for key, w in signature)
-            for target, width, inputs in outputs:
-                ty = f"SIW_analog_{len(stubs)}"
+            for target, width, inputs, level, signals, labels in outputs:
+                tag = level + "_" if level else ""
+                ty = f"SIW_analog_{tag}{len(stubs)}"
                 if ty in source:
                     raise ValueError(f"Boundary name collision: {ty}")
-                ports = [port("input", f"in{i}", w) for i, (_, w) in enumerate(inputs)]
+                names = [f"{labels.get(n, 'in')}{i}" for i, (n, _) in enumerate(inputs)]
+                ports = [port("input", names[i], w) for i, (_, w) in enumerate(inputs)]
                 ports.append(port("output", "result", width))
                 stubs.append(stub(ty, ports))
+                types = {names[i]: signals[n] for i, (n, _) in enumerate(inputs) if n in signals}
+                if target in signals:
+                    types["result"] = signals[target]
+                if types:
+                    port_types[ty] = types
                 args = ", ".join([key for key, _ in inputs] + [target])
                 cell = f"{ty} u_{ty}({args});"
                 if len(variants) > 1:
@@ -307,7 +407,7 @@ def partition(texts, name, warnings):
                 edits.append((end, end, f"\n{cell}\n"))
     if not edits:
         return texts
-    warnings.add("Real-valued paths use conservative signal dependencies")
+    warnings.add("Real-valued paths use signal dependencies, without numerical simulation")
     raw = source.encode("utf8")
     for start, end, new in sorted(edits, reverse=True):
         raw = raw[:start] + new.encode("utf8") + raw[end:]

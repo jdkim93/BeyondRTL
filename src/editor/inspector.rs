@@ -78,6 +78,12 @@ impl Editor {
                         if let Some(source) = &self.project.instances[&id].rtl_source {
                             ui.label(format!("RTL · {source}"));
                         }
+                        if self.project.definitions[&def].removed(){
+                            ui.strong(&self.project.instances[&id].name);
+                            ui.label(&self.project.definitions[&def].name);
+                            ui.label("Absent from optimized RTL. Shown for review only, excluded from Trace.");
+                            return;
+                        }
                         let boundary = self.project.definitions[&def].boundary_label();
                         if let Some(label) = boundary {
                             ui.label(self.instance_path());
@@ -103,6 +109,18 @@ impl Editor {
                                 f32::INFINITY,
                             )
                             .changed();
+                        }
+                        if let Some(ty) = self.project.definitions[&def].rtl_type.as_deref() {
+                            let warning = if ty.starts_with("SIW_analog_blackbox_") {
+                                Some("Analog black box · Trace includes all boundary inputs.")
+                            } else if ty.starts_with("SIW_analog_conservative_") {
+                                Some("Conservative analog Trace · Some paths may be extra.")
+                            } else {
+                                None
+                            };
+                            if let Some(text) = warning {
+                                ui.colored_label(ui.visuals().warn_fg_color, text);
+                            }
                         }
                         ui.add_space(4.);
                         ui.horizontal_wrapped(|ui| {
@@ -214,9 +232,16 @@ impl Editor {
                     self.dirty |= design::name_field(ui, &mut p.name, name_width)
                         .on_hover_text("Edit port name")
                         .changed();
-                    trim |= design::bit_width(ui, &mut p.width).changed();
+                    if let Some(t) = p.real_type {
+                        ui.monospace(t.label());
+                        return;
+                    }
+                    if design::bit_width(ui, &mut p.width).changed() {
+                        p.rtl_range = None;
+                        trim = true;
+                    }
                     ui.label(
-                        RichText::new(format!("[{}:0]", p.width - 1))
+                        RichText::new(p.slice(0,p.width))
                             .monospace()
                             .size(design::DATA_TEXT_SIZE)
                             .color(ui.visuals().text_color()),
@@ -263,7 +288,11 @@ impl Editor {
                     if ui.link(self.end_label(w.to)).clicked() {
                         navigate = Some((w.from, w.to.instance));
                     }
-                    ui.label(format!("{} → [{}:0]", w.range_label(),w.width-1));
+                    if let Some(t) = self.project.port(w.from).and_then(|p| p.real_type) {
+                        ui.label(t.label());
+                    } else {
+                        ui.label(format!("{} → {}", self.project.port(w.from).unwrap().slice(w.source_lsb,w.width), self.project.port(w.to).unwrap().slice(0,w.width)));
+                    }
                     if ui.button("Disconnect").clicked() {
                         remove = Some(i);
                     }

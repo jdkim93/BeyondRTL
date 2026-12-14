@@ -68,7 +68,12 @@ fn visit(
     }
     if let Some(links) = &p.audit {
         if links.iter().any(|link| !link.valid(p)) {
-            error("audit_influence", "audit".into(), None, "Invalid audit endpoint or bit range".into());
+            error(
+                "audit_influence",
+                "audit".into(),
+                None,
+                "Invalid audit endpoint or bit range".into(),
+            );
         }
     }
     if p.version != (if p.audit.is_some() { 2 } else { 1 }) {
@@ -86,6 +91,38 @@ fn visit(
             None,
             "Invalid allocation range".into(),
         )
+    }
+    for (kind, entries) in [
+        (
+            "logic_blocks",
+            p.logic_blocks
+                .iter()
+                .filter_map(|(id, b)| b.siw_id.as_ref().map(|v| (*id, v)))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "groups",
+            p.groups
+                .iter()
+                .filter_map(|(id, g)| g.siw_id.as_ref().map(|v| (*id, v)))
+                .collect(),
+        ),
+    ] {
+        let mut seen = BTreeSet::new();
+        for (id, token) in entries {
+            if token.trim().is_empty()
+                || token.trim() != token
+                || token.chars().any(char::is_control)
+                || !seen.insert(token)
+            {
+                error(
+                    "design_id",
+                    format!("{kind}/{id}/siw_id"),
+                    None,
+                    format!("Duplicate or invalid {kind} permanent ID {token:?}"),
+                );
+            }
+        }
     }
     let mut ids = BTreeSet::new();
     let mut check_id = |id, field: String| {
@@ -112,7 +149,14 @@ fn visit(
     }
     for (id, d) in &p.definitions {
         for (j, q) in d.ports.iter().enumerate() {
-            if q.width == 0 {
+            if q.real_type.is_some() && q.width != 1 {
+                error(
+                    "real_width",
+                    format!("definitions/{id}/ports/{j}/width"),
+                    None,
+                    format!("Real port {} must have one lane", q.name),
+                );
+            } else if q.width == 0 {
                 error(
                     "port_width",
                     format!("definitions/{id}/ports/{j}/width"),
@@ -198,6 +242,17 @@ fn visit(
                 }
             }
         }
+        if p.port(w.from)
+            .zip(p.port(w.to))
+            .is_some_and(|(a, b)| a.real_type.is_some() != b.real_type.is_some())
+        {
+            error(
+                "real_connection",
+                field.clone(),
+                Some(w.to.instance),
+                "Real and digital ports require a converter".into(),
+            );
+        }
         if w.width == 0
             || p.port(w.from)
                 .zip(p.port(w.to))
@@ -221,7 +276,7 @@ fn visit(
     }
     if advice {
         for (&host, g) in &p.logic_blocks {
-            if g.members.is_empty() {
+            if g.members.is_empty() && g.paths.is_none() {
                 report.incomplete.push(issue(
                     "empty_logic_group",
                     format!("{base}/logic_blocks/{host}/members"),
@@ -242,11 +297,21 @@ fn visit(
                         instance: id,
                         port: q.id,
                     }) {
+                        if q.output && q.rtl_gap.is_some() {
+                            continue;
+                        }
                         report.incomplete.push(issue(
-                            "unconnected_port",
+                            match q.rtl_gap.as_deref() {
+                                Some("Open") => "open_input",
+                                Some(_) => "undriven",
+                                None => "unconnected_port",
+                            },
                             format!("{base}/definitions/{}/ports/{j}", i.definition),
                             instance(id),
-                            format!("No wire for port {}", q.name),
+                            q.rtl_gap.as_ref().map_or_else(
+                                || format!("No wire for port {}", q.name),
+                                |s| format!("{} · {s} (no driver)", q.name),
+                            ),
                         ))
                     }
                 }
@@ -294,7 +359,14 @@ fn report(p: &Project, advice: bool) -> Report {
     let mut locations = BTreeMap::new();
     paths(p, p, p.name.clone(), &mut locations);
     let mut r = Report::default();
-    visit(p, "", &p.name, &mut r, advice && p.audit.is_none(), &locations);
+    visit(
+        p,
+        "",
+        &p.name,
+        &mut r,
+        advice && p.audit.is_none(),
+        &locations,
+    );
     r.valid = r.errors.is_empty();
     r
 }

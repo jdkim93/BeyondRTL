@@ -29,9 +29,10 @@ impl<'a> Lanes<'a> {
                 "$and" | "$or" | "$xor" | "$xnor" | "$mux" | "$bweqx" | "$add" | "$sub" | "$mul",
             ) => (&["A", "B"], "Y"),
             (Kind::Combi, "$bwmux") => (&["A", "B", "S"], "Y"),
-            (Kind::Combi, "$not" | "$pos" | "$neg" | "$shl" | "$sshl" | "$shr" | "$sshr") => {
-                (&["A"], "Y")
-            }
+            (
+                Kind::Combi,
+                "$buf" | "$not" | "$pos" | "$neg" | "$shl" | "$sshl" | "$shr" | "$sshr",
+            ) => (&["A"], "Y"),
             (
                 Kind::Sequential,
                 "$dff" | "$dffe" | "$adff" | "$adffe" | "$sdff" | "$sdffe" | "$sdffce" | "$dlatch"

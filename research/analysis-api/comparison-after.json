@@ -1481,9 +1481,15 @@
       },
       "diagnostics": []
     },
-    "reason": "Review mixed function with output arguments",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "missing",
@@ -1679,9 +1685,16 @@
       },
       "diagnostics": []
     },
-    "reason": "Review mixed process top: ['Timed']",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "clk",
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "missing",
@@ -2498,9 +2511,16 @@
       },
       "diagnostics": []
     },
-    "reason": "Review real array or field access in top",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "offset",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "exact",
@@ -2703,9 +2723,14 @@
       },
       "diagnostics": []
     },
-    "reason": "Review real array or field access in top",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "extra",
@@ -3544,9 +3569,15 @@
       },
       "diagnostics": []
     },
-    "reason": "Review real array or field access in top",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "code",
+        "limit",
+        "sel"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "extra",
@@ -3728,9 +3759,15 @@
       },
       "diagnostics": []
     },
-    "reason": "Unresolved mixed dependency v",
     "siw": {
-      "status": "review"
+      "status": "exact",
+      "signals": [
+        "code",
+        "en",
+        "limit"
+      ],
+      "extra": [],
+      "missing": []
     },
     "plain": {
       "status": "missing",

@@ -9,6 +9,14 @@ use std::{
 
 #[derive(Deserialize)]
 struct Analysis {
+    structure: std::collections::BTreeMap<String, super::wiring::Sheet>,
+    regions: std::collections::BTreeMap<String, String>,
+    tags: std::collections::BTreeMap<String, super::Tags>,
+    holes: Vec<(String, String)>,
+    port_types: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, crate::model::RealType>,
+    >,
     choices: Vec<String>,
     sources: usize,
     warnings: Vec<String>,
@@ -30,13 +38,28 @@ impl Slang {
         work: &tempfile::TempDir,
         top: &Path,
         files: &[PathBuf],
+        settings: &super::defines::Settings,
     ) -> Result<Vec<String>, String> {
         let dir = work.path();
+        fs::write(dir.join("wiring.py"), include_str!("wiring.py")).map_err(|e| e.to_string())?;
+        fs::write(dir.join("regions.py"), include_str!("regions.py")).map_err(|e| e.to_string())?;
+        fs::write(dir.join("annotations.py"), include_str!("annotations.py"))
+            .map_err(|e| e.to_string())?;
         fs::write(dir.join("analyze.py"), include_str!("analyze.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("boundaries.py"), include_str!("boundaries.py"))
             .map_err(|e| e.to_string())?;
         fs::write(dir.join("analog.py"), include_str!("analog.py")).map_err(|e| e.to_string())?;
-        let request = serde_json::json!({"top":top, "files":files});
+        fs::write(
+            dir.join("analog_objects.py"),
+            include_str!("analog_objects.py"),
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(dir.join("real_ports.py"), include_str!("real_ports.py"))
+            .map_err(|e| e.to_string())?;
+        fs::write(dir.join("mixed_flow.py"), include_str!("mixed_flow.py"))
+            .map_err(|e| e.to_string())?;
+        let request = serde_json::json!({"top":top, "files":files,
+            "defines":settings.defines,"includes":settings.includes});
         fs::write(dir.join("request.json"), request.to_string()).map_err(|e| e.to_string())?;
         Ok(self.run(work, None)?.choices)
     }
@@ -47,12 +70,12 @@ impl Slang {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let out = cmd
-            .current_dir(work.path())
-            .args(["-B", "-X", "utf8", "analyze.py"])
-            .args(name)
-            .output()
-            .map_err(|e| format!("Cannot run Slang adapter {}: {e}", self.0.display()))?;
+        let out = super::progress::output(
+            cmd.current_dir(work.path())
+                .args(["-B", "-X", "utf8", "analyze.py"])
+                .args(name),
+        )
+        .map_err(|e| format!("Cannot run Slang adapter {}: {e}", self.0.display()))?;
         if !out.status.success() {
             return Err(format!(
                 "Slang: {}",
@@ -70,13 +93,20 @@ impl Slang {
         // Preserve RAM boundaries. Lowering an entire SoC to individual
         // memory bits can exhaust the WASM runtime before JSON export.
         let script = format!(
-            "read_slang -j 1 --single-unit --keep-hierarchy --top {name} {files}\n\
+            "read_slang -j 1 --no-proc --no-synthesis-define --timescale 1ns/1ps --single-unit --keep-hierarchy --top {name} {files}\n\
              hierarchy -check -top {name}\n\
-             proc\ndelete t:$print\nmemory -nomap\nopt\ncheck -assert\n\
+             setattr -set keep 1 t:* t:$* %d\n\
+             design -save original\nsetattr -set keep 1 w:*\nproc\ndelete t:$print\nmemory -nomap\n\
+             write_json -noscopeinfo original.json\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o checks.log check\n\
              write_json -noscopeinfo design.json\n"
         );
+        let mut flattened = false;
         let mut result = match elaborate(work, &script) {
-            Err(e) if e.contains("hierarchical reference across preserved module boundary") => {
+            Err(e)
+                if report.regions.is_empty()
+                    && e.contains("hierarchical reference across preserved module boundary") =>
+            {
+                flattened = true;
                 let mut flat = elaborate(work, &script.replace(" --keep-hierarchy", ""))?;
                 flat.warnings.insert(
                     0,
@@ -87,7 +117,36 @@ impl Slang {
             }
             other => other?,
         };
+        super::progress::stage("Comparing original and optimized signals")?;
+        super::retention::compare(
+            &mut result,
+            Netlist::read(&work.path().join("original.json"))?,
+        );
         restore_names(&mut result, name);
+        result.tags = report.tags;
+        result.regions = report.regions;
+        if !flattened {
+            super::wiring::bind(&mut result, name, report.structure)?;
+        }
+        result.real_ports = report.port_types;
+        // A dummy slot keeps positional syntax valid only during elaboration.
+        for (ty, pin) in report.holes {
+            if let Some(m) = result.modules.get_mut(&ty) {
+                m.ports.remove(&pin);
+            }
+            for c in result
+                .modules
+                .values_mut()
+                .flat_map(|m| m.cells.values_mut())
+                .filter(|c| c.ty == ty)
+            {
+                if c.connections.get(&pin).is_some_and(|bits| !bits.is_empty()) {
+                    return Err(format!("Unexpected driver at unresolved slot {ty}.{pin}"));
+                }
+                c.connections.remove(&pin);
+                c.port_directions.remove(&pin);
+            }
+        }
         for module in result.modules.values_mut() {
             for cell in module.cells.values_mut() {
                 if let Some(src) = cell.attributes.src.as_deref().filter(|s| !s.contains('|')) {

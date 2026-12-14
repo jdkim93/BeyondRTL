@@ -117,10 +117,7 @@ pub fn save(
     expected: &[u8],
     project: &Project,
 ) -> Result<(Arc<[u8]>, Option<PathBuf>), String> {
-    project.validate()?;
-    let bytes: Arc<[u8]> = serde_json::to_vec_pretty(project)
-        .map_err(|e| e.to_string())?
-        .into();
+    let bytes = project.snapshot_bytes()?;
     let dir = path.parent().ok_or("Missing project directory")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     temp.write_all(&bytes)

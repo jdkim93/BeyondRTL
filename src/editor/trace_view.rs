@@ -30,6 +30,7 @@ pub(super) struct TraceView {
     endpoints: [Option<Address>; 2],
     result: ResultSet,
     extra: BTreeSet<usize>,
+    selected_pin: Option<Pin>,
     search: [String; 2],
     candidates: String,
     pub(super) zoom: f32,
@@ -86,6 +87,7 @@ impl Editor {
         v.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         v.job = None;
         v.extra.clear();
+        v.selected_pin = None;
         v.result = Default::default();
         if v.zoom == 0. {
             v.zoom = 1.;
@@ -97,7 +99,8 @@ impl Editor {
         });
     }
     pub(super) fn trace_workspace(&mut self, ctx: &Context) {
-        self.trace_view.show(ctx, &mut self.message);
+        let keys = self.workspace_shortcuts_available(ctx);
+        self.trace_view.show(ctx, &mut self.message, keys);
         if let Some(mut path) = self.trace_view.reveal.take() {
             let block = path.pop();
             if let (Some(id), Some(g)) = (block, self.trace_view.graph.as_ref()) {
@@ -145,6 +148,7 @@ impl TraceView {
             self.candidates_for = None;
         }
         self.extra.clear();
+        self.selected_pin = None;
         self.display_order.clear();
         self.result = Default::default();
         self.job = None;
@@ -168,7 +172,54 @@ impl TraceView {
             let _ = tx.send(g.query_task(from, to, &cancel));
         });
     }
-    fn show(&mut self, ctx: &Context, message: &mut String) {
+    fn expansion_controls(&mut self, ui: &mut Ui, display: &DisplayMap, keys: bool) {
+        let selected = self.selected_pin;
+        let shortcuts = keys
+            && !super::shortcuts::editing_text(ui.ctx())
+            && !ui
+                .ctx()
+                .memory(|m| m.any_popup_open() || m.top_modal_layer().is_some());
+        for (driver, label, key, tip) in [
+            (
+                true,
+                "Driver",
+                Key::D,
+                "Show the sources driving the selected port",
+            ),
+            (
+                false,
+                "Load",
+                Key::L,
+                "Show the receivers driven by the selected port",
+            ),
+        ] {
+            let enabled = selected.is_some_and(|n| display.adjacent(n, driver).next().is_some());
+            let response = ui
+                .add_enabled(enabled, Button::new(label).shortcut_text(key.name()))
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(tip)
+                .on_disabled_hover_text(if selected.is_some() {
+                    "No neighbor in this direction"
+                } else {
+                    "Select a port in Trace first"
+                });
+            if enabled
+                && (response.clicked()
+                    || (shortcuts && super::shortcuts::function_pressed(ui.ctx(), key)))
+            {
+                self.extra
+                    .extend(display.adjacent(selected.unwrap(), driver));
+            }
+        }
+        if ui
+            .add_enabled(!self.extra.is_empty(), Button::new("Reset expansion"))
+            .clicked()
+        {
+            self.extra.clear();
+            self.selected_pin = None;
+        }
+    }
+    fn show(&mut self, ctx: &Context, message: &mut String, keys: bool) {
         if let Some(g) = self.index_job.as_ref().and_then(|j| j.try_recv().ok()) {
             self.index_job = None;
             self.graph = Some(Arc::new(g));
@@ -338,9 +389,13 @@ impl TraceView {
             let colors = trace_palette(ui);
             ui.horizontal_wrapped(|ui| {
                 for (label, color, dashed) in [
-                    (if g.audit { "Audit influence" } else { "Route" }, colors.group, false),
+                    (
+                        if g.audit { "Audit influence" } else { "Route" },
+                        colors.group,
+                        false,
+                    ),
                     ("Neighbor", colors.muted, false),
-                    ("Incomplete branch", colors.trace, true),
+                    ("Possible influence", colors.trace, true),
                 ] {
                     let (r, _) = ui.allocate_exact_size(vec2(16., 10.), Sense::hover());
                     let stroke = Stroke::new(2., color);
@@ -355,12 +410,7 @@ impl TraceView {
                     ui.label(label);
                 }
                 ui.separator();
-                if ui
-                    .add_enabled(!self.extra.is_empty(), Button::new("Reset expansion"))
-                    .clicked()
-                {
-                    self.extra.clear();
-                }
+                self.expansion_controls(ui, &display, keys);
                 if self.endpoints.iter().all(Option::is_some)
                     && self.result.pins.is_empty()
                     && self.job.is_none()
@@ -386,16 +436,27 @@ impl TraceView {
         }
         text.push_str("\nPorts\n");
         for &n in &projected.pins {
-            text.push_str(&format!("{}\n", display.labels[n]));
+            text.push_str(&format!(
+                "{}{}\n",
+                display.labels[n],
+                if g.uncertain_fanin.contains(&n) {
+                    " [incomplete fan-in]"
+                } else {
+                    ""
+                }
+            ));
         }
         text.push_str("\nPropagation\n");
         for &i in &projected.edges {
             let e = &display.links[i];
             text.push_str(&format!(
-                "{} -> {} [{:?}]\n",
+                "{} -> {} [{:?}{}]\n",
                 display.link_label(g, e, 0),
                 display.link_label(g, e, 1),
-                e.kind
+                e.kind,
+                e.stage
+                    .map(|s| format!(" · {}", s.label()))
+                    .unwrap_or_default()
             ));
         }
         text
@@ -614,7 +675,7 @@ impl TraceView {
             if let Some(spans) = e.ranges {
                 for (side, n) in e.pins.into_iter().enumerate() {
                     let [lsb, width] = spans[side];
-                    if width < g.pins[n].width as u32 {
+                    if width < g.pins[n].width as u32 || g.pins[n].rtl_range.is_some() {
                         ranges
                             .entry(n)
                             .or_default()
@@ -630,7 +691,7 @@ impl TraceView {
             let highlighted = projected.edges.contains(&i);
             let col = if !highlighted {
                 colors.muted
-            } else if matches!(e.kind, Relation::Incomplete | Relation::PossibleInfluence) {
+            } else if e.kind.uncertain() {
                 colors.trace
             } else {
                 colors.group
@@ -644,7 +705,7 @@ impl TraceView {
             let tip = *path.last().unwrap();
             let direction = vec2(-b_dir, 0.);
             let stroke = Stroke::new(if highlighted { 1.8 } else { 1. }, col);
-            if matches!(e.kind, Relation::Incomplete | Relation::PossibleInfluence) {
+            if e.kind.uncertain() {
                 painter.extend(Shape::dashed_line(
                     &path,
                     stroke,
@@ -715,6 +776,10 @@ impl TraceView {
                     if !drawn && response.hovered() {
                         ui.painter().line_segment([c, end], Stroke::new(1., col));
                     }
+                    if response.clicked() {
+                        self.selected_pin = Some(n);
+                    }
+                    let response = response.on_hover_cursor(CursorIcon::PointingHand);
                     if !expandable {
                         continue;
                     }
@@ -733,14 +798,20 @@ impl TraceView {
                     colors.body
                 };
                 block_symbols::port(ui.painter(), c, z, display::output(g, n), col, fill);
+                if self.selected_pin == Some(n) {
+                    ui.painter()
+                        .circle_stroke(c, (8. * z).max(5.), Stroke::new(2., colors.trace));
+                }
                 let painter = ui.painter().with_clip_rect(r.intersect(clip));
+                let name = ranges
+                    .get(&n)
+                    .filter(|r| r.len() == 1)
+                    .and_then(|r| r.first())
+                    .unwrap_or(&g.pins[n].name);
                 let galley = painter.layout_no_wrap(
-                    ranges
-                        .get(&n)
-                        .filter(|r| r.len() == 1)
-                        .and_then(|r| r.first())
-                        .unwrap_or(&g.pins[n].name)
-                        .clone(),
+                    g.pins[n]
+                        .real_type
+                        .map_or_else(|| name.clone(), |t| format!("{name} · {}", t.label())),
                     FontId::monospace(inspector_style::DATA_TEXT_SIZE * z),
                     col,
                 );
@@ -752,9 +823,51 @@ impl TraceView {
                 let label = anchor.anchor_size(c - vec2(sign * 20. * z, 0.), galley.size());
                 painter.rect_filled(label.expand2(vec2(2. * z, 0.)), 0., fill);
                 painter.galley(label.min, galley, col);
-                if let Some(parts) = ranges.get(&n) {
-                    ui.interact(label, ui.id().with(("range", n)), Sense::hover())
-                        .on_hover_text(parts.iter().cloned().collect::<Vec<_>>().join(", "));
+                let mut tips = ranges
+                    .get(&n)
+                    .map(|s| s.iter().cloned().collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if let Some(role) = g.input_roles.get(&n) {
+                    tips.push(format!("Input · {role}"));
+                }
+                for &i in g.up[n].iter().chain(&g.down[n]) {
+                    let edge = &g.edges[i];
+                    if edge.kind.uncertain() || edge.kind == Relation::Logic {
+                        tips.push(format!(
+                            "{} → {} · {}{}",
+                            g.pins[edge.a].name,
+                            g.pins[edge.b].name,
+                            edge.kind.evidence(),
+                            g.stages
+                                .get(&i)
+                                .map(|s| format!(" · {}", s.label()))
+                                .unwrap_or_default()
+                        ));
+                    }
+                }
+                tips.sort();
+                tips.dedup();
+                if g.uncertain_fanin.contains(&n) {
+                    tips.push("Incomplete or conservative upstream dependencies".into());
+                }
+                tips.push("Click to select · D Driver · L Load".into());
+                let hit = ui
+                    .interact(
+                        label.intersect(r),
+                        ui.id().with(("range", n)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(tips.join("\n"));
+                let dot = ui
+                    .interact(
+                        Rect::from_center_size(c, Vec2::splat(8. * z)),
+                        ui.id().with(("pin", n)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if hit.clicked() || dot.clicked() {
+                    self.selected_pin = Some(n);
                 }
             }
         }
@@ -767,6 +880,61 @@ impl TraceView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires Slang and Yosys"]
+    fn guide_example_reaches_editor_and_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("control.sv");
+        let guide = include_str!("../project_guides/rtl.instructions.md");
+        let code = guide
+            .split_once("```systemverilog")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0;
+        std::fs::write(&f, code).unwrap();
+        let import = crate::rtl::TopImport::open(&f).unwrap();
+        let super::super::RtlImportStep::Ready(p, _, warnings) =
+            super::super::RtlImportStep::compile(import, "control".into()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(p.logic_blocks.len(), 1, "{warnings:?}");
+        assert_eq!(p.groups.len(), 1);
+        assert_eq!(p.groups.values().next().unwrap().siw_id.as_deref(), Some("g_ctrl_01"));
+        assert_eq!(p.logic_blocks.values().next().unwrap().siw_id.as_deref(), Some("b_decode_01"));
+        let g = Graph::build(&p);
+        let pin = |s: &str| g.labels.iter().position(|n| n == s).unwrap();
+        for (input, role) in [("clk", "FF clock"), ("valid", "FF data")] {
+            let from = pin(&format!("control/$inputs.{input}"));
+            let to = pin("control/$outputs.grant");
+            let trace = TraceView {
+                result: g.query(from, Some(to)),
+                endpoints: [from, to].map(|n| Some((g.pins[n].block.clone(), g.pins[n].id))),
+                display: Some(Arc::new(DisplayMap::new(&g))),
+                ..Default::default()
+            };
+            let report = trace.report(&g);
+            assert!(
+                report.contains("$decode") && report.contains(role),
+                "{report}"
+            );
+        }
+        let mut editor = Editor::with_project(*p);
+        let ctx = Context::default();
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280., 800.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| editor.canvas(ui));
+            },
+        );
+        assert!(output.shapes.len() > editor.project.instances.len());
+    }
+
     #[test]
     fn nested_wire_stays_between_ports_and_ends_at_input_rim() {
         for z in [0.5, 1., 2.] {
@@ -918,6 +1086,57 @@ mod tests {
         assert!(view.extra.is_empty());
     }
     #[test]
+    fn driver_and_load_follow_uart_signal_and_ignore_search_typing() {
+        let project = crate::project_files::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/uart16550"),
+        )
+        .unwrap();
+        let g = Graph::build(&project);
+        let map = DisplayMap::new(&g);
+        let pin = g
+            .labels
+            .iter()
+            .position(|s| s == "uart_top/regs/transmitter/fifo_tx.push")
+            .unwrap();
+        for (key, side) in [(Key::D, 0), (Key::L, 1)] {
+            let expected: BTreeSet<_> = map.neighbors[pin][side].iter().copied().collect();
+            assert!(!expected.is_empty());
+            for typing in [true, false] {
+                let ctx = Context::default();
+                let mut view = TraceView {
+                    selected_pin: Some(pin),
+                    ..Default::default()
+                };
+                let _ = ctx.run(
+                    RawInput {
+                        events: vec![Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            if typing {
+                                ui.text_edit_singleline(&mut String::new()).request_focus();
+                            }
+                            view.expansion_controls(ui, &map, true);
+                        });
+                    },
+                );
+                if typing {
+                    assert!(view.extra.is_empty());
+                } else {
+                    assert_eq!(view.extra, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn port_stubs_expand_only_one_side_and_body_expands_both() {
         let mut p = Project::example();
         let w = p.connections[0].clone();
@@ -979,6 +1198,7 @@ mod tests {
                     },
                 );
                 if step == 2 && side.is_some() {
+                    assert_eq!(view.selected_pin, Some(pin));
                     assert!(
                         view.extra.is_empty(),
                         "A stub click leaked to the module body"

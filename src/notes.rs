@@ -173,9 +173,9 @@ pub(crate) fn resolve_in(root: &Project, p: &Project, owner: Id, target: Target)
             target,
             label: format!("{}.{}", KEYWORDS[usize::from(port.output)], port.name),
             detail: format!(
-                "{} · {} bit",
+                "{} · {}",
                 if port.output { "OUT" } else { "IN" },
-                port.width
+                port.type_label()
             ),
         });
     }
@@ -201,7 +201,7 @@ pub(crate) fn resolve_in(root: &Project, p: &Project, owner: Id, target: Target)
                 inst.name,
                 pin.name
             ),
-            format!("{} bit", pin.width),
+            pin.type_label(),
         )
     } else {
         (

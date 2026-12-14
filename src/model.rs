@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::Write, path::Path};
 
 pub type Id = u64;
+
+// Local numeric keys are allocated independently on each import. Only a
+// Logic Block or Signal Group needs an identity shared with source RTL.
+pub(crate) fn new_design_id() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("OS random generator unavailable");
+    format!("{:032x}", u128::from_le_bytes(bytes))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Module,
@@ -10,7 +19,7 @@ pub enum Kind {
 }
 
 /// Occurrence role shared by the design sheet and its trace snapshot.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum BlockRole {
     Design(Kind),
     Auxiliary(Kind),
@@ -37,14 +46,72 @@ impl Project {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RealType {
+    Real,
+    ShortReal,
+    RealTime,
+}
+impl RealType {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Real => "real",
+            Self::ShortReal => "shortreal",
+            Self::RealTime => "realtime",
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Port {
+    /// One indivisible dependency lane. No digital bit selection is valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub real_type: Option<RealType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtl_gap: Option<String>,
+    /// Occurrence-specific upstream uncertainty retained in a review copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review_incomplete: bool,
+    /// All lanes in this input fragment fed only proven removed logic.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rtl_pruned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtl_range: Option<[i64; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rtl_span: Option<(String, usize)>,
     pub id: Id,
     pub name: String,
     pub output: bool,
     pub width: u16,
+}
+impl Port {
+    pub fn bounds(&self) -> [i64; 2] {
+        self.rtl_range
+            .filter(|[l, r]| l.abs_diff(*r) == u64::from(self.width.saturating_sub(1)))
+            .unwrap_or_else(|| {
+                // Legacy fragments already store a zero-based right-hand offset.
+                let right = self
+                    .rtl_span
+                    .as_ref()
+                    .and_then(|(_, low)| u32::try_from(*low).ok())
+                    .unwrap_or(0);
+                [
+                    i64::from(right) + i64::from(self.width) - 1,
+                    i64::from(right),
+                ]
+            })
+    }
+    pub fn slice(&self, offset: u16, width: u16) -> String {
+        let [l, r] = self.bounds();
+        let step = if l < r { -1 } else { 1 };
+        let low = r + step * i64::from(offset);
+        format!("[{}:{low}]", low + step * (i64::from(width) - 1))
+    }
+
+    pub fn type_label(&self) -> String {
+        self.real_type
+            .map_or_else(|| format!("{} bit", self.width), |t| t.label().into())
+    }
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
@@ -58,6 +125,9 @@ pub struct Definition {
     pub ports: Vec<Port>,
 }
 impl Definition {
+    pub fn removed(&self) -> bool {
+        self.rtl_type.as_deref() == Some("$siw_removed") && self.ports.is_empty()
+    }
     pub const MIN_WIDTH: f32 = 234.;
     pub fn boundary_label(&self) -> Option<&'static str> {
         self.boundary_output.map(|output| {
@@ -76,7 +146,9 @@ impl Definition {
         let mut width = Self::MIN_WIDTH;
         for port in &self.ports {
             let side = usize::from(port.output);
-            let suffix = if port.width > 1 && !port.name.ends_with(']') {
+            let suffix = if let Some(t) = port.real_type {
+                t.label().len() + 3
+            } else if port.width > 1 && !port.name.ends_with(']') {
                 (port.width - 1).ilog10() as usize + 6
             } else {
                 0
@@ -121,6 +193,7 @@ impl Wire {
     pub fn available_width(&self, source_width: u16, sink_width: u16) -> u16 {
         source_width.saturating_sub(self.source_lsb).min(sink_width)
     }
+    #[cfg(test)]
     pub fn range_label(&self) -> String {
         format!(
             "[{}:{}]",
@@ -131,6 +204,8 @@ impl Wire {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalGroup {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siw_id: Option<String>,
     pub name: String,
     pub blocks: [Id; 2],
     pub collapsed: bool,
@@ -275,6 +350,11 @@ impl Project {
         let def = self.instances[&instance].definition;
         let id = self.id();
         self.definitions.get_mut(&def).unwrap().ports.push(Port {
+            real_type: None,
+            rtl_gap: None,
+            review_incomplete: false,
+            rtl_pruned: false,
+            rtl_range: None,
             rtl_span: None,
             id,
             name: format!("{}_{id}", if output { "out" } else { "in" }),
@@ -297,6 +377,9 @@ impl Project {
         );
         if pa.output == pb.output {
             return Err("Select an output and an input.".into());
+        }
+        if pa.real_type.is_some() != pb.real_type.is_some() {
+            return Err("Connect a real signal to a real port or use a converter.".into());
         }
         let (from, to) = if pa.output { (a, b) } else { (b, a) };
         let occupied = self.connections.iter().any(|w| w.to == to)
@@ -332,6 +415,9 @@ impl Project {
         let w = &self.connections[i];
         let source = self.port(w.from).ok_or("Missing source port")?;
         let sink = self.port(to).ok_or("Missing input port")?;
+        if source.real_type.is_some() || sink.real_type.is_some() {
+            return Err("Real signals cannot be sliced.".into());
+        }
         if msb < lsb || msb >= source.width {
             return Err(format!(
                 "Select bits within [{}:0], MSB first.",
@@ -347,6 +433,7 @@ impl Project {
         Ok(())
     }
     pub fn trim_connections(&mut self) {
+        self.trim_logic_paths();
         let mut wires = std::mem::take(&mut self.connections);
         for wire in &mut wires {
             wire.width = wire.width.min(wire.available_width(
@@ -365,6 +452,7 @@ impl Project {
         self.groups.insert(
             id,
             SignalGroup {
+                siw_id: Some(new_design_id()),
                 name: format!("group_{id}"),
                 blocks: [a, b],
                 collapsed: true,
@@ -398,7 +486,7 @@ impl Project {
                 .iter()
                 .find(|p| p.name == label);
             if let Some(p) = existing {
-                if p.output != output || p.width != width {
+                if p.output != output || p.width != width || p.real_type.is_some() {
                     return Err(format!("Port {label} has incompatible direction or width."));
                 }
                 let end = End {
@@ -549,10 +637,25 @@ impl Project {
     pub(crate) fn write_json(&self, dir: &Path, create: bool) -> Result<(), String> {
         self.validate()?;
         let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        serde_json::to_writer_pretty(&mut temp, self).map_err(|e| e.to_string())?;
-        temp.flush()
-            .and_then(|_| temp.as_file().sync_all())
-            .map_err(|e| e.to_string())?;
+        // Standalone exports have no watcher that needs an in-memory copy.
+        let mut writer = std::io::BufWriter::with_capacity(128 * 1024, &mut temp);
+        serde_json::to_writer_pretty(&mut writer, self).map_err(|e| e.to_string())?;
+        writer.flush().map_err(|e| e.to_string())?;
+        drop(writer);
+        Self::persist_json(temp, dir, create)
+    }
+    pub(crate) fn snapshot_bytes(&self) -> Result<std::sync::Arc<[u8]>, String> {
+        self.validate()?;
+        serde_json::to_vec_pretty(self)
+            .map(Into::into)
+            .map_err(|e| e.to_string())
+    }
+    pub(crate) fn persist_json(
+        temp: tempfile::NamedTempFile,
+        dir: &Path,
+        create: bool,
+    ) -> Result<(), String> {
+        temp.as_file().sync_all().map_err(|e| e.to_string())?;
         let path = dir.join("project.json");
         if create {
             temp.persist_noclobber(path)

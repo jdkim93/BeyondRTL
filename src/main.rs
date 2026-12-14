@@ -30,10 +30,16 @@ fn software_renderer() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = WgpuSetupCreateNew::default();
     setup.instance_descriptor.backends = wgpu::Backends::DX12;
     setup.native_adapter_selector = Some(Arc::new(|adapters, surface| {
-        adapters.iter().find(|adapter| {
-            adapter.get_info().device_type == wgpu::DeviceType::Cpu
-                && surface.is_none_or(|s| adapter.is_surface_supported(s))
-        }).cloned().ok_or_else(|| "No Windows Direct3D 12 software adapter (WARP) supports this window.".into())
+        adapters
+            .iter()
+            .find(|adapter| {
+                adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                    && surface.is_none_or(|s| adapter.is_surface_supported(s))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                "No Windows Direct3D 12 software adapter (WARP) supports this window.".into()
+            })
     }));
     eframe::egui_wgpu::WgpuConfiguration {
         wgpu_setup: setup.into(),
@@ -49,7 +55,20 @@ fn main() -> eframe::Result<()> {
     }
     if matches!(
         args.first().and_then(|v| v.to_str()),
-        Some("validate" | "inspect" | "connections" | "trace" | "--help" | "-h")
+        Some(
+            "analyze"
+                | "diff"
+                | "search"
+                | "references"
+                | "registers"
+                | "issues"
+                | "validate"
+                | "inspect"
+                | "connections"
+                | "trace"
+                | "--help"
+                | "-h"
+        )
     ) {
         if args[0] == "--help" || args[0] == "-h" {
             println!("{}", cli::HELP);
@@ -63,7 +82,7 @@ fn main() -> eframe::Result<()> {
                 }
             }
             Err(e) => {
-                eprintln!("{}", serde_json::json!({"error":e}));
+                println!("{}", serde_json::json!({"error":e}));
                 std::process::exit(1)
             }
         }
@@ -75,7 +94,7 @@ fn main() -> eframe::Result<()> {
                 return Err("Expected NETLIST MODULE OUTPUT_DIRECTORY".into());
             }
             let p = rtl::Netlist::read(std::path::Path::new(&args[1]))?
-                .project(args[2].to_str().ok_or("Invalid module name")?)?;
+                .outline(args[2].to_str().ok_or("Invalid module name")?, &mut vec![])?;
             let dir = std::path::Path::new(&args[3]);
             if project_files::data_dir(&dir).join("project.json").exists() {
                 return Err("Output already contains project.json".into());
@@ -89,10 +108,16 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
-    let folder = if args.len() == 2 && args[0] == "--open-project" {
-        Some(std::path::PathBuf::from(&args[1]))
-    } else {
-        None
+    let (folder, defines) = match rtl::defines::launch_args(&args) {
+        Ok(settings) => settings,
+        Err(e) => {
+            eprintln!("{e}");
+            rfd::MessageDialog::new()
+                .set_title("Invalid launch options")
+                .set_description(e)
+                .show();
+            std::process::exit(2);
+        }
     };
     let options = eframe::NativeOptions {
         #[cfg(feature = "software")]
@@ -101,8 +126,10 @@ fn main() -> eframe::Result<()> {
         wgpu_options: software_renderer(),
         viewport: eframe::egui::ViewportBuilder::default()
             .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/siliconworks.png"))
-                    .expect("invalid bundled SiliconWorks icon"),
+                eframe::icon_data::from_png_bytes(include_bytes!(
+                    "../assets/icon/siliconworks.png"
+                ))
+                .expect("invalid bundled SiliconWorks icon"),
             )
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([920.0, 620.0]),
@@ -114,9 +141,13 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             #[cfg(feature = "software")]
             if let Some(state) = &cc.wgpu_render_state {
-                eprintln!("SiliconWorks software renderer: {:?}", state.adapter.get_info());
+                eprintln!(
+                    "SiliconWorks software renderer: {:?}",
+                    state.adapter.get_info()
+                );
             }
             let mut app = editor::Editor::new(cc);
+            app.launch_defines = defines;
             if let Some(path) = folder {
                 app.open_project(path);
             }

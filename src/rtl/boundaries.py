@@ -42,9 +42,90 @@ def loop_counter(driver, signal):
     return driver.sourceRange.start in controls and writes == controls
 
 
-def coverage(manager, signal):
+def simple_initial(proc):
+    """Only straight-line assignments, without timing or indirect writes."""
+    def simple(stmt):
+        k = stmt.kind.name
+        if k == "Block":
+            return stmt.blockKind.name == "Sequential" and simple(stmt.body)
+        if k == "List":
+            return all(simple(s) for s in stmt.list)
+        if k != "ExpressionStatement" or stmt.expr.kind.name != "Assignment":
+            return False
+        a = stmt.expr
+        return a.left.kind.name == "NamedValue" and not a.timingControl
+    return simple(proc.body)
+
+
+def analog_update(proc, signal):
+    # A real calculation in an unrelated assignment must not legitimize
+    # competing digital writes in the same process.
+    mixed = False
+
+    def visit(x):
+        nonlocal mixed
+        k = x.kind.name
+        if k == "Assignment" and (x.left.kind.name != "NamedValue" or x.left.symbol != signal):
+            return sv.ast.VisitAction.Skip
+        if k == "RealLiteral" or (k in ("NamedValue", "Call", "MemberAccess", "ElementSelect")
+                                  and x.type.isFloating):
+            mixed = True
+
+    proc.visit(visit)
+    return mixed
+
+
+def analog_writers(signal, drivers):
+    """Recognize whole variable updates, never net resolution or partial writes."""
+    if signal.kind.name != "Variable" or any(
+            d.bounds != (0, signal.type.bitWidth - 1) for d in drivers):
+        return None
+    initial = set()
+    updates = set()
+    for d in drivers:
+        p = d.containingSymbol
+        if p.kind.name == "InstanceBody" and signal.syntax and getattr(signal.syntax, "initializer", None):
+            initial.add(p)
+        elif p.kind.name != "ProceduralBlock":
+            return None
+        elif p.procedureKind.name == "Initial" and simple_initial(p):
+            initial.add(p)
+        elif p.procedureKind.name == "Always":
+            updates.add(p)
+        else:
+            return None
+    if len(initial) > 1 or not updates:
+        return None
+    if not signal.type.isFloating:
+        # Digital targets qualify only for distinct, explicit analog events.
+        events = set()
+        for p in updates:
+            if p.body.kind.name != "Timed" or not analog_update(p, signal):
+                return None
+            event = p.body.timing
+            if len(updates) > 1:
+                if event.kind.name != "SignalEvent" or event.edge.name not in ("PosEdge", "NegEdge"):
+                    return None
+                expr = event.expr
+                bit = None
+                if expr.kind.name == "ElementSelect" and expr.selector.constant is not None:
+                    bit = int(expr.selector.constant.value)
+                    expr = expr.value
+                if expr.kind.name != "NamedValue":
+                    return None
+                events.add((expr.symbol, bit, event.edge.name))
+        if len(updates) > 1 and len(events) != len(updates):
+            return None
+    return "initialization and update" if len(updates) == 1 else "multiple analog writers"
+
+
+def coverage(manager, signal, merges=None):
     """Check native driver intervals before optimization can erase a conflict."""
     intervals = sorted(manager.getDrivers(signal), key=lambda d: d.bounds)
+    if signal.kind.name == "Net" and signal.netType.name in ("supply0", "supply1"):
+        if intervals:
+            raise ValueError(f"Conflicting supply driver: {signal.hierarchicalPath}")
+        return "full"
     if not intervals:
         return "none"
     if len(intervals) > 1 and all(loop_counter(d, signal) for d in intervals):
@@ -61,6 +142,9 @@ def coverage(manager, signal):
                 if (prior.containingSymbol == driver.containingSymbol and
                         driver.containingSymbol.kind.name == "ProceduralBlock"):
                     continue
+                if merges is not None and (reason := analog_writers(signal, intervals)):
+                    merges[signal.name] = reason
+                    return "full"
                 raise ValueError(f"Review overlapping drivers at {signal.hierarchicalPath} "
                                  f"(bit offsets {low}..{min(high, prior.bounds[1])})")
         contiguous &= low <= end + 1
@@ -68,7 +152,7 @@ def coverage(manager, signal):
     return "full" if contiguous and end + 1 == signal.type.bitWidth else "partial"
 
 
-def missing_stubs(root, warnings, manager):
+def missing_stubs(root, warnings, manager, merges=None, holes=None):
     # Each occurrence contributes evidence. Never infer from the spelling of a pin.
     types = defaultdict(dict)
     styles = {}
@@ -82,8 +166,13 @@ def missing_stubs(root, warnings, manager):
         # instance path to the project or count its drivers a second time.
         body = instance.canonicalBody or instance.body
         members = list(body)
-        driven = {s.name: coverage(manager, s) for s in members
+        local = {} if merges is not None else None
+        driven = {s.name: coverage(manager, s, local) for s in members
                   if s.kind.name in ("Net", "Variable")}
+        if local:
+            merges[instance.hierarchicalPath] = local
+            for key, reason in local.items():
+                warnings.add(f"Analog {instance.hierarchicalPath}.{key}: {reason}, union of dependencies")
         missing = [s for s in members if s.kind.name == "UninstantiatedDef"]
         if not missing:
             return
@@ -157,6 +246,9 @@ def missing_stubs(root, warnings, manager):
             if len(evidence) > 1:
                 raise ValueError(f"Conflicting black box pin {ty}.{key}")
             # A positional hole still consumes a slot. Its dummy input is never connected.
+            if not evidence and holes is not None:
+                holes.append((ty, key))
+                warnings.add(f"Unconnected slot {ty}.{key}: unknown width and direction, omitted")
             direction, width = next(iter(evidence), ("input", 1))
             ports.append(port(direction, key, width))
         result.append(stub(ty, ports))

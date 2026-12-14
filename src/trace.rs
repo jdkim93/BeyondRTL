@@ -12,10 +12,13 @@ pub type Pin = usize;
 #[derive(Default)]
 pub struct Graph {
     pub audit: bool,
+    local_only: bool,
+    pub stages: BTreeMap<usize, crate::logic_block::Stage>,
+    pub input_roles: BTreeMap<Pin, &'static str>,
+    pub uncertain_fanin: BTreeSet<Pin>,
     pub interface_pins: BTreeSet<Pin>,
     pub labels: Vec<String>,
     pub virtual_groups: BTreeSet<Path>,
-    summaries: BTreeMap<Pin, Vec<Pin>>,
     pub roles: BTreeMap<Path, crate::model::BlockRole>,
     pub names: BTreeMap<Path, String>,
     pub pins: Vec<Port>,
@@ -26,6 +29,8 @@ pub struct Graph {
     pub up: Vec<Vec<usize>>,
 }
 pub struct Port {
+    pub rtl_range: Option<[i64; 2]>,
+    pub real_type: Option<crate::model::RealType>,
     pub block: Path,
     pub id: Id,
     pub name: String,
@@ -37,9 +42,25 @@ pub enum Relation {
     Wire,
     Boundary,
     Logic,
-    Incomplete,
     Influence,
     PossibleInfluence,
+    Conservative,
+    BlackBox,
+}
+impl Relation {
+    pub fn uncertain(self) -> bool {
+        matches!(
+            self,
+            Self::PossibleInfluence | Self::Conservative | Self::BlackBox
+        )
+    }
+    pub fn evidence(self) -> &'static str {
+        match self {
+            Self::BlackBox => "black_box",
+            Self::PossibleInfluence | Self::Conservative => "conservative",
+            _ => "confirmed",
+        }
+    }
 }
 pub struct Edge {
     pub a: Pin,
@@ -68,14 +89,28 @@ fn append(p: &[Id], id: Id) -> Path {
 }
 impl Graph {
     pub fn build(root: &Project) -> Self {
-        let mut g = Self::default();
+        Self::build_mode(root, root, false)
+    }
+    #[cfg(test)]
+    pub(crate) fn local(p: &Project) -> Self {
+        Self::import_sheet(p, &Project::empty())
+    }
+    /// Traverse only analysis regions. Real child modules remain external endpoints.
+    pub(crate) fn import_sheet(sheet: &Project, regions: &Project) -> Self {
+        Self::build_mode(sheet, regions, true)
+    }
+    fn build_mode(root: &Project, library: &Project, local_only: bool) -> Self {
+        let mut g = Self {
+            local_only,
+            ..Self::default()
+        };
         g.audit = root.audit.is_some();
         g.roles.insert(
             vec![],
             crate::model::BlockRole::Design(crate::model::Kind::Module),
         );
         g.names.insert(vec![], root.name.clone());
-        g.sheet(root, root, &[], &mut BTreeSet::new());
+        g.sheet(root, library, &[], &mut BTreeSet::new());
         if let Some(links) = &root.audit {
             for link in links {
                 if let (Some(&a), Some(&b)) = (g.ids.get(&link.from), g.ids.get(&link.to)) {
@@ -90,6 +125,28 @@ impl Graph {
                         g.push_edge(a, b, kind, link.transfer);
                     }
                 }
+            }
+        }
+        // Completeness is separate from evidence for each individual arc.
+        let mut queue: VecDeque<_> = g
+            .edges
+            .iter()
+            .filter(|e| e.kind.uncertain())
+            .map(|e| e.b)
+            .collect();
+        if !g.audit {
+            queue.extend((0..g.pins.len()).filter(|&n| {
+                if g.pins[n].output {
+                    return false;
+                }
+                let edges = &g.up[n];
+                edges.is_empty()
+                    || (edges.len() == 1 && g.edges[edges[0]].transfer.width[1] < g.pins[n].width)
+            }));
+        }
+        while let Some(n) = queue.pop_front() {
+            if g.uncertain_fanin.insert(n) {
+                queue.extend(g.down[n].iter().map(|&i| g.edges[i].b));
             }
         }
         g.labels = (0..g.pins.len()).map(|i| g.label(i)).collect();
@@ -110,7 +167,10 @@ impl Graph {
         if width == 0 {
             return;
         }
-        let transfer = if matches!(kind, Relation::Logic | Relation::Incomplete) {
+        let transfer = if matches!(
+            kind,
+            Relation::Logic | Relation::Conservative | Relation::BlackBox
+        ) {
             Transfer {
                 start: [0, 0],
                 width: [self.pins[a].width, self.pins[b].width],
@@ -139,6 +199,9 @@ impl Graph {
     fn sheet(&mut self, p: &Project, root: &Project, path: &[Id], stack: &mut BTreeSet<String>) {
         let mut lookup = BTreeMap::new();
         for (&id, inst) in &p.instances {
+            if p.definitions[&inst.definition].removed() {
+                continue;
+            }
             let owner = p
                 .logic_owner(id)
                 .map(|o| append(path, o))
@@ -149,6 +212,9 @@ impl Graph {
                 .insert(block.clone(), p.display_name(id).into_owned());
             for port in &p.definitions[&inst.definition].ports {
                 let n = self.pins.len();
+                if self.audit && port.review_incomplete {
+                    self.uncertain_fanin.insert(n);
+                }
                 if p.definitions[&inst.definition].boundary_output.is_some() {
                     self.interface_pins.insert(n);
                 }
@@ -162,6 +228,8 @@ impl Graph {
                 self.ports.entry(block.clone()).or_default().push(n);
                 self.ids.insert((block.clone(), port.id), n);
                 self.pins.push(Port {
+                    rtl_range: port.rtl_range.map(|_| port.bounds()),
+                    real_type: port.real_type,
                     block: block.clone(),
                     id: port.id,
                     name: port.name.clone(),
@@ -203,7 +271,16 @@ impl Graph {
         }
         for (&id, inst) in &p.instances {
             let d = &p.definitions[&inst.definition];
-            if d.boundary_output.is_some() || p.logic_blocks.contains_key(&id) {
+            if self.local_only
+                && d.kind == crate::model::Kind::Module
+                && !d
+                    .rtl_type
+                    .as_ref()
+                    .is_some_and(|k| root.modules.contains_key(k))
+            {
+                continue;
+            }
+            if d.removed() || d.boundary_output.is_some() || p.logic_blocks.contains_key(&id) {
                 continue;
             }
             let block = append(path, id);
@@ -246,35 +323,120 @@ impl Graph {
                         }
                     }
                 }
-                self.complete_boundary(&block);
             } else {
                 let lanes = lanes::Lanes::new(d);
-                let relation = if d.kind == crate::model::Kind::Module {
-                    Relation::Incomplete
-                } else {
+                let ty = d.rtl_type.as_deref().unwrap_or_default();
+                let relation = if ty.starts_with("SIW_analog_conservative_")
+                    || ty.starts_with("SIW_analog_state_")
+                {
+                    Relation::Conservative
+                } else if ty
+                    .strip_prefix("SIW_analog_")
+                    .is_some_and(|s| s.parse::<usize>().is_ok())
+                {
                     Relation::Logic
+                } else if d.kind == crate::model::Kind::Module {
+                    // A user module with only ports has no internal path.
+                    // Imported opaque cells retain their type but have no sheet.
+                    if ty.is_empty() {
+                        continue;
+                    }
+                    Relation::BlackBox
+                } else {
+                    Relation::Conservative
                 };
                 let pin = |port| lookup[&End { instance: id, port }];
                 for a in d.ports.iter().filter(|p| !p.output) {
+                    if lanes.is_some() {
+                        if let Some((name, _)) = &a.rtl_span {
+                            let role = match name.as_str() {
+                                "CLK" => "clock",
+                                "ARST" | "SRST" | "CLR" => "reset",
+                                "SET" => "set",
+                                "EN" | "ALOAD" => "enable",
+                                "S" => "select",
+                                "B" if matches!(ty, "$shl" | "$shr" | "$sshl" | "$sshr") => "shift",
+                                "A" | "B" | "D" | "AD" => "data",
+                                _ => "unknown",
+                            };
+                            self.input_roles.insert(pin(a.id), role);
+                        }
+                    }
                     for b in d.ports.iter().filter(|p| p.output) {
                         match lanes.as_ref().map(|l| l.mapping(a, b)) {
                             Some(lanes::Mapping::Disjoint) => (),
                             Some(lanes::Mapping::Parallel(t)) => {
-                                self.push_edge(pin(a.id), pin(b.id), relation, t)
+                                self.push_edge(pin(a.id), pin(b.id), Relation::Logic, t)
                             }
                             Some(lanes::Mapping::Ranges(ranges)) => {
                                 for t in ranges {
-                                    self.push_edge(pin(a.id), pin(b.id), relation, t);
+                                    self.push_edge(pin(a.id), pin(b.id), Relation::Conservative, t);
                                 }
                             }
-                            _ => self.edge(pin(a.id), pin(b.id), relation, [0, 0], 1),
+                            _ => {
+                                let control = lanes.is_some()
+                                    && a.width == 1
+                                    && a.rtl_span.as_ref().is_some_and(|(n, _)| {
+                                        matches!(
+                                            n.as_str(),
+                                            "CLK" | "EN" | "ARST" | "SRST" | "ALOAD" | "S"
+                                        )
+                                    });
+                                self.edge(
+                                    pin(a.id),
+                                    pin(b.id),
+                                    if control { Relation::Logic } else { relation },
+                                    [0, 0],
+                                    1,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+        // Follow only explicit boundary bindings. A dead branch must not
+        // introduce dependencies on unrelated outputs of this container.
         for (&host, g) in &p.logic_blocks {
             self.virtual_groups.insert(append(path, host));
+            for link in g.paths.iter().flatten() {
+                let pin = |port| {
+                    lookup
+                        .get(&End {
+                            instance: host,
+                            port,
+                        })
+                        .copied()
+                };
+                for &to in &link.to {
+                    if let (Some(a), Some(b)) = (pin(link.from), pin(to)) {
+                        if link.transfer.fits(self.pins[a].width, self.pins[b].width) {
+                            self.stages.insert(self.edges.len(), link.stage);
+                            if link.stage != crate::logic_block::Stage::Combi {
+                                let label = link.stage.label();
+                                self.input_roles
+                                    .entry(a)
+                                    .and_modify(|v| {
+                                        if *v != label {
+                                            *v = "multiple FF roles"
+                                        }
+                                    })
+                                    .or_insert(label);
+                            }
+                            self.push_edge(
+                                a,
+                                b,
+                                if link.uncertain {
+                                    Relation::Conservative
+                                } else {
+                                    Relation::Logic
+                                },
+                                link.transfer,
+                            );
+                        }
+                    }
+                }
+            }
             for (&id, ends) in &g.bindings {
                 let Some(&outer) = lookup.get(&End {
                     instance: host,
@@ -299,66 +461,12 @@ impl Graph {
                     }
                 }
             }
-            self.complete_boundary(&append(path, host));
         }
     }
-    // Only a branch that actually reaches a dead end justifies widening its input.
-    fn complete_boundary(&mut self, block: &Path) {
-        let local = self.ports.get(block).cloned().unwrap_or_default();
-        for input in local
-            .iter()
-            .copied()
-            .filter(|&p| !self.pins[p].output)
-            .collect::<Vec<_>>()
-        {
-            let mut todo = vec![input];
-            let mut seen = BTreeSet::new();
-            let mut dead = false;
-            let mut reached = BTreeSet::new();
-            while let Some(n) = todo.pop() {
-                if !seen.insert(n) {
-                    continue;
-                }
-                if n != input && self.pins[n].block == *block {
-                    reached.insert(n);
-                    continue;
-                }
-                if let Some(outputs) = self.summaries.get(&n) {
-                    if outputs.is_empty() {
-                        dead = true;
-                        break;
-                    }
-                    todo.extend(outputs);
-                    continue;
-                }
-                let mut any = false;
-                for &e in &self.down[n] {
-                    let edge = &self.edges[e];
-                    if self.pins[edge.b].block.starts_with(block) {
-                        any = true;
-                        todo.push(edge.b);
-                    }
-                }
-                if !any {
-                    dead = true;
-                    break;
-                }
-            }
-            if dead {
-                for &out in &local {
-                    if self.pins[out].output {
-                        reached.insert(out);
-                        self.edge(input, out, Relation::Incomplete, [0, 0], 1);
-                    }
-                }
-            }
-            self.summaries.insert(input, reached.into_iter().collect());
-        }
-    }
-
     fn walk(
         &self,
         start: Pin,
+        bits: std::ops::Range<u16>,
         reverse: bool,
         stop: Option<Pin>,
         allow: Option<&BTreeSet<(Pin, u16)>>,
@@ -368,7 +476,7 @@ impl Graph {
         let mut seen = BTreeSet::new();
         let mut result = ResultSet::default();
         let mut expanded = BTreeSet::new();
-        for bit in 0..self.pins[start].width {
+        for bit in bits {
             if allow.is_none_or(|s| s.contains(&(start, bit))) {
                 todo.push_back((start, bit));
             }
@@ -413,11 +521,42 @@ impl Graph {
         self.query_task(from, to, &AtomicBool::new(false))
     }
     pub fn query_task(&self, from: Pin, to: Option<Pin>, cancel: &AtomicBool) -> ResultSet {
-        let allow = to.map(|t| self.walk(t, true, Some(from), None, cancel).0);
-        self.walk(from, false, to, allow.as_ref(), cancel).1
+        self.query_bits(from, to, None, None, cancel)
+    }
+    pub fn query_bits(
+        &self,
+        from: Pin,
+        to: Option<Pin>,
+        source: Option<std::ops::Range<u16>>,
+        sink: Option<std::ops::Range<u16>>,
+        cancel: &AtomicBool,
+    ) -> ResultSet {
+        let allow = to.map(|t| {
+            self.walk(
+                t,
+                sink.unwrap_or(0..self.pins[t].width),
+                true,
+                Some(from),
+                None,
+                cancel,
+            )
+            .0
+        });
+        self.walk(
+            from,
+            source.unwrap_or(0..self.pins[from].width),
+            false,
+            to,
+            allow.as_ref(),
+            cancel,
+        )
+        .1
     }
     pub fn inside_at(&self, e: &Edge, pin: Pin) -> bool {
-        if matches!(e.kind, Relation::Logic | Relation::Incomplete) {
+        if matches!(
+            e.kind,
+            Relation::Logic | Relation::Conservative | Relation::BlackBox
+        ) {
             return true;
         }
         let other = if e.a == pin { e.b } else { e.a };
@@ -448,7 +587,65 @@ mod tests {
         }
     }
     #[test]
-    fn a_dead_branch_widens_only_its_own_input_and_query_prunes_other_routes() {
+    fn contracted_json_restores_only_declared_paths() {
+        let mut p = Project::empty();
+        let id = p.place_logic_block([0.; 2]);
+        let from = pin(&mut p, id, false).port;
+        let to = pin(&mut p, id, true).port;
+        let other = pin(&mut p, id, true).port;
+        p.logic_blocks.get_mut(&id).unwrap().paths = Some(vec![crate::logic_block::LogicPath {
+            from,
+            to: vec![to],
+            transfer: Transfer {
+                start: [0; 2],
+                width: [1; 2],
+                parallel: true,
+            },
+            stage: crate::logic_block::Stage::Clock,
+            uncertain: false,
+        }]);
+        let saved = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+        let g = Graph::build(&saved);
+        let n = |port| g.ids[&(vec![id], port)];
+        assert_eq!(
+            g.query(n(from), None).pins,
+            BTreeSet::from([n(from), n(to)])
+        );
+        assert_eq!(g.input_roles[&n(from)], "FF clock");
+        assert!(g.up[n(other)].is_empty());
+        p.logic_blocks.get_mut(&id).unwrap().paths.as_mut().unwrap()[0]
+            .transfer
+            .width = [2; 2];
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn empty_module_and_logic_block_stop_even_with_wires_on_both_sides() {
+        for group in [false, true] {
+            let mut p = Project::empty();
+            let src = p.place(Kind::Module, [0., 0.]);
+            let dst = p.place(Kind::Module, [400., 0.]);
+            let host = if group {
+                p.place_logic_block([200., 0.])
+            } else {
+                p.place(Kind::Module, [200., 0.])
+            };
+            let a = pin(&mut p, src, true);
+            let b = pin(&mut p, host, false);
+            let c = pin(&mut p, host, true);
+            let d = pin(&mut p, dst, false);
+            p.connect(a, b).unwrap();
+            p.connect(c, d).unwrap();
+            let saved = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+            let g = Graph::build(&saved);
+            let idx = |e: End| g.ids[&(vec![e.instance], e.port)];
+            assert_eq!(g.query(idx(a), None).pins, BTreeSet::from([idx(a), idx(b)]));
+            assert!(g.query(idx(a), Some(idx(d))).pins.is_empty());
+            assert!(g.query(idx(c), Some(idx(d))).pins.contains(&idx(d)));
+            assert!(g.up[idx(c)].is_empty());
+        }
+    }
+    #[test]
+    fn dead_branch_stops_without_widening_the_remaining_routes() {
         let mut p = Project::empty();
         let host = p.place(Kind::Combi, [0., 0.]);
         p.logic_blocks.insert(host, Default::default());
@@ -475,13 +672,11 @@ mod tests {
         let g = Graph::build(&p);
         let idx = |e: End| g.ids[&(vec![host], e.port)];
         let r = g.query(idx(a), None);
-        assert!(r.pins.contains(&idx(x)) && r.pins.contains(&idx(y)));
-        let path = g.query(idx(a), Some(idx(y)));
-        assert!(!path.pins.contains(&idx(x)));
-        assert!(path
-            .edges
-            .iter()
-            .any(|&i| g.edges[i].kind == Relation::Incomplete));
+        assert!(r.pins.contains(&idx(x)));
+        assert!(r.pins.contains(&g.ids[&(vec![host, dead], di.port)]));
+        assert!(!r.pins.contains(&idx(y)));
+        assert!(g.query(idx(a), Some(idx(y))).pins.is_empty());
+        assert!(g.query(idx(b), Some(idx(y))).pins.contains(&idx(y)));
         assert!(g.query(idx(b), Some(idx(x))).pins.is_empty());
         assert_eq!(g.neighbors(idx(a), true).count(), 2);
         assert_eq!(g.neighbors(idx(a), false).count(), 0);
@@ -515,6 +710,8 @@ mod tests {
         let mut g = Graph::default();
         for (i, width) in [1, 2, 1].into_iter().enumerate() {
             g.pins.push(Port {
+                rtl_range: None,
+                real_type: None,
                 block: vec![i as Id],
                 id: i as Id,
                 name: String::new(),

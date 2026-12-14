@@ -43,7 +43,7 @@ impl Transfer {
             self.start[j]..self.start[j] + self.width[j]
         })
     }
-    fn then(self, next: Self) -> Option<Self> {
+    pub(crate) fn then(self, next: Self) -> Option<Self> {
         let lo = self.start[1].max(next.start[0]);
         let hi = (self.start[1] + self.width[1]).min(next.start[0] + next.width[0]);
         if hi <= lo {
@@ -129,11 +129,7 @@ fn influences(g: &Graph, public: &BTreeMap<Pin, Address>) -> Vec<Influence> {
                 let Some(next) = span.then(edge.transfer) else {
                     continue;
                 };
-                let uncertain = incomplete
-                    || matches!(
-                        edge.kind,
-                        Relation::Incomplete | Relation::PossibleInfluence
-                    );
+                let uncertain = incomplete || edge.kind.uncertain();
                 if public.contains_key(&edge.b) {
                     // Further paths are composed by Trace at this public pin.
                     let boundary = pin == source
@@ -294,6 +290,9 @@ impl Projection<'_> {
                 self.public.insert(*pin, (occurrence.clone(), new_id));
                 port.id = new_id;
                 port.rtl_span = None;
+                port.rtl_gap = None;
+                port.rtl_pruned = false;
+                port.review_incomplete = self.graph.uncertain_fanin.contains(pin);
             }
             if let Some(key) = &def.rtl_type {
                 if let Some(body) = src.modules.get(key).or_else(|| self.root.modules.get(key)) {
@@ -620,7 +619,7 @@ mod tests {
         assert!(g.query(start, Some(end)).pins.contains(&end));
         assert!(g.query(start, Some(other)).pins.is_empty());
         let edge = &g.edges[g.down[start][0]];
-        assert_eq!(edge.kind, Relation::Influence);
+        assert_eq!(edge.kind, Relation::PossibleInfluence);
         assert_eq!(edge.transfer.start, [4, 0]);
         assert_eq!(edge.transfer.width, [4, 1]);
         assert!(!edge.transfer.parallel);

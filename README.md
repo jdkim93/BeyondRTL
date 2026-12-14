@@ -4,6 +4,10 @@ SiliconWorks는 RTL 설계 의도를 블록·포트·노트로 작성하고, 구
 
 [Windows x64 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [사용 가이드](docs/USER_GUIDE.md)
 
+**v0.9.0** · [처음부터 따라 하는 실습](docs/WORKFLOWS.md) · [프로그램 구조와 데이터 흐름](docs/PROGRAM.md) · [RTL 분석 원리](docs/RTL_ENGINE.md) · [CLI 명령 모음](src/project_guides/siliconworks-cli.instructions.md)
+
+저장된 UART 예제는 실행 파일만으로 열 수 있습니다. 새 RTL을 분석하려면 [분석 도구](docs/RTL_ENGINE.md#windows에서-실행하기)를 설치하세요. 기존 예제는 세부 셀을 표시하며, 새로 분석한 RTL은 Logic Block 단위로 요약될 수 있습니다. 첫 재가져오기에서는 차이를 검토한 후 필요한 부분만 적용하세요.
+
 GPU가 없거나 OpenGL 초기화에 실패하는 Windows 클라우드 PC에서는 **SiliconWorks-Windows-x64-Software.zip**을 선택하세요. Windows의 Direct3D 12 WARP로 CPU에서 화면을 그리며, 일반판과 같은 프로젝트를 열고 저장합니다.
 
 | 도면 작성 | 설계 리뷰 | 구현 확인 |
@@ -21,7 +25,9 @@ request-controller/
 ├── .github/                    # 외부 편집기용 작업 지침
 ├── rtl/                        # Verilog 원본
 ├── rdl/                        # SystemRDL 원본
-└── siliconworks/project.json   # 도면, 연결, 노트와 가져온 설계 정보
+└── siliconworks/
+    ├── project.json            # 도면, 연결, 노트와 가져온 설계 정보
+    └── defines.f               # RTL 매크로 및 헤더 검색 경로 (선택)
 ```
 
 ![빈 요청 제어기 프로젝트를 다시 연 Diagram](docs/screenshots/tutorial/start.png)
@@ -97,7 +103,7 @@ request-controller/
 <a id="step10"></a>
 ## 10. RTL Top 파일을 가져와 내부 회로 리뷰하기
 
-**File → Import RTL…**에서 `examples/uart16550/rtl/uart_top.v`를 선택합니다. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 FF와 배선을 살펴볼 수 있습니다. 새 PC에서 RTL을 가져오려면 [Slang 및 Yosys 설치 안내](docs/RTL_ENGINE.md)를 확인하세요. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
+**File → Import RTL…**에서 `examples/uart16550/rtl/uart_top.v`를 선택하고 **Import**를 누릅니다. 기본 설정에서는 `SYNTHESIS`를 정의하지 않습니다. 필요한 경우 [전처리 설정](docs/USER_GUIDE.md#rtl-defines)을 확인하세요. 임시 리뷰에서 **regs → i_uart_sync_flops**로 들어가면 해당 모듈의 로직과 배선을 살펴볼 수 있습니다. 새 PC에서 RTL을 가져오려면 [Slang 및 Yosys 설치 안내](docs/RTL_ENGINE.md)를 확인하세요. 저장된 도면·노트부터 살펴보려면 **Open Project**에서 상위 폴더인 `examples/uart16550`을 엽니다.
 
 저장된 `project.json`만 있으면 원본 RTL이나 분석 엔진 없이 Trace를 실행할 수 있습니다. 배선을 수정하면 현재 설계의 연결을 따라갑니다. 혼합 신호 모델의 지원 범위와 검토가 필요한 구문은 [RTL 분석 설계](docs/RTL_ENGINE.md)에서 확인하세요.
 
@@ -142,6 +148,8 @@ To에 `uart_top/regs/transmitter/fifo_tx/tfifo.we`를 지정하면 FIFO의 `push
 <a id="step15"></a>
 ## 15. GUI와 CLI로 같은 설계 진단하기
 
+[CLI 사용 가이드](docs/USER_GUIDE.md#rtl-및-rdl-비교와-설계-탐색)에서 RTL·RDL 차이 비교, 노트 참조 검색, 비트 범위별 Trace 방법을 확인할 수 있습니다.
+
 요청 제어기를 저장하고 **File → Validate Design…**을 실행합니다. 예제의 두 번째 인스턴스 `u_request_aux`는 포트를 공유하지만 배선을 추가하지 않았습니다. **Incomplete**에서 해당 포트를 확인합니다. PowerShell에서 같은 저장본에 대해 아래 명령을 실행하면 결과를 JSON으로 받을 수 있습니다. GUI는 편집 중인 설계까지 검사하므로 두 결과를 비교할 때는 먼저 저장합니다.
 
 ![요청 제어기의 미연결 포트를 보여주는 설계 진단](docs/screenshots/tutorial/diagnose.png)
@@ -157,3 +165,5 @@ $sw = 'C:/tools/SiliconWorks.exe'
 실습 저장본의 CLI 결과는 `valid: true`, 구조 오류 0건, 미연결 2건입니다. 두 항목 모두 `Request controller/u_request_aux`이며 메시지는 각각 `No wire for port data`, `No wire for port valid`입니다.
 
 VS Code에서 프로젝트 루트를 열면 `.github/instructions/`에 설계 JSON·RTL·RDL용 지침이 있습니다. 외부 도구가 JSON을 수정할 때의 새로고침, 저장 충돌 처리와 CLI 종료 코드는 [사용 가이드](docs/USER_GUIDE.md)에 정리되어 있습니다.
+
+Linux 지원은 사전 조사 단계입니다. [Linux 이식 조사 및 검증 계획](docs/LINUX_PORT.md)에 의존성, 수정할 코드와 테스트 순서를 정리했습니다.

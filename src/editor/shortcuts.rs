@@ -70,9 +70,11 @@ impl Editor {
     }
 
     pub(super) fn shortcuts_available(&self, ctx: &Context) -> bool {
+        !self.trace_view.open && self.workspace_shortcuts_available(ctx)
+    }
+    pub(super) fn workspace_shortcuts_available(&self, ctx: &Context) -> bool {
         !self.search.open
             && !self.logic_dialog.open
-            && !self.trace_view.open
             && !self.menu_open
             && !self.compare_open
             && !self.inbox_open

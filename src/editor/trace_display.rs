@@ -14,6 +14,7 @@ pub(super) struct Link {
     pub pins: [Pin; 2],
     pub inside: [bool; 2],
     pub kind: Relation,
+    pub stage: Option<crate::logic_block::Stage>,
     pub ranges: Option<[[u32; 2]; 2]>,
     bridges: [Option<usize>; 2],
     raw_pins: [Pin; 2],
@@ -96,7 +97,7 @@ impl DisplayMap {
                             [a.outer + x + first - a.inner, end - first],
                             [b.outer + y + first - b.inner, end - first],
                         ])
-                    } else if g.audit {
+                    } else if g.audit || g.stages.contains_key(&i) {
                         let overlap = |side: usize, binding: &Binding| {
                             let start = u32::from(e.transfer.start[side]);
                             let lo = start.max(binding.inner);
@@ -131,6 +132,7 @@ impl DisplayMap {
                         pins: [a.pin, b.pin],
                         inside,
                         kind: e.kind,
+                        stage: g.stages.get(&i).copied(),
                         ranges,
                         raw_pins: [e.a, e.b],
                         bridges: [a.bridge, b.bridge],
@@ -142,6 +144,15 @@ impl DisplayMap {
     }
     pub fn pins(&self, n: Pin) -> impl Iterator<Item = Pin> + '_ {
         self.bindings[n].iter().map(|b| b.pin)
+    }
+    // Port direction alone cannot distinguish the two faces of a boundary
+    // or the endpoints of a contracted review link. Follow the directed link.
+    pub fn adjacent(&self, n: Pin, driver: bool) -> impl Iterator<Item = usize> + '_ {
+        self.neighbors[n]
+            .iter()
+            .flatten()
+            .copied()
+            .filter(move |&i| self.links[i].pins[usize::from(driver)] == n)
     }
     pub fn selectable(&self, n: Pin) -> bool {
         self.bindings[n][0].pin == n
@@ -170,6 +181,16 @@ impl DisplayMap {
     }
     pub fn range(&self, g: &Graph, n: Pin, lsb: u32, width: u32) -> String {
         let name = &g.pins[n].name;
+        if let Some([l, r]) = g.pins[n].rtl_range {
+            let base = name.rsplit_once('[').map_or(name.as_str(), |x| x.0);
+            let step = if l < r { -1 } else { 1 };
+            let low = r + step * i64::from(lsb);
+            return if width == 1 {
+                format!("{base}[{low}]")
+            } else {
+                format!("{base}[{}:{low}]", low + step * (i64::from(width) - 1))
+            };
+        }
         if width == u32::from(g.pins[n].width) && lsb == 0 {
             return name.clone();
         }

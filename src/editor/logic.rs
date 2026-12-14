@@ -12,7 +12,7 @@ impl Editor {
         let Some(g) = self.project.logic_blocks.get(&id) else {
             return;
         };
-        if g.expanded == open {
+        if g.paths.is_some() || g.expanded == open {
             return;
         }
         if open && !g.members.is_empty() {
@@ -51,7 +51,9 @@ impl Editor {
         let mut open = true;
         Window::new("Logic block").open(&mut open).show(ctx, |ui| {
             ui.label("Function name");
-            ui.add(super::inspector_style::singleline(&mut self.logic_dialog.name));
+            ui.add(super::inspector_style::singleline(
+                &mut self.logic_dialog.name,
+            ));
             ui.label("Member logic");
             ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                 for (&id, i) in &self.project.instances {
@@ -113,6 +115,14 @@ impl Editor {
     }
     pub(super) fn logic_properties(&mut self, ui: &mut Ui, id: Id) {
         if !self.project.logic_blocks.contains_key(&id) {
+            return;
+        }
+        if let Some(paths) = &self.project.logic_blocks[&id].paths {
+            let count: usize = paths.iter().map(|p| p.to.len()).sum();
+            ui.label(format!("RTL logic · {count} bit-range mappings"))
+                .on_hover_text(
+                    "Trace uses the saved input and output mappings. Reimport RTL to update them.",
+                );
             return;
         }
         ui.horizontal_wrapped(|ui| {
