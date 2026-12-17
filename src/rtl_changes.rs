@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Module,
-    Block(Kind, String, Option<String>, Option<bool>),
+    Block(Kind, String, Option<String>, Option<bool>, #[serde(default)] bool),
     Port(
         bool,
         u16,
@@ -29,7 +29,7 @@ impl Value {
     fn text(&self) -> String {
         match self {
             Self::Module => "module definition".into(),
-            Self::Block(k, n, _, _) => format!("{k:?} {n}"),
+            Self::Block(k, n, _, _, stop) => format!("{k:?} {n}{}",if *stop{" (Trace disabled)"}else{""}),
             Self::Port(o, _, _, Some(t), _, _, _) => {
                 format!("{} {}", if *o { "OUT" } else { "IN" }, t.label())
             }
@@ -174,6 +174,7 @@ fn facts(root: &Project, rtl: &Project) -> Facts {
                     },
                     d.rtl_type.clone(),
                     d.boundary_output,
+                    d.trace_blocked,
                 ),
                 [id, 0],
             );
@@ -552,7 +553,7 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                         d.name == def.name
                             && d.rtl_type == def.rtl_type
                             && d.kind == def.kind
-                            && d.boundary_output == def.boundary_output
+                            && d.boundary_output == def.boundary_output && d.trace_blocked == def.trace_blocked
                             && d.ports
                                 .iter()
                                 .map(|q| {
@@ -640,6 +641,7 @@ fn apply_one(root: &mut Project, src: &Project, c: &Change) -> Result<(), String
                 dst.name = def.name.clone();
                 dst.rtl_type = def.rtl_type.clone();
                 dst.boundary_output = def.boundary_output;
+                dst.trace_blocked = def.trace_blocked;
             }
         }
         Object::Port(b, n) => {
@@ -908,7 +910,7 @@ pub fn prepare(
         let mut pending = Vec::new();
         for c in selected {
             match &c.rtl {
-                Some(Value::Block(_, _, Some(ty), _)) => pending.push(ty.clone()),
+                Some(Value::Block(_, _, Some(ty), ..)) => pending.push(ty.clone()),
                 Some(Value::Module) => {
                     if let Some(m) = sheet(rtl, &c.key.0) {
                         pending.extend(m.definitions.values().filter_map(|d| d.rtl_type.clone()));

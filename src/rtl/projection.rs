@@ -102,7 +102,7 @@ pub(super) fn project(
             let decl = netlist
                 .modules
                 .get(owner)
-                .and_then(|m| m.ports.get(&p.name))
+                .and_then(|m| m.ports.get(super::inout::base(&p.name).unwrap_or(&p.name)))
                 .filter(|d| d.offset != 0 || d.upto != 0);
             let index = |i: usize| -> Result<i64, String> {
                 let Some(d) = decl else { return Ok(i as i64) };
@@ -168,6 +168,8 @@ pub(super) fn project(
                 };
             }
             d.rtl_type = b.original.as_ref().map(|_| b.ty.clone());
+            d.trace_blocked =
+                netlist.stopped.contains(netlist.title(&b.ty)) || netlist.stopped.contains(&b.ty);
             d.name = netlist.title(&b.ty).to_string();
             let types = netlist.real_ports.get(if d.boundary_output.is_some() {
                 module_title

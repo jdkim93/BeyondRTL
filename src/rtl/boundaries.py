@@ -152,104 +152,164 @@ def coverage(manager, signal, merges=None):
     return "full" if contiguous and end + 1 == signal.type.bitWidth else "partial"
 
 
-def missing_stubs(root, warnings, manager, merges=None, holes=None):
-    # Each occurrence contributes evidence. Never infer from the spelling of a pin.
-    types = defaultdict(dict)
-    styles = {}
+def active_members(body):
+    """Descend into elaborated generate scopes, but not child module bodies."""
+    for member in body:
+        if member.kind.name in ("GenerateBlock", "GenerateBlockArray", "InstanceArray"):
+            if not member.isUninstantiated:
+                yield from active_members(member)
+        else:
+            yield member
+
+
+def connections(cell):
+    # Positional holes consume a slot but Slang omits them from portConnections.
+    actuals = iter(cell.portConnections)
+    slots = [v for v in cell.syntax.connections if v.kind.name != "Comma"]
+    for i, item in enumerate(slots):
+        named = item.kind.name == "NamedPortConnection"
+        if item.kind.name == "WildcardPortConnection":
+            yield None, None, named
+            continue
+        key = item.name.valueText if named else f"p{i}"
+        if not named and not str(item).strip():
+            yield key, None, named
+            continue
+        actual = next(actuals, None)
+        expr = getattr(actual, "expr", None)
+        yield key, expr if expr and expr.kind.name != "EmptyArgument" else None, named
+
+
+def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None):
+    from wiring import signal_lanes
+    types, styles, params = defaultdict(dict), {}, defaultdict(list)
     seen = set()
+    if stopped is None:
+        stopped = set()
+
+    def stop(ty, reason):
+        stopped.add(ty)
+        warnings.add(f"Black box {ty}: {reason}. Internal Trace disabled")
 
     def inspect(instance):
         if instance.kind.name != "Instance" or instance.hierarchicalPath in seen:
             return
         seen.add(instance.hierarchicalPath)
-        # Slang tracks drivers on the canonical body. Do not transfer its
-        # instance path to the project or count its drivers a second time.
         body = instance.canonicalBody or instance.body
-        members = list(body)
+        members = list(active_members(body))
         local = {} if merges is not None else None
-        driven = {s.name: coverage(manager, s, local) for s in members
-                  if s.kind.name in ("Net", "Variable")}
+        missing = [s for s in members if s.kind.name == "UninstantiatedDef"]
+        bidir = {s.internalSymbol.hierarchicalPath for s in members
+                 if s.kind.name == "Port" and s.direction.name == "InOut" and s.internalSymbol}
+        for s in members:
+            if s.kind.name == "Instance":
+                for link in s.portConnections:
+                    if link.port.kind.name == "Port" and link.port.direction.name == "InOut" and link.expression:
+                        bidir.update(name for name, _, _ in signal_lanes(link.expression) or [])
+        signals = {s.hierarchicalPath: s for s in members if s.kind.name in ("Net", "Variable")}
+        driven = {name: coverage(manager, s, local) for name, s in signals.items() if name not in bidir}
         if local:
             merges[instance.hierarchicalPath] = local
             for key, reason in local.items():
                 warnings.add(f"Analog {instance.hierarchicalPath}.{key}: {reason}, union of dependencies")
-        missing = [s for s in members if s.kind.name == "UninstantiatedDef"]
         if not missing:
             return
-        bidirectional = set()
         loads = set()
-        widths = {}
+
+        def read(e):
+            if e.kind.name == "NamedValue":
+                loads.add(e.symbol.hierarchicalPath)
         for sym in members:
-            if sym.kind.name == "Port":
-                if sym.direction.name not in ("In", "Out"):
-                    bidirectional.add(sym.name)
-                if sym.direction.name == "Out":
-                    loads.add(sym.name)
-            if sym.kind.name in ("Net", "Variable"):
-                widths[sym.name] = sym.type.bitWidth
+            if sym.kind.name == "Port" and sym.direction.name == "Out" and sym.internalSymbol:
+                loads.add(sym.internalSymbol.hierarchicalPath)
             if sym.kind.name == "Instance":
                 for link in sym.portConnections:
-                    expr = link.expression
-                    if expr is None:
-                        continue
-                    if expr.kind.name == "Assignment":
-                        expr = expr.left
-                    if expr.kind.name == "NamedValue":
-                        if link.port.direction.name == "In":
-                            loads.add(expr.symbol.name)
-                        elif link.port.direction.name != "Out":
-                            bidirectional.add(expr.symbol.name)
+                    if link.expression and link.port.kind.name == "Port" and link.port.direction.name == "In":
+                        link.expression.visit(read)
+            if sym.kind.name == "ContinuousAssign":
+                sym.assignment.right.visit(read)
         scope = manager.getAnalyzedScope(body)
         if scope:
             for proc in scope.procedures:
-                loads.update(r.symbol.name for r in proc.readSet)
+                loads.update(r.symbol.hierarchicalPath for r in proc.readSet)
         pins = []
+        counts = Counter()
         for cell in missing:
             ty = cell.definitionName
             warnings.add(f"Missing definition: {ty} (black box, inferred pins)")
+            types[ty]
             if cell.paramExpressions:
-                raise ValueError(f"Review parameters on missing module {ty}")
-            slots = [v for v in cell.syntax.connections if v.kind.name != "Comma"]
-            for i, item in enumerate(slots):
-                named = item.kind.name == "NamedPortConnection"
+                stop(ty, "unknown parameter interface")
+                for i, param in enumerate(cell.syntax.parent.parameters.parameters):
+                    if param.kind.name != "Comma":
+                        name = param.name.valueText if hasattr(param, "name") else f"SIW_P{i//2}"
+                        if name not in params[ty]:
+                            params[ty].append(name)
+            for key, expr, named in connections(cell):
+                if key is None:
+                    stop(ty, "wildcard pins cannot be enumerated")
+                    continue
                 if styles.setdefault(ty, named) != named:
-                    raise ValueError(f"Cannot mix positional and named pins on missing {ty}")
-                key = item.name.valueText if named else f"p{i}"
-                expr = getattr(item, "expr", None)
-                if item.kind.name == "WildcardPortConnection":
-                    raise ValueError(f"Unknown wildcard pins on {ty}")
-                net = str(expr).strip() if expr is not None else ""
-                if not net and named and "(" not in str(item):
-                    net = key
-                pins.append((ty, key, net))
-        counts = Counter(net for _, _, net in pins)
-        for ty, key, net in pins:
-            entry = types[ty].setdefault(key, set())
-            if not net:
-                continue
-            if net in bidirectional or driven.get(net) == "partial":
-                raise ValueError(f"Unknown black box direction: {ty}.{key} on partial or bidirectional {net}")
-            if driven.get(net) == "full":
-                entry.add(("input", widths[net]))
-            elif net in loads and counts[net] == 1 and driven.get(net) == "none":
-                entry.add(("output", widths[net]))
-            elif match := re.fullmatch(r"(\d+)'[bBoOdDhH][a-fA-F0-9xXzZ_]+", net):
-                entry.add(("input", int(match.group(1))))
-            else:
-                raise ValueError(f"Unknown black box direction: {ty}.{key} on {net}")
+                    stop(ty, "mixed positional and named connections")
+                entry = types[ty].setdefault(key, set())
+                if expr is None:
+                    continue
+                lanes = signal_lanes(expr)
+                width = expr.type.bitWidth or 1
+                if not lanes:
+                    # Operators and constants can only feed the cell. A dynamic
+                    # select might also be a write, so do not assert that path.
+                    if expr.kind.name in ("BinaryOp","UnaryOp","ConditionalOp","IntegerLiteral",
+                                          "UnbasedUnsizedIntegerLiteral","Call","Replication","Conversion"):
+                        entry.add(("input", width))
+                    else:
+                        stop(ty, f"unknown direction for {key}")
+                        entry.add(("unknown", width))
+                    continue
+                pins.append((ty, key, lanes, width))
+                for net, lo, size in lanes:
+                    counts.update((net, bit) for bit in range(lo,lo+size))
+
+        for ty, key, lanes, width in pins:
+            directions = set()
+            for net, lo, size in lanes:
+                state = driven.get(net)
+                if state == "partial":
+                    spans = [d.bounds for d in manager.getDrivers(signals[net])]
+                    hit = [any(a <= i <= b for a,b in spans) for i in range(lo,lo+size)]
+                    state = "full" if all(hit) else "partial" if any(hit) else "none"
+                if state == "full":
+                    directions.add("input")
+                elif state == "none" and net in loads and all(
+                        counts[net, i] == 1 for i in range(lo,lo+size)):
+                    directions.add("output")
+                else:
+                    directions.add("unknown")
+            direction = next(iter(directions)) if len(directions)==1 else "unknown"
+            types[ty][key].add((direction,width))
 
     root.visit(inspect)
     result = []
     for ty, pins in types.items():
         ports = []
         for key, evidence in pins.items():
-            if len(evidence) > 1:
-                raise ValueError(f"Conflicting black box pin {ty}.{key}")
-            # A positional hole still consumes a slot. Its dummy input is never connected.
-            if not evidence and holes is not None:
-                holes.append((ty, key))
+            if not evidence:
+                if holes is not None:
+                    holes.append((ty,key))
                 warnings.add(f"Unconnected slot {ty}.{key}: unknown width and direction, omitted")
-            direction, width = next(iter(evidence), ("input", 1))
-            ports.append(port(direction, key, width))
-        result.append(stub(ty, ports))
+                direction, width = "input", 1
+            else:
+                kinds = {k for k,_ in evidence}
+                width = max(w for _,w in evidence)
+                if len(evidence)>1 or "unknown" in kinds:
+                    stop(ty, f"ambiguous pin {key} ({sorted(evidence)})" +
+                         ("; read-only placeholder" if kinds != {"output"} else ""))
+                # A read-only placeholder cannot introduce a new driver.
+                direction = "output" if kinds == {"output"} else "input"
+            ports.append(port(direction,key,width))
+        text = stub(ty, ports)
+        if params[ty]:
+            decl = ", ".join(f"parameter {identifier(n)}=0" for n in params[ty])
+            text = text.replace(f"{ty}(", f"{ty} #({decl})(", 1)
+        result.append(text)
     return result

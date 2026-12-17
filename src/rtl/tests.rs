@@ -394,12 +394,8 @@ fn missing_cell_keeps_positional_holes_and_warns() {
         "module top(input a, output b); wire w; unknown u(.x(w)); assign b=a; endmodule",
     )
     .unwrap();
-    assert!(TopImport::open(&file)
-        .unwrap()
-        .compile("top")
-        .err()
-        .unwrap()
-        .contains("Unknown black box direction"));
+    let net = TopImport::open(&file).unwrap().compile("top").unwrap();
+    assert!(net.stopped.contains("unknown"));
 }
 
 #[test]
@@ -685,36 +681,34 @@ fn qualified_package_type_across_files() {
 
 #[test]
 #[ignore = "requires pyslang"]
-fn incomplete_black_box_evidence_and_driver_conflicts_stop_before_synthesis() {
+fn ambiguous_cells_stop_trace_but_driver_conflicts_still_fail() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("source.sv");
-    for (body, reason) in [
-        (
-            "wire [3:0] w; assign w[1:0]=a; missing u(.p(w));",
-            "Unknown black box direction",
-        ),
-        (
-            "wire w; missing u(.p(w)); missing v(.p(w)); assign y=w;",
-            "Unknown black box direction",
-        ),
-        ("assign y=a; assign y[1:0]=a[3:2];", "overlapping drivers"),
-        (
-            "missing u(.p(a)); missing v(.p(y));",
-            "Conflicting black box pin",
-        ),
+    for body in [
+        "wire [3:0] w; assign w[1:0]=a; missing u(.p(w));",
+        "wire w; missing u(.p(w)); missing v(.p(w)); assign y=w;",
+        "missing u(.p(a)); missing v(.p(y));",
     ] {
         std::fs::write(
             &file,
             format!("module top(input [3:0] a,output [3:0] y); {body} endmodule"),
         )
         .unwrap();
-        let err = TopImport::open(&file)
-            .unwrap()
-            .compile("top")
-            .err()
-            .unwrap();
-        assert!(err.contains(reason), "{err}");
+        let n = TopImport::open(&file).unwrap().compile("top").unwrap();
+        assert!(n.stopped.contains("missing"));
+        n.outline("top", &mut vec![]).unwrap();
     }
+    std::fs::write(
+        &file,
+        "module top(input [3:0] a,output [3:0] y);assign y=a; assign y[1:0]=a[3:2];endmodule",
+    )
+    .unwrap();
+    assert!(TopImport::open(&file)
+        .unwrap()
+        .compile("top")
+        .err()
+        .unwrap()
+        .contains("overlapping drivers"));
 }
 
 #[test]
@@ -1172,7 +1166,7 @@ fn damaged_child_is_local() {
     assert!(n.warnings.iter().any(|w| w.contains("unused.sv:1")));
     let p = n.project("top").unwrap();
     let g = crate::trace::Graph::build(&p);
-    assert!(g
+    assert!(!g
         .edges
         .iter()
         .any(|e| e.kind == crate::trace::Relation::BlackBox));
@@ -1437,7 +1431,7 @@ fn semantic_child_failure_and_removed_ff() {
             ("b", "y", false),
             ("clk", "y", false),
             ("unused", "y", false),
-            ("b", "z", true),
+            ("b", "z", false),
         ] {
             assert_eq!(
                 g.query(pin(a), Some(pin(b))).pins.contains(&pin(b)),
@@ -2180,4 +2174,155 @@ fn permanent_design_ids_preserve_renames() {
     .is_err());
     let fresh = merge(&Project::empty(), &initial);
     assert_eq!(compare(&fresh, &renamed, "t").len(), 2);
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn generated_missing_cell_inline_expression_and_unicode_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("공유 폴더/설계");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("설정.svh"), "`define N 2\n").unwrap();
+    let file = dir.join("최상위.sv");
+    std::fs::write(
+        &file,
+        r#"`include "설정.svh"
+module top(input a,b, input [1:0] d, output [1:0] y);
+generate for(genvar i=0;i<`N;i++)begin:outer
+  if (i<2) begin:inner
+    absent u(.E(a || b),.D(d[i]),.Y(y[i]));
+  end
+end endgenerate
+endmodule"#,
+    )
+    .unwrap();
+    let import = TopImport::open(&file).unwrap();
+    // Compilation must no longer need to read the original source folder.
+    drop(tmp);
+    let (p, w) = import.design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("absent")));
+    assert_eq!(
+        p.instances
+            .values()
+            .filter(|i| p.definitions[&i.definition].rtl_type.as_deref() == Some("absent"))
+            .count(),
+        2
+    );
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert!(g.stopped.is_empty(), "{w:?}");
+    for n in ["a", "b"] {
+        let from = g
+            .labels
+            .iter()
+            .position(|v| v == &format!("top/$inputs.{n}"))
+            .unwrap();
+        let r = g.query(from, None);
+        assert_eq!(
+            r.pins
+                .iter()
+                .filter(|&&i| g.labels[i].starts_with("top/$outputs.y"))
+                .count(),
+            2,
+            "{:?} {w:?}",
+            g.labels
+        );
+    }
+}
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn blocked_black_boxes_keep_wires_and_persist_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input a,b,output y,z);wire open_net;
+        unknown u(.A(a),.B(b),.Y(y));
+        failed v(.A(a),.B(open_net),.Y(z));endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("disabled")), "{w:?}");
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    for (inputs, outputs, hit) in [(3, 2, true), (2, 2, false), (3, 1, false)] {
+        let g =
+            crate::trace::Graph::with_limits(&p, crate::trace_settings::Limits { inputs, outputs });
+        let pin = |s: &str| {
+            g.labels
+                .iter()
+                .position(|v| v == s)
+                .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+        };
+        let reach = |a, b| g.query(pin(a), Some(pin(b))).pins.contains(&pin(b));
+        assert!(reach("top/$inputs.a", "top/u.A"));
+        assert_eq!(reach("top/u.A", "top/u.Y"), hit);
+        assert!(reach("top/u.Y", "top/$outputs.y"));
+        assert!(!reach("top/v.A", "top/v.Y"));
+        assert!(reach("top/v.Y", "top/$outputs.z"));
+        assert_eq!(g.stopped.len(), if hit { 1 } else { 2 });
+    }
+}
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn digital_inout_across_hierarchy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(inout wire pad,input d,oe,output y);io u(pad,d,oe,y);endmodule
+    module io(inout wire p,input d,e,output y);assign p=e?d:1'bz;assign y=p;endmodule",
+    )
+    .unwrap();
+    let (p, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| {
+        g.labels
+            .iter()
+            .position(|v| v == s)
+            .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+    };
+    let reach = |a, b| g.query(pin(a), Some(pin(b))).pins.contains(&pin(b));
+    assert!(reach("top/$inputs.pad (input)", "top/$outputs.y"));
+    assert!(reach("top/$inputs.d", "top/$outputs.pad (output)"));
+    assert!(reach("top/$inputs.oe", "top/$outputs.pad (output)"));
+    assert!(!reach(
+        "top/$inputs.pad (input)",
+        "top/$outputs.pad (output)"
+    ));
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn black_box_default_cutoff_and_downstream_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("top.sv");
+    for size in [63, 64] {
+        let ins = (0..size)
+            .map(|i| format!(".D{i}(d[{i}])"))
+            .collect::<Vec<_>>()
+            .join(",");
+        std::fs::write(
+            &file,
+            format!(
+                "module top(input [{size}-1:0] d,output y);
+            wire w; libcell u({ins},.Y(w)); consumer v(.a(w),.y(y));endmodule
+            module consumer(input a,output y); assign y=~a; endmodule"
+            ),
+        )
+        .unwrap();
+        let (p, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        let g = crate::trace::Graph::with_limits(&p, Default::default());
+        let pin = |s: &str| {
+            g.labels
+                .iter()
+                .position(|v| v == s)
+                .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+        };
+        let reach = |a, b| g.query(pin(a), Some(pin(b))).pins.contains(&pin(b));
+        assert_eq!(reach("top/u.D0", "top/u.Y"), size < 64);
+        assert!(reach("top/u.Y", "top/v.a"));
+        assert!(reach("top/u.Y", "top/$outputs.y"));
+    }
 }

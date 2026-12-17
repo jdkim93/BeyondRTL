@@ -13,6 +13,8 @@ pub type Pin = usize;
 pub struct Graph {
     pub audit: bool,
     local_only: bool,
+    limits: crate::trace_settings::Limits,
+    pub stopped: BTreeSet<Path>,
     pub stages: BTreeMap<usize, crate::logic_block::Stage>,
     pub input_roles: BTreeMap<Pin, &'static str>,
     pub uncertain_fanin: BTreeSet<Pin>,
@@ -89,7 +91,10 @@ fn append(p: &[Id], id: Id) -> Path {
 }
 impl Graph {
     pub fn build(root: &Project) -> Self {
-        Self::build_mode(root, root, false)
+        Self::with_limits(root, crate::trace_settings::Limits::load())
+    }
+    pub(crate) fn with_limits(root: &Project, limits: crate::trace_settings::Limits) -> Self {
+        Self::build_mode(root, root, false, limits)
     }
     #[cfg(test)]
     pub(crate) fn local(p: &Project) -> Self {
@@ -97,11 +102,17 @@ impl Graph {
     }
     /// Traverse only analysis regions. Real child modules remain external endpoints.
     pub(crate) fn import_sheet(sheet: &Project, regions: &Project) -> Self {
-        Self::build_mode(sheet, regions, true)
+        Self::build_mode(sheet, regions, true, Default::default())
     }
-    fn build_mode(root: &Project, library: &Project, local_only: bool) -> Self {
+    fn build_mode(
+        root: &Project,
+        library: &Project,
+        local_only: bool,
+        limits: crate::trace_settings::Limits,
+    ) -> Self {
         let mut g = Self {
             local_only,
+            limits,
             ..Self::default()
         };
         g.audit = root.audit.is_some();
@@ -134,6 +145,13 @@ impl Graph {
             .filter(|e| e.kind.uncertain())
             .map(|e| e.b)
             .collect();
+        for path in &g.stopped {
+            for &n in g.ports.get(path).into_iter().flatten() {
+                if g.pins[n].output {
+                    queue.extend(g.down[n].iter().map(|&i| g.edges[i].b));
+                }
+            }
+        }
         if !g.audit {
             queue.extend((0..g.pins.len()).filter(|&n| {
                 if g.pins[n].output {
@@ -339,6 +357,18 @@ impl Graph {
                     // A user module with only ports has no internal path.
                     // Imported opaque cells retain their type but have no sheet.
                     if ty.is_empty() {
+                        continue;
+                    }
+                    if self.limits.stop(d) {
+                        self.stopped.insert(block.clone());
+                        for port in d.ports.iter().filter(|p| p.output) {
+                            self.uncertain_fanin.insert(
+                                lookup[&End {
+                                    instance: id,
+                                    port: port.id,
+                                }],
+                            );
+                        }
                         continue;
                     }
                     Relation::BlackBox

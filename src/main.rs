@@ -21,6 +21,7 @@ mod rtl;
 mod rtl_changes;
 mod theme;
 mod trace;
+mod trace_settings;
 
 #[cfg(feature = "software")]
 fn software_renderer() -> eframe::egui_wgpu::WgpuConfiguration {

@@ -3,6 +3,7 @@ mod blocks;
 pub(crate) mod defines;
 mod frontend;
 mod grouping;
+mod inout;
 mod outline;
 mod signals;
 mod slang;
@@ -88,6 +89,8 @@ struct Tags {
 #[derive(Deserialize)]
 pub struct Netlist {
     #[serde(skip)]
+    stopped: std::collections::BTreeSet<String>,
+    #[serde(skip)]
     tags: BTreeMap<String, Tags>,
     #[serde(skip)]
     regions: BTreeMap<String, String>,
@@ -137,15 +140,9 @@ impl Netlist {
             }
             &found.0
         };
-        progress::stage(format!(
-            "Building diagrams · {} module definitions",
-            self.modules.len()
-        ))?;
-        let mut project = self.single_project(key)?;
         let mut pending = vec![key.to_string()];
         let mut visited = std::collections::BTreeSet::from([key.to_string()]);
         while let Some(module) = pending.pop() {
-            progress::stage(format!("Building diagrams · {} sheets", visited.len()))?;
             for ty in self.modules[&module].cells.values().map(|c| &c.ty) {
                 if self
                     .modules
@@ -153,11 +150,21 @@ impl Netlist {
                     .is_some_and(|m| !m.attributes.contains_key("blackbox"))
                     && visited.insert(ty.clone())
                 {
-                    project.modules.insert(ty.clone(), self.single_project(ty)?);
-                    pending.push(ty.clone());
+                    pending.push(ty.clone())
                 }
             }
         }
+        let total = visited.len();
+        progress::count("Diagrams", 0, total)?;
+        let mut project = self.single_project(key)?;
+        visited.remove(key);
+        for ty in visited {
+            progress::count("Diagrams", 1 + project.modules.len(), total)?;
+            project
+                .modules
+                .insert(ty.clone(), self.single_project(&ty)?);
+        }
+        progress::count("Diagrams", total, total)?;
         Ok(project)
     }
     fn single_project(&self, key: &str) -> Result<Project, String> {

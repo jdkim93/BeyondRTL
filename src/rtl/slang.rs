@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Deserialize)]
 struct Analysis {
+    stopped: std::collections::BTreeSet<String>,
     structure: std::collections::BTreeMap<String, super::wiring::Sheet>,
     regions: std::collections::BTreeMap<String, String>,
     tags: std::collections::BTreeMap<String, super::Tags>,
@@ -41,6 +42,7 @@ impl Slang {
         settings: &super::defines::Settings,
     ) -> Result<Vec<String>, String> {
         let dir = work.path();
+        fs::write(dir.join("staging.py"), include_str!("staging.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("wiring.py"), include_str!("wiring.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("regions.py"), include_str!("regions.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("annotations.py"), include_str!("annotations.py"))
@@ -94,10 +96,10 @@ impl Slang {
         // memory bits can exhaust the WASM runtime before JSON export.
         let script = format!(
             "read_slang -j 1 --no-proc --no-synthesis-define --timescale 1ns/1ps --single-unit --keep-hierarchy --top {name} {files}\n\
-             hierarchy -check -top {name}\n\
+             hierarchy -check -top {name}\ntee -o hierarchy.done log hierarchy\n\
              setattr -set keep 1 t:* t:$* %d\n\
              design -save original\nsetattr -set keep 1 w:*\nproc\ndelete t:$print\nmemory -nomap\n\
-             write_json -noscopeinfo original.json\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o checks.log check\n\
+             write_json -noscopeinfo original.json\ntee -o original.done log original\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o checks.log check\ntee -o checks.done log checked\n\
              write_json -noscopeinfo design.json\n"
         );
         let mut flattened = false;
@@ -123,6 +125,7 @@ impl Slang {
             Netlist::read(&work.path().join("original.json"))?,
         );
         restore_names(&mut result, name);
+        result.stopped = report.stopped;
         result.tags = report.tags;
         result.regions = report.regions;
         if !flattened {

@@ -41,10 +41,12 @@ impl Netlist {
                 ));
             }
         }
-        for (key, sheet) in
-            std::iter::once((top, &mut p)).chain(modules.iter_mut().map(|(k, v)| (k.as_str(), v)))
+        let total = 1 + modules.len();
+        for (i, (key, sheet)) in std::iter::once((top, &mut p))
+            .chain(modules.iter_mut().map(|(k, v)| (k.as_str(), v)))
+            .enumerate()
         {
-            progress::stage(format!("Building logic blocks · {}", sheet.name))?;
+            progress::count(&format!("Logic blocks · {}", sheet.name), i, total)?;
             let empty = Tags::default();
             let tags = self.tags.get(self.title(key)).unwrap_or(&empty);
             let m = &self.modules[key];
@@ -59,6 +61,7 @@ impl Netlist {
                 group.siw_id = tags.group_ids.get(&group.name).cloned();
             }
         }
+        progress::count("Logic blocks", total, total)?;
         p.modules = modules;
         p.validate()?;
         Ok(p)
@@ -85,9 +88,10 @@ fn paths(
     outputs: &BTreeMap<Pin, Id>,
     p: &mut Project,
 ) -> Result<(), String> {
+    let total = inputs.len();
     for (i, (end, seeds)) in inputs.into_iter().enumerate() {
-        if i % 128 == 0 {
-            progress::stage(format!("Summarizing {} · input {}", p.name, i + 1))?;
+        if total > 128 && i % 128 == 0 {
+            progress::count(&format!("{} · inputs", p.name), i, total)?;
         }
         let width = g.pins[seeds[0]].width;
         let identity = Transfer {

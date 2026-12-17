@@ -8,7 +8,7 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 #[derive(Default)]
 struct State {
@@ -19,7 +19,6 @@ thread_local! {static ACTIVE:RefCell<Option<Arc<State>>>=const{RefCell::new(None
 pub struct Job<T> {
     state: Arc<State>,
     handle: Option<thread::JoinHandle<Result<T, String>>>,
-    start: Instant,
 }
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
@@ -32,23 +31,16 @@ impl<T: Send + 'static> Job<T> {
         Self {
             state,
             handle: Some(handle),
-            start: Instant::now(),
         }
     }
     pub fn cancel(&self) {
         self.state.stop.store(true, Ordering::Release);
     }
     pub fn status(&self) -> String {
-        let label = self.state.stage.lock().unwrap();
-        format!(
-            "{} · {:.1} s",
-            if self.state.stop.load(Ordering::Acquire) {
-                "Cancelling"
-            } else {
-                &label
-            },
-            self.start.elapsed().as_secs_f32()
-        )
+        if self.state.stop.load(Ordering::Acquire) {
+            return "Cancelling".into();
+        }
+        self.state.stage.lock().unwrap().clone()
     }
     pub fn is_finished(&self) -> bool {
         self.handle.as_ref().unwrap().is_finished()
@@ -85,6 +77,12 @@ pub fn stage(label: impl Into<String>) -> Result<(), String> {
     });
     Ok(())
 }
+pub fn count(label: &str, done: usize, total: usize) -> Result<(), String> {
+    stage(format!(
+        "{label} · {done} / {total} · {} remaining",
+        total.saturating_sub(done)
+    ))
+}
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
     if ACTIVE.with(|a| a.borrow().is_none()) {
         return cmd.output();
@@ -92,6 +90,23 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
     // Files drain both channels even while a compiler is printing a large diagnostic.
     let mut out = tempfile::tempfile()?;
     let mut err = tempfile::tempfile()?;
+    let folder = cmd.get_current_dir().map(|v| v.to_path_buf());
+    let is_slang = cmd.get_args().any(|a| a == "analyze.py");
+    let is_yosys = cmd.get_args().any(|a| a == "import.ys");
+    if is_slang {
+        cmd.env("SIW_PROGRESS", "1");
+        if let Some(dir) = &folder {
+            let _ = std::fs::remove_file(dir.join("progress.txt"));
+        }
+    }
+    let markers = ["hierarchy.done", "original.done", "checks.done"];
+    if is_yosys {
+        if let Some(dir) = &folder {
+            for marker in markers {
+                let _ = std::fs::remove_file(dir.join(marker));
+            }
+        }
+    }
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
@@ -121,7 +136,19 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
                 "RTL import cancelled",
             ));
         }
-        thread::sleep(Duration::from_millis(60));
+        if let Some(dir) = &folder {
+            if is_slang {
+                if let Ok(msg) = std::fs::read_to_string(dir.join("progress.txt")) {
+                    if !msg.trim().is_empty() {
+                        let _ = stage(msg);
+                    }
+                }
+            } else if is_yosys && dir.join("analyze.py").exists() {
+                let done = markers.iter().take_while(|f| dir.join(f).exists()).count();
+                let _ = count("Yosys steps", done, 4);
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
     };
     let mut result = Output {
         status,
@@ -158,7 +185,7 @@ fn background_cancel_running_adapter() {
         .arg(signal);
         output(&mut cmd).map_err(|e| e.to_string())
     });
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     while !path.exists() && !job.is_finished() && start.elapsed().as_secs() < 6 {
         thread::sleep(Duration::from_millis(50));
     }
@@ -166,4 +193,14 @@ fn background_cancel_running_adapter() {
     job.cancel();
     assert!(job.join().unwrap().is_err());
     assert!(start.elapsed().as_secs() < 10);
+}
+
+#[test]
+fn worker_counts_without_elapsed_time() {
+    let job = Job::spawn(|| count("Modules", 250, 1000));
+    while !job.is_finished() {
+        thread::yield_now();
+    }
+    assert_eq!(job.status(), "Modules · 250 / 1000 · 750 remaining");
+    job.join().unwrap().unwrap();
 }

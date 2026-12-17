@@ -115,6 +115,8 @@ impl Port {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
+    #[serde(default,skip_serializing_if="std::ops::Not::not")]
+    pub trace_blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary_output: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,6 +286,7 @@ impl Project {
         self.definitions.insert(
             id,
             Definition {
+                trace_blocked:false,
                 boundary_output: None,
                 rtl_type: None,
                 name,

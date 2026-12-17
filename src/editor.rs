@@ -138,6 +138,7 @@ pub struct Editor {
     parent: Option<(Box<Editor>, String, String, Id)>,
     router: crate::router::Router,
     tree: hierarchy_tree::HierarchyTree,
+    settings_dialog: Option<crate::trace_settings::Limits>,
     theme: CanvasTheme,
     properties: bool,
     rtl: Option<crate::rtl::Netlist>,
@@ -259,6 +260,7 @@ impl Editor {
             focus_port: None,
             child_focus: None,
             router: Default::default(),
+            settings_dialog: None,
             theme: CanvasTheme::default(),
             properties: false,
             rtl: None,
@@ -425,6 +427,7 @@ impl Editor {
     }
     fn header(&mut self, ctx: &Context) {
         self.menu_open = false;
+        self.show_trace_settings(ctx);
         TopBottomPanel::top("commands")
             .frame(
                 Frame::NONE
@@ -484,6 +487,10 @@ impl Editor {
                             self.properties_manual = true;
                         }
                         ui.checkbox(&mut self.tree.show_removed,"Show optimized-out RTL");
+                        if ui.button("Tool settings…").clicked() {
+                            self.settings_dialog = Some(crate::trace_settings::Limits::load());
+                            ui.close_menu();
+                        }
                         ui.menu_button("Workspace theme", |ui| {
                             for (theme, name) in [
                                 (CanvasTheme::Porcelain, "Porcelain · Light"),

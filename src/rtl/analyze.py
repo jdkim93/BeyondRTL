@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import pyslang as sv
 from boundaries import missing_stubs
+from staging import progress
 from analog import DEFAULT_SCALE, partition
 
 
@@ -107,7 +108,7 @@ def lower_supplies(text, warnings):
     return raw.decode()
 
 
-def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None):
+def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None, stopped=None):
     errors = semantic if semantic is not None else [d for d in tree.diagnostics if d.isError()]
     if not errors:
         return tree
@@ -137,7 +138,9 @@ def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None)
                     pos.buffer == tree.root.sourceRange.start.buffer and
                     Path(sm.getFullPath(pos.buffer)).resolve() in (file.resolve(), Path(str(file) + ".siw").resolve())):
                 damaged[n.sourceRange.start.offset] = (start.offset, stop.offset)
-                warnings.add(f"Black box {n.header.name.valueText}: {file}:{sm.getLineNumber(pos)} {d.code}")
+                if stopped is not None:
+                    stopped.add(n.header.name.valueText)
+                warnings.add(f"Black box {n.header.name.valueText}: {file}:{sm.getLineNumber(pos)} {d.code}. Internal Trace disabled")
                 break
         else:
             check(sm, errors)
@@ -156,7 +159,7 @@ def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None)
     return repaired
 
 
-def resolve(files, top, name, locations=None, port_types=None, defines=(), includes=(), holes=None):
+def resolve(files, top, name, locations=None, port_types=None, defines=(), includes=(), holes=None, stopped=None):
     headers = sorted({str(f.parent) for f in files if f.suffix.lower() in (".vh", ".svh", ".v", ".sv")})
     pre = sv.parsing.PreprocessorOptions()
     pre.additionalIncludePaths = list(dict.fromkeys([*includes, *headers]))
@@ -172,8 +175,12 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
     index = None
     while True:
         manager = sv.SourceManager()
-        trees = [sv.syntax.SyntaxTree.fromFile(str(f), manager, settings) for f in sources]
-        trees = [isolate_body_errors(t, f, name, settings, warnings)
+        trees = []
+        progress("Reading compilation units", 0, len(sources))
+        for i, file in enumerate(sources, 1):
+            trees.append(sv.syntax.SyntaxTree.fromFile(str(file), manager, settings))
+            progress("Reading compilation units", i, len(sources))
+        trees = [isolate_body_errors(t, f, name, settings, warnings, stopped=stopped)
                  for t, f in zip(trees, sources)]
         choices = sorted(n for k, n in definitions(trees[0]) if k == "ModuleDeclaration")
         if not choices:
@@ -183,6 +190,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         comp = sv.ast.Compilation(settings)
         for tree in trees:
             comp.addSyntaxTree(tree)
+        progress("Checking hierarchy", 0, 1)
         errors = [d for d in comp.getAllDiagnostics() if d.isError()]
         packages = {str(d.args[0]) for d in errors if str(d.code) in
                     ("DiagCode(UnknownPackage)", "DiagCode(UnknownClassOrPackage)")}
@@ -190,9 +198,9 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
                               ("DiagCode(UnknownModule)", "DiagCode(UnknownInterface)")}
         if missing and index is None:
             index = {}
-            for f in files:
-                if f.suffix.lower() not in (".sv", ".v") or f == top:
-                    continue
+            candidates = [f for f in files if f.suffix.lower() in (".sv", ".v") and f != top]
+            progress("Indexing sources", 0, len(candidates))
+            for i, f in enumerate(candidates, 1):
                 candidate = sv.syntax.SyntaxTree.fromFile(str(f), manager, settings)
                 for d in candidate.diagnostics:
                     if d.isError():
@@ -200,6 +208,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
                         break
                 for _, key in definitions(candidate):
                     index.setdefault(key, set()).add(f)
+                progress("Indexing sources", i, len(candidates))
         before = len(sources)
         for key in sorted(missing):
             candidates = index.get(key, set())
@@ -217,19 +226,23 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         for i, (tree, file) in enumerate(zip(trees, sources)):
             own = [d for d in local if d.location.buffer == tree.root.sourceRange.start.buffer]
             if own:
-                trees[i] = isolate_body_errors(tree, file, name, settings, warnings, own)
+                trees[i] = isolate_body_errors(tree, file, name, settings, warnings, own, stopped)
         comp = sv.ast.Compilation(settings)
         for tree in trees:
             comp.addSyntaxTree(tree)
+        progress("Checking hierarchy", 0, 1)
         errors = [d for d in comp.getAllDiagnostics() if d.isError()]
         missing = {str(d.args[0]) for d in errors if str(d.code) == "DiagCode(UnknownModule)"}
     check(manager, [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"])
     warnings.update(v for f,v in inactive_errors.items() if f not in sources)
+    progress("Slang analysis",0,1)
     analysis = sv.analysis.AnalysisManager()
     analysis.analyze(comp)
+    progress("Slang analysis", 1, 1)
+    progress("Checking cell boundaries", 0, 1)
     merges = {}
-    stubs = missing_stubs(comp.getRoot(), warnings, analysis, merges, holes)
-    if missing - {s.split("module ")[1].split("(")[0] for s in stubs}:
+    stubs = missing_stubs(comp.getRoot(), warnings, analysis, merges, holes, stopped)
+    if missing - {s.split("module ")[1].split("(")[0].split()[0] for s in stubs}:
         check(manager, errors)
     texts = []
     # A separately compiled package must precede the consumer in the
@@ -239,7 +252,8 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
     scales = {(s.syntax.kind.name, s.name): str(s.timeScale).replace(" ", "")
               for s in [*comp.getDefinitions(), *comp.getPackages()]
               if s.syntax and s.timeScale and s.timeScale != options.defaultTimeScale}
-    for tree in trees:
+    for i,tree in enumerate(trees):
+        progress("Expanding compilation units",i,len(trees))
         printer = sv.syntax.SyntaxPrinter()
         printer.setExpandIncludes(True)
         printer.setExpandMacros(True)
@@ -316,24 +330,30 @@ def clean_simulation(text, warnings, final=False, temporal=None):
 
 def main():
     request = json.loads(Path("request.json").read_text(encoding="utf8"))
-    top = Path(request["top"]).resolve()
-    files = [Path(f).resolve() for f in request["files"]]
+    from staging import stage
+    top, files, includes, originals = stage(request)
     locations = {}
     port_types = {}
     holes = []
+    stopped = set()
     choices, texts, warnings = resolve(
         files, top, sys.argv[1] if len(sys.argv) > 1 else None, locations, port_types,
-        request.get("defines", []), request.get("includes", []), holes)
+        request.get("defines", []), [str(path) for path in includes], holes, stopped)
     from annotations import collect
     from regions import prepare
     import wiring
     warnings = set(warnings)
+    if originals:
+        warnings = {message.replace(str(top.parent), str(originals[top].parent)) for message in warnings}
+
     tags = collect(texts, warnings)
     texts, regions = prepare(texts, sys.argv[1] if len(sys.argv)>1 else None, tags, warnings)
+    progress("Resolving port connections",0,1)
     structure = wiring.collect(texts, sys.argv[1] if len(sys.argv)>1 else None, regions)
     for i, text in enumerate(texts):
+        progress("Preparing digital units",i,len(texts))
         Path(f"unit{i}.sv").write_bytes(text.encode("utf8"))
-    print(json.dumps(dict(tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
+    print(json.dumps(dict(stopped=sorted(stopped), tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
 
 
 if __name__ == "__main__":

@@ -41,6 +41,60 @@ pub(super) struct TraceView {
     display_order: BTreeMap<Path, usize>,
 }
 impl Editor {
+    pub(super) fn show_trace_settings(&mut self, ctx: &Context) {
+        let Some(mut limits) = self.settings_dialog else {
+            return;
+        };
+        let mut open = true;
+        let mut apply = false;
+        Window::new("Tool settings")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.strong("Black box Trace");
+                ui.label("Stop internal Trace at either threshold.");
+                eframe::egui::Grid::new("trace-limits").show(ui, |ui| {
+                    for (name, value) in [
+                        ("Input ports ≥", &mut limits.inputs),
+                        ("Output ports ≥", &mut limits.outputs),
+                    ] {
+                        ui.label(name);
+                        ui.add(DragValue::new(value).range(1..=65535));
+                        ui.end_row();
+                    }
+                });
+                ui.label("External wires stay connected. A bus counts as one port.");
+                ui.label("Failed imports and ambiguous pins always stop internal Trace.");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Defaults").clicked() {
+                        limits = Default::default()
+                    }
+                    apply = ui.button("Apply").clicked();
+                });
+            });
+        if apply {
+            match limits.save() {
+                Ok(()) => {
+                    open = false;
+                    let mut editor = &mut *self;
+                    loop {
+                        editor.trace_view.stale = true;
+                        let Some((parent, ..)) = &mut editor.parent else {
+                            break;
+                        };
+                        editor = parent;
+                    }
+                    if self.trace_view.open {
+                        self.begin_trace(None)
+                    }
+                    self.message = "Trace settings saved".into();
+                }
+                Err(e) => self.message = format!("Cannot save settings: {e}"),
+            }
+        }
+        self.settings_dialog = open.then_some(limits);
+    }
     pub(super) fn design_snapshot(&self) -> Project {
         let mut snapshot = self.root().project.clone();
         let mut current = &*self;
@@ -849,6 +903,9 @@ impl TraceView {
                 tips.dedup();
                 if g.uncertain_fanin.contains(&n) {
                     tips.push("Incomplete or conservative upstream dependencies".into());
+                }
+                if g.stopped.contains(&g.pins[n].block) {
+                    tips.push("Black box: internal Trace disabled".into());
                 }
                 tips.push("Click to select · D Driver · L Load".into());
                 let hit = ui

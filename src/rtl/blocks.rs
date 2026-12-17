@@ -43,6 +43,7 @@ impl Netlist {
         } else if matches!(
             ty,
             "$buf"
+                | "$tribuf"
                 | "$mux"
                 | "$pmux"
                 | "$bmux"
@@ -96,6 +97,14 @@ impl Netlist {
         for (dir, name, column) in [("input", "$inputs", 0), ("output", "$outputs", 3)] {
             let mut pins = vec![];
             for (n, p) in &m.ports {
+                if p.direction == "inout" {
+                    pins.push(Pin {
+                        name: format!("{n} ({dir})"),
+                        output: dir == "input",
+                        bits: p.bits.clone(),
+                    });
+                    continue;
+                }
                 direction(&p.direction)?;
                 if p.direction == dir {
                     pins.push(Pin {
@@ -135,25 +144,21 @@ impl Netlist {
                     }
                     continue;
                 }
-                let output = direction(
-                    c.port_directions
-                        .get(n)
-                        .ok_or_else(|| format!("Missing direction: {name}.{n}"))?,
-                )?;
-                pins.push(Pin {
-                    name: n.clone(),
-                    output,
-                    bits: bits.clone(),
-                });
+                let dir = c
+                    .port_directions
+                    .get(n)
+                    .ok_or_else(|| format!("Missing direction: {name}.{n}"))?;
+                cell_pin(&mut pins, n, dir, bits)?;
             }
             if let Some(child) = self.modules.get(&c.ty) {
                 for (n, decl) in &child.ports {
                     if c.connections.get(n).is_none_or(Vec::is_empty) {
-                        pins.push(Pin {
-                            name: n.clone(),
-                            output: direction(&decl.direction)?,
-                            bits: vec![Bit::Open; decl.bits.len()],
-                        });
+                        cell_pin(
+                            &mut pins,
+                            n,
+                            &decl.direction,
+                            &vec![Bit::Open; decl.bits.len()],
+                        )?;
                     }
                 }
             }
@@ -203,6 +208,26 @@ impl Netlist {
                     .collect(),
             });
         }
+        super::inout::resolve(&mut blocks)?;
         Ok(blocks)
     }
+}
+
+fn cell_pin(pins: &mut Vec<Pin>, name: &str, dir: &str, bits: &[Bit]) -> Result<(), String> {
+    if dir == "inout" {
+        for side in ["input", "output"] {
+            pins.push(Pin {
+                name: format!("{name} ({side})"),
+                output: side == "output",
+                bits: bits.to_vec(),
+            });
+        }
+    } else {
+        pins.push(Pin {
+            name: name.into(),
+            output: direction(dir)?,
+            bits: bits.to_vec(),
+        });
+    }
+    Ok(())
 }

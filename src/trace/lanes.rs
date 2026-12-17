@@ -31,7 +31,7 @@ impl<'a> Lanes<'a> {
             (Kind::Combi, "$bwmux") => (&["A", "B", "S"], "Y"),
             (
                 Kind::Combi,
-                "$buf" | "$not" | "$pos" | "$neg" | "$shl" | "$sshl" | "$shr" | "$sshr",
+                "$tribuf" | "$buf" | "$not" | "$pos" | "$neg" | "$shl" | "$sshl" | "$shr" | "$sshr",
             ) => (&["A"], "Y"),
             (
                 Kind::Sequential,

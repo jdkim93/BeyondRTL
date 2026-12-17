@@ -35,6 +35,12 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
             collect(&entry.path(), files)?;
         } else if ty.is_file() {
             files.push(entry.path());
+            if files.len() % 64 == 0 {
+                super::progress::stage(format!(
+                    "Scanning RTL folder · {} files found",
+                    files.len()
+                ))?;
+            }
         }
     }
     Ok(())
@@ -238,9 +244,23 @@ impl TopImport {
         let netlist = self.compile(name)?;
         let mut messages = netlist.warnings.clone();
         let project = netlist.outline(name, &mut messages)?;
+        let limits = crate::trace_settings::Limits::load();
+        let mut reported = BTreeSet::new();
         for sheet in std::iter::once(&project).chain(project.modules.values()) {
             for inst in sheet.instances.values() {
-                for q in &sheet.definitions[&inst.definition].ports {
+                let def = &sheet.definitions[&inst.definition];
+                if let Some(ty) = def.rtl_type.as_deref() {
+                    if def.kind == crate::model::Kind::Module
+                        && !project.modules.contains_key(ty)
+                        && !ty.starts_with("SIW_analog_")
+                        && !def.trace_blocked
+                        && limits.stop(def)
+                        && reported.insert(ty)
+                    {
+                        messages.push(format!("Black box {ty}: internal Trace disabled by port limits (View → Tool settings)"));
+                    }
+                }
+                for q in &def.ports {
                     if let Some(reason) = q.rtl_gap.as_ref().filter(|_| !q.output) {
                         messages.push(format!(
                             "{}.{}.{} · {reason} (no driver)",

@@ -38,6 +38,9 @@ fn pin(g: &Graph, n: Pin) -> Value {
     if let Some(role) = g.input_roles.get(&n) {
         info["input_role"] = json!(role);
     }
+    if g.stopped.contains(&p.block) {
+        info["trace_blocked"] = json!(true);
+    }
     info["uncertain_fanin"] = json!(g.uncertain_fanin.contains(&n));
     if let Some(r) = p.rtl_range {
         info["rtl_range"] = json!(r);
@@ -108,6 +111,7 @@ fn inspect(root: &Project, g: &Graph, path: &Path, a: &Args) -> Result<Value, St
         .collect();
     let mut out = json!({"instance":g.path_name(path),"key":key(path),"definition":definition.map(|d|&d.name),"kind":definition.map(|d|d.kind),"logic_group":g.virtual_groups.contains(path)});
     if let Some(id) = path.last() {
+        out["trace_blocked"] = json!(g.stopped.contains(path));
         out["rtl_source"] = json!(sheet.instances[id].rtl_source);
         if let Some(b) = sheet.logic_blocks.get(id) {
             out["siw_id"] = json!(b.siw_id);
