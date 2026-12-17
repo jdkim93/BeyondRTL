@@ -1,4 +1,4 @@
-# SiliconWorks 0.9.0 실습 가이드
+# SiliconWorks 0.10.0 실습 가이드
 
 [화면으로 보는 15단계](../README.md) · [기능별 사용법](USER_GUIDE.md) · [프로그램 구조](PROGRAM.md) · [RTL 분석 범위](RTL_ENGINE.md)
 
@@ -13,7 +13,7 @@
 | 새 RTL 분석, `diff --rtl` | Python 3.12 x64와 [RTL 도구 설치](RTL_ENGINE.md#windows에서-실행하기) |
 | 새 RDL 맵 분석, `diff --rdl` | Python과 [systemrdl-compiler 설치](USER_GUIDE.md#systemrdl과-노트) |
 
-[Release](https://github.com/jdkim93/SiliconWorks/releases/tag/v0.9.0)에서 **SiliconWorks-Windows-x64.zip** 또는 **SiliconWorks-Windows-x64-Software.zip** 한 개를 선택한다. 별도 폴더에 압축을 풀면 두 종류 모두 실행 파일 이름이 `SiliconWorks.exe`다. 둘 다 보관할 때는 서로 다른 폴더에 푼다. 저장소 소스 ZIP에는 실행 파일이 들어 있지 않다.
+[Release](https://github.com/jdkim93/SiliconWorks/releases/tag/v0.10.0)에서 **SiliconWorks-Windows-x64.zip** 또는 **SiliconWorks-Windows-x64-Software.zip** 한 개를 선택한다. 별도 폴더에 압축을 풀면 두 종류 모두 실행 파일 이름이 `SiliconWorks.exe`다. 둘 다 보관할 때는 서로 다른 폴더에 푼다. 저장소 소스 ZIP에는 실행 파일이 들어 있지 않다.
 
 1. 실행 후 **File → Open Project**에서 `examples/uart16550` 폴더를 선택한다. 저장된 예제를 여는 단계다. RTL을 가져오면 다른 결과가 열릴 수 있다.
 2. 왼쪽에서 `uart_top` 아래 `regs`를 더블클릭한다. 내부 도면에서 `i_uart_sync_flops`의 위치만 찾으려면 트리에서 이름을 한 번 클릭한다. 다른 도면에 있을 때는 우클릭 후 **Find in parent drawing**을 사용한다.
