@@ -9,12 +9,14 @@ use std::{
 };
 
 pub fn data_dir(root: &Path) -> PathBuf {
-    let managed = root.join("siliconworks");
-    if managed.join("project.json").exists() || !root.join("project.json").exists() {
-        managed
-    } else {
-        root.to_owned()
+    let current = root.join("beyondrtl");
+    let legacy = root.join("siliconworks");
+    for dir in [current.as_path(), legacy.as_path(), root] {
+        if dir.join("project.json").is_file() {
+            return dir.to_owned();
+        }
     }
+    current
 }
 pub fn load(root: &Path) -> Result<Project, String> {
     Project::load(&data_dir(root))
@@ -22,14 +24,14 @@ pub fn load(root: &Path) -> Result<Project, String> {
 }
 pub fn create(root: &Path, project: &Project) -> Result<Arc<[u8]>, String> {
     if data_dir(root).join("project.json").exists() {
-        return Err("This folder already contains a SiliconWorks project.".into());
+        return Err("This folder already contains a BeyondRTL project.".into());
     }
     let bytes = project.snapshot_bytes()?;
-    for name in ["rtl", "rdl", "siliconworks"] {
+    for name in ["rtl", "rdl", "beyondrtl"] {
         fs::create_dir_all(root.join(name)).map_err(|e| format!("Could not create {name}: {e}"))?;
     }
     crate::project_guides::ensure(root)?;
-    let file = root.join("siliconworks/defines.f");
+    let file = root.join("beyondrtl/defines.f");
     match fs::File::create_new(&file) {
         Ok(mut f) => {
             f.write_all(crate::rtl::defines::TEMPLATE.as_bytes())
@@ -38,7 +40,7 @@ pub fn create(root: &Path, project: &Project) -> Result<Arc<[u8]>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("{}: {e}", file.display())),
     }
-    let dir = root.join("siliconworks");
+    let dir = root.join("beyondrtl");
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
     temp.write_all(&bytes).map_err(|e| e.to_string())?;
     Project::persist_json(temp, &dir, true)?;
@@ -60,7 +62,7 @@ mod tests {
             &*bytes,
             fs::read(data_dir(&root).join("project.json")).unwrap()
         );
-        assert!(root.join("rdl").is_dir() && root.join("siliconworks/project.json").is_file());
+        assert!(root.join("rdl").is_dir() && root.join("beyondrtl/project.json").is_file());
         assert!(create(&root, &Project::empty()).is_err());
         let moved = dir.path().join("moved");
         fs::rename(root, &moved).unwrap();
@@ -68,6 +70,14 @@ mod tests {
         assert_eq!(
             fs::read_to_string(moved.join("rtl/fctrl.v")).unwrap(),
             "original"
+        );
+        fs::rename(moved.join("beyondrtl"), moved.join("siliconworks")).unwrap();
+        assert!(load(&moved).unwrap() == p);
+        assert!(create(&moved, &Project::empty()).is_err());
+        assert_eq!(data_dir(&moved), moved.join("siliconworks"));
+        assert_eq!(
+            crate::rtl::defines::default_file(&moved.join("rtl/fctrl.v"), None),
+            Some(moved.join("siliconworks/defines.f"))
         );
         p.save(dir.path()).unwrap();
         assert_eq!(&*bytes, fs::read(dir.path().join("project.json")).unwrap());

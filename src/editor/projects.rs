@@ -32,7 +32,19 @@ impl Editor {
                 );
             }
         }
-        self.diagnostics = Some(r);
+        for row in &r.analysis {
+            self.log.write(
+                match row.severity {
+                    crate::diagnostics::Severity::Error => "ERROR",
+                    crate::diagnostics::Severity::Warning => "WARN",
+                    crate::diagnostics::Severity::Info => "INFO",
+                },
+                "VALIDATION",
+                format!("{} · {} · {}", row.instance_path, row.code, row.message),
+            );
+        }
+        self.problems.refresh = true;
+        self.problems.open = Some(problems::Tab::List);
     }
     pub(super) fn root(&self) -> &Self {
         match &self.parent {
@@ -136,11 +148,13 @@ impl Editor {
             Ok((watch, backup)) => {
                 self.disk = Some(watch);
                 if new {
+                    welcome::remember(&dir);
                     self.start_log(&dir);
                 }
                 self.log.info("SAVE", format!("Saved {}", dir.display()));
                 self.directory = Some(dir);
                 self.project = saved;
+                self.problems.refresh = true;
                 self.history.current = self.project.clone();
                 self.history.saved = self.project.clone();
                 self.dirty = false;
@@ -155,7 +169,7 @@ impl Editor {
             }
         }
     }
-    fn new_project(&mut self) {
+    pub(super) fn new_project(&mut self) {
         let Some(dir) = self
             .browse("")
             .set_title("Choose or create a project folder")
@@ -264,7 +278,7 @@ impl Editor {
             .as_ref()
             .map_or_else(|| file.clone(), |dir| rdl::source_path(dir, &file));
         match super::import_review::rdl_plan(&self.project, source, rows) {
-            Ok(Some(plan)) => self.stage_plan(plan, false),
+            Ok(Some(plan)) => self.stage_rdl(plan),
             Ok(None) => self.message = "Register map is up to date".into(),
             Err(e) => {
                 self.log.error("RDL", &e);
@@ -272,7 +286,7 @@ impl Editor {
             }
         }
     }
-    fn locate_diagnostic(&mut self, path: &str) {
+    pub(super) fn locate_diagnostic(&mut self, path: &str) {
         let snapshot = self.design_snapshot();
         let Some(rest) = path
             .strip_prefix(&snapshot.name)
@@ -315,53 +329,6 @@ impl Editor {
             route.push(id);
         }
     }
-    pub(super) fn diagnostics_window(&mut self, ctx: &Context) {
-        let Some(report) = &self.diagnostics else {
-            return;
-        };
-        let mut open = true;
-        let mut rerun = false;
-        let mut locate = None;
-        Window::new("Design diagnostics")
-            .open(&mut open)
-            .resizable(true)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} errors · {} incomplete",
-                        report.errors.len(),
-                        report.incomplete.len()
-                    ));
-                    rerun = ui.button("Run again").clicked();
-                });
-                ScrollArea::vertical().max_height(450.).show(ui, |ui| {
-                    for (label, items) in [
-                        ("Error", &report.errors),
-                        ("Incomplete", &report.incomplete),
-                    ] {
-                        for item in items {
-                            let text =
-                                format!("{label} · {} · {}", item.instance_path, item.message);
-                            if matches!(item.code, "undriven" | "open_input" | "unconnected_port") {
-                                if ui.link(text).clicked() {
-                                    locate = Some(item.instance_path.clone());
-                                }
-                            } else {
-                                ui.label(text);
-                            }
-                            ui.weak(&item.field);
-                        }
-                    }
-                });
-            });
-        if !open {
-            self.diagnostics = None
-        } else if let Some(path) = locate {
-            self.locate_diagnostic(&path);
-        } else if rerun {
-            self.validate_logged();
-        }
-    }
     fn confirm_save_before_close(&mut self) -> bool {
         if !self.has_changes() {
             return true;
@@ -394,8 +361,43 @@ impl Editor {
                 return;
             }
         }
-        self.reset(Project::starter_design(), None);
-        self.message = "Project closed · Open or create a project".into();
+        self.reset(Project::empty(), None);
+        self.welcome = Some(welcome::Start::load());
+    }
+    pub(super) fn pick_rtl(&mut self) {
+        if let Some(path) = self
+            .browse("rtl")
+            .set_title("Choose the top RTL file")
+            .add_filter("Verilog / SystemVerilog", &["v", "sv"])
+            .pick_file()
+        {
+            self.return_to_root();
+            let project = self
+                .directory
+                .as_deref()
+                .or_else(|| self.review_source.as_ref()?.directory.as_deref());
+            self.rtl_options = Some(rtl_options::Dialog::new(
+                path,
+                project,
+                &self.launch_defines,
+            ));
+        }
+    }
+    pub(super) fn pick_netlist(&mut self) {
+        if let Some(path) = self
+            .browse("rtl")
+            .add_filter("Yosys JSON", &["json"])
+            .pick_file()
+        {
+            match crate::rtl::Netlist::read(&path) {
+                Ok(n) => {
+                    self.return_to_root();
+                    self.remember_import_path(&path);
+                    self.rtl = Some(n)
+                }
+                Err(e) => self.message = e,
+            }
+        }
     }
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {
         let idle = self.root().import_job.is_none() && self.root().rdl_job.is_none();
@@ -441,37 +443,14 @@ impl Editor {
             .clicked()
         {
             ui.close_menu();
-            if let Some(path) = self
-                .browse("rtl")
-                .set_title("Choose the top RTL file")
-                .add_filter("Verilog / SystemVerilog", &["v", "sv"])
-                .pick_file()
-            {
-                self.return_to_root();
-                let project = self.directory.as_deref()
-                    .or_else(|| self.review_source.as_ref()?.directory.as_deref());
-                self.rtl_options = Some(rtl_options::Dialog::new(path, project, &self.launch_defines));
-            }
+            self.pick_rtl();
         }
         if ui
             .add_enabled(idle, Button::new("Open Yosys Netlist…"))
             .clicked()
         {
             ui.close_menu();
-            if let Some(path) = self
-                .browse("rtl")
-                .add_filter("Yosys JSON", &["json"])
-                .pick_file()
-            {
-                match crate::rtl::Netlist::read(&path) {
-                    Ok(n) => {
-                        self.return_to_root();
-                        self.remember_import_path(&path);
-                        self.rtl = Some(n)
-                    }
-                    Err(e) => self.message = e,
-                }
-            }
+            self.pick_netlist();
         }
         if ui
             .add_enabled(
@@ -502,23 +481,20 @@ impl Editor {
             ui.close_menu();
             self.export_audit_project()
         }
-        if self.root().review_source.is_some() {
+        if self.root().has_comparison() {
             ui.separator();
-            if ui.button("Compare with original project…").clicked() {
+            if ui.button("RTL Changes…").clicked() {
                 ui.close_menu();
-                self.return_to_root();
-                self.compare_open = true;
-                self.refresh_comparison();
+                self.open_comparison();
             }
+        }
+        if self.root().review_source.is_some() {
             if ui
-                .add_enabled(idle, Button::new("Return to original project"))
+                .add_enabled(idle, Button::new(self.root().back_label()))
                 .clicked()
             {
                 ui.close_menu();
-                self.return_to_root();
-                if self.discard() {
-                    *self = *self.review_source.take().unwrap();
-                }
+                self.leave_rtl_review();
             }
         }
     }

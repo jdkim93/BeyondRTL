@@ -1,0 +1,102 @@
+addrmap uart16550 {
+    reg {
+        desc = "Receive FIFO head. Reading with DLAB clear requests a pop.";
+        regwidth = 8;
+        field { sw = r; hw = w; } data[7:0];
+    } rbr @ 0x0;
+    reg {
+        desc = "Write one transmit byte when DLAB is clear.";
+        regwidth = 8;
+        field { sw = w; hw = r; } data[7:0];
+    } thr @ 0x0;
+    reg {
+        desc = "Interrupt enables when DLAB is clear.";
+        regwidth = 8;
+        field { sw = rw; hw = r; reset = 0; } rda[0:0];
+        field { sw = rw; hw = r; reset = 0; } thre[1:1];
+        field { sw = rw; hw = r; reset = 0; } rls[2:2];
+        field { sw = rw; hw = r; reset = 0; } modem[3:3];
+    } ier @ 0x1;
+    reg {
+        desc = "Interrupt identification on reads. Pending is active low.";
+        regwidth = 8;
+        field { sw = r; hw = w; reset = 1; } no_irq[0:0];
+        field { sw = r; hw = w; } cause[3:1];
+        field { sw = r; hw = w; reset = 3; } fifo_status[7:6];
+    } iir @ 0x2;
+    reg {
+        desc = "Write-only FIFO reset strobes and receive trigger level.";
+        regwidth = 8;
+        field { sw = w; hw = r; } rx_reset[1:1];
+        field { sw = w; hw = r; } tx_reset[2:2];
+        field { sw = w; hw = r; reset = 3; } trigger[7:6];
+    } fcr @ 0x2;
+    reg {
+        desc = "Serial frame format and divisor latch access.";
+        regwidth = 8;
+        field { sw = rw; hw = r; reset = 3; } word_length[1:0];
+        field { sw = rw; hw = r; reset = 0; } stop[2:2];
+        field { sw = rw; hw = r; reset = 0; } parity_enable[3:3];
+        field { sw = rw; hw = r; reset = 0; } even[4:4];
+        field { sw = rw; hw = r; reset = 0; } stick[5:5];
+        field { sw = rw; hw = r; reset = 0; } break_ctrl[6:6];
+        field { sw = rw; hw = r; reset = 0; } dlab[7:7];
+    } lcr @ 0x3;
+    reg {
+        desc = "Low five written bits drive modem control. Normal read decode returns zero.";
+        regwidth = 8;
+        field { sw = w; hw = r; reset = 0; } dtr[0:0];
+        field { sw = w; hw = r; reset = 0; } rts[1:1];
+        field { sw = w; hw = r; reset = 0; } out1[2:2];
+        field { sw = w; hw = r; reset = 0; } out2[3:3];
+        field { sw = w; hw = r; reset = 0; } loopback[4:4];
+    } mcr @ 0x4;
+    reg {
+        desc = "Receive errors and transmit status. A qualified read acknowledges latched errors.";
+        regwidth = 8;
+        field { sw = r; hw = w; } data_ready[0:0];
+        field { sw = r; hw = w; } overrun[1:1];
+        field { sw = r; hw = w; } parity_error[2:2];
+        field { sw = r; hw = w; } framing_error[3:3];
+        field { sw = r; hw = w; } break_irq[4:4];
+        field { sw = r; hw = w; } tx_fifo_empty[5:5];
+        field { sw = r; hw = w; } tx_empty[6:6];
+        field { sw = r; hw = w; } fifo_error[7:7];
+    } lsr @ 0x5;
+    reg {
+        desc = "Modem deltas in the low nibble and sampled modem inputs in the high nibble.";
+        regwidth = 8;
+        field { sw = r; hw = w; } delta_cts[0:0];
+        field { sw = r; hw = w; } delta_dsr[1:1];
+        field { sw = r; hw = w; } delta_ri[2:2];
+        field { sw = r; hw = w; } delta_dcd[3:3];
+        field { sw = r; hw = w; } cts[4:4];
+        field { sw = r; hw = w; } dsr[5:5];
+        field { sw = r; hw = w; } ri[6:6];
+        field { sw = r; hw = w; } dcd[7:7];
+    } msr @ 0x6;
+    reg {
+        desc = "Scratch byte for software readback.";
+        regwidth = 8;
+        field { sw = rw; hw = r; reset = 0; } data[7:0];
+    } scr @ 0x7;
+    reg {
+        desc = "Full-word debug read with all four Wishbone byte lanes selected.";
+        regwidth = 32;
+        field { sw = r; hw = w; } line_status[7:0];
+        field { sw = r; hw = w; } int_enable[11:8];
+        field { sw = r; hw = w; } int_id[15:12];
+        field { sw = r; hw = w; } line_ctrl[23:16];
+        field { sw = r; hw = w; } modem_status[31:24];
+    } debug1 @ 0x8;
+    reg {
+        desc = "Packed FIFO counts and state encodings, with implicit zero extension at the top.";
+        regwidth = 32;
+        field { sw = r; hw = w; } tx_state[2:0];
+        field { sw = r; hw = w; } tx_count[7:3];
+        field { sw = r; hw = w; } rx_state[11:8];
+        field { sw = r; hw = w; } rx_count[16:12];
+        field { sw = r; hw = w; } modem_control[21:17];
+        field { sw = r; hw = w; } fifo_trigger[23:22];
+    } debug2 @ 0xc;
+};

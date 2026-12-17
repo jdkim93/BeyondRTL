@@ -50,7 +50,7 @@ impl Drop for Session {
 }
 impl Log {
     pub fn open(dir: &Path) -> std::io::Result<Self> {
-        let path = crate::project_files::data_dir(dir).join("siliconworks.log");
+        let path = crate::project_files::data_dir(dir).join("beyondrtl.log");
         // Replace rather than truncate through an existing link.
         let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         let file = tmp.persist(&path).map_err(|e| e.error)?;
@@ -64,7 +64,7 @@ impl Log {
         log.info(
             "APP",
             format!(
-                "SiliconWorks {} · opened {}",
+                "BeyondRTL {} · opened {}",
                 env!("CARGO_PKG_VERSION"),
                 dir.display()
             ),

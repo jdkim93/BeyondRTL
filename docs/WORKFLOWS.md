@@ -1,4 +1,4 @@
-# SiliconWorks 0.11.0 실습 가이드
+# BeyondRTL 0.12.0 실습 가이드
 
 [화면으로 보는 15단계](../README.md) · [기능별 사용법](USER_GUIDE.md) · [프로그램 구조](PROGRAM.md) · [RTL 분석 범위](RTL_ENGINE.md)
 
@@ -13,17 +13,17 @@
 | 새 RTL 분석, `diff --rtl` | Python 3.12 x64와 [RTL 도구 설치](RTL_ENGINE.md#windows에서-실행하기) |
 | 새 RDL 맵 분석, `diff --rdl` | Python과 [systemrdl-compiler 설치](USER_GUIDE.md#systemrdl과-노트) |
 
-[Release](https://github.com/jdkim93/SiliconWorks/releases/tag/v0.11.0)에서 **SiliconWorks-Windows-x64.zip** 또는 **SiliconWorks-Windows-x64-Software.zip** 한 개를 선택한다. 별도 폴더에 압축을 풀면 두 종류 모두 실행 파일 이름이 `SiliconWorks.exe`다. 둘 다 보관할 때는 서로 다른 폴더에 푼다. 저장소 소스 ZIP에는 실행 파일이 들어 있지 않다.
+로컬 빌드 결과인 **BeyondRTL-Windows-x64.zip** 또는 **BeyondRTL-Windows-x64-Software.zip** 한 개를 선택한다. 별도 폴더에 압축을 풀면 두 종류 모두 실행 파일 이름이 `BeyondRTL.exe`다. 둘 다 보관할 때는 서로 다른 폴더에 푼다. 저장소 소스 ZIP에는 실행 파일이 들어 있지 않다.
 
 1. 실행 후 **File → Open Project**에서 `examples/uart16550` 폴더를 선택한다. 저장된 예제를 여는 단계다. RTL을 가져오면 다른 결과가 열릴 수 있다.
 2. 왼쪽에서 `uart_top` 아래 `regs`를 더블클릭한다. 내부 도면에서 `i_uart_sync_flops`의 위치만 찾으려면 트리에서 이름을 한 번 클릭한다. 다른 도면에 있을 때는 우클릭 후 **Find in parent drawing**을 사용한다.
 3. 휠로 확대하고 가운데 버튼을 누른 채 드래그한다. 위치를 잃으면 **Fit**을 사용한다. 삼각형은 트리를 펼치거나 접는다. Logic과 FF 필터는 보이는 항목을 바꾼다.
 4. `$inputs`는 외부에서 들어오는 포트, `$outputs`는 외부로 나가는 포트를 모아 보여준다. 내부 도면에서 입력이 신호를 보내는 쪽으로 그려지는 이유다. `$decode` 같은 이름은 Logic Block일 수 있다. 트리 아이콘과 Properties로 종류를 확인한다.
 
-아래 PowerShell 예제는 **압축을 푼 루트**에서 시작한다. 소스 작업 트리에서 실행할 때만 첫 줄의 경로를 `./dist/SiliconWorks.exe`로 바꾼다. GUI 실행 파일의 표준 출력을 받기 위해 파이프를 사용한다. 달러 기호가 있는 이름은 작은따옴표로 감싼다.
+아래 PowerShell 예제는 **압축을 푼 루트**에서 시작한다. 소스 작업 트리에서 실행할 때만 첫 줄의 경로를 `./dist/BeyondRTL.exe`로 바꾼다. GUI 실행 파일의 표준 출력을 받기 위해 파이프를 사용한다. 달러 기호가 있는 이름은 작은따옴표로 감싼다.
 
 ```powershell
-$sw = (Resolve-Path './SiliconWorks.exe').Path
+$sw = (Resolve-Path './BeyondRTL.exe').Path
 $uart = (Resolve-Path './examples/uart16550').Path
 & $sw --help | Out-String
 & $sw inspect $uart 'uart_top/regs' --limit 5 | Out-String
@@ -150,16 +150,16 @@ $delta.changes | Select-Object label, siw_id, renamed, project_pointer
 
 1. **현재 프로젝트를 저장**한다. 실험용 사본이 필요하면 **Save As Project**를 사용한다. RTL과 RDL 원본은 별도로 복사한다.
 2. **File → Import RTL…**에서 Top이 선언된 파일을 선택한다. 매크로와 헤더 경로를 확인하고 **Import**를 누른다. `SYNTHESIS`는 기본적으로 정의되지 않는다. 여러 후보가 있으면 원하는 Top을 고른다.
-3. **RTL import diagnostics**에서 누락된 정의, 미구동 신호, 혼합 모델의 추정 범위를 확인한다. 경계가 불명확해 중단됐다면 지목된 선언과 연결을 먼저 수정한다.
-4. **Compare with original project**에서 항목을 선택한다. **Preview RTL changes**로 배선 교체, 삭제, 포트 축소와 노트 영향을 확인한 뒤 **Apply**한다. 기존 설계를 유지하기로 결정하면 **Keep project**, 아직 판단하지 않았으면 **Decide later**를 사용한다.
-5. 일치하는 항목만 검토 기준으로 남기려면 **Record matching items**를 사용한다. **Include reviewed**로 이전 결정을 다시 확인한다. Undo와 Redo로 결정을 되돌리거나 다시 적용할 수 있다.
-6. **Return to original project**로 돌아가 **Follow-ups**를 연다. 사라진 대상은 **Replace reference**로 바꾸거나 **Unlink**로 텍스트만 남긴다. 검토를 마친 후 **Mark reviewed**를 누르고 **Ctrl+S**로 저장한다.
+3. 자동으로 열린 **RTL Changes**에서 경고가 있다면 **Import messages**로 누락된 정의, 미구동 신호, 혼합 모델의 추정 범위를 확인한다. **View RTL diagram**으로 가져온 도면을 살펴본 뒤 **Back to Project**로 돌아올 수 있다.
+4. 왼쪽에서 행을 클릭해 오른쪽의 두 값을 비교한다. 반영할 항목을 체크하고 **Apply RTL to project**를 누르면 즉시 반영된다. 잘못 반영했다면 **Ctrl+Z**로 되돌린다. 기존 설계를 유지하기로 결정하면 **Keep project values**를 사용한다.
+5. **Kept**에서 이전 결정을 다시 확인한다. Undo와 Redo로 결정을 되돌리거나 다시 적용할 수 있다. 일치하는 항목만 검토 기준으로 남기려면 **More → Remember identical values**를 사용한다.
+6. **Ctrl+S**로 적용한 변경을 저장한다. **Close**로 창을 닫고 **Follow-ups**를 연다. 비교 창은 상단 **RTL Changes**에서 다시 열 수 있다. 사라진 대상은 **Replace reference**로 바꾸거나 **Unlink**로 텍스트만 남긴다. 검토를 마친 후 **Mark reviewed**를 누르고 **Ctrl+S**로 저장한다.
 
 RDL은 **File → Import SystemRDL**에서 주소 맵 파일을 고른다. 같은 경로의 기존 맵이라면 변경 필드와 영향을 받는 노트를 확인하고 적용한다. 레지스터와 필드 설명은 Registers에서 각각 선택해 확인한다. 문서 생성용 추가 속성은 [Golden RDL 작성 규칙](../.github/instructions/rdl-golden.instructions.md)을 참고한다.
 
 ## 6. 외부 LLM과 함께 작업하기
 
-VS Code에서 프로젝트 루트를 연다. `.github/copilot-instructions.md`가 안내하는 경로별 지침과 [CLI 사용법](../src/project_guides/siliconworks-cli.instructions.md)을 사용한다. 프로젝트를 열 때 SiW가 관리하는 여섯 파일은 갱신되므로 팀의 규칙은 별도 파일에 둔다.
+VS Code에서 프로젝트 루트를 연다. `.github/copilot-instructions.md`가 안내하는 경로별 지침과 [CLI 사용법](../src/project_guides/beyondrtl-cli.instructions.md)을 사용한다. 프로젝트를 열 때 BeyondRTL이 관리하는 여섯 파일은 갱신되므로 팀의 규칙은 별도 파일에 둔다.
 
 > 프로젝트의 기능 노트와 ctrl 그룹을 읽고 grant를 생성하는 RTL을 작성해줘. 기존 Logic Block과 Signal Group의 영구 ID를 유지해. 구현 후 RTL을 분석해서 구조 차이와 검토할 노트를 알려줘. 이번에는 project.json을 수정하지 마.
 

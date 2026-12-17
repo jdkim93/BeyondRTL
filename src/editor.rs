@@ -1,21 +1,28 @@
 mod block_symbols;
 mod external;
+mod group_ports;
 mod hierarchy;
 mod hierarchy_tree;
 mod hover;
 mod hsr;
 mod import_review;
+mod import_ui;
+mod rdl_compare;
 mod inspector;
 mod inspector_style;
 mod logic;
 mod navigation;
 mod note_pick;
 mod note_view;
+mod problems;
 mod projects;
 mod rtl_options;
+mod rtl_compare;
 mod registers;
 mod search;
 mod shortcuts;
+mod tool_settings;
+mod welcome;
 mod trace_view;
 mod wire_bridges;
 mod wire_palette;
@@ -139,9 +146,11 @@ pub struct Editor {
     focus_port: Option<End>,
     child_focus: Option<Id>,
     parent: Option<(Box<Editor>, String, String, Id)>,
+    group_layout: group_ports::Layout,
     router: crate::router::Router,
     tree: hierarchy_tree::HierarchyTree,
-    settings_dialog: Option<crate::trace_settings::Limits>,
+    welcome: Option<welcome::Start>,
+    settings_dialog: Option<crate::trace_settings::Settings>,
     theme: CanvasTheme,
     properties: bool,
     rtl: Option<crate::rtl::Netlist>,
@@ -151,7 +160,7 @@ pub struct Editor {
     changes: Vec<crate::rtl_changes::Change>,
     compare_open: bool,
     import_review: import_review::State,
-    inbox_open: bool,
+
     review_source: Option<Box<Editor>>,
     import_job: Option<crate::rtl::progress::Job<RtlImportStep>>,
     import_messages: Vec<String>,
@@ -165,7 +174,7 @@ pub struct Editor {
     lanes: crate::canvas::Lanes,
     project: Project,
     search: search::Search,
-    diagnostics: Option<crate::diagnostics::Report>,
+    problems: problems::Panel,
     disk: Option<crate::disk::Watch>,
     directory: Option<PathBuf>,
     selected: Option<Id>,
@@ -234,17 +243,11 @@ impl Editor {
         light.visuals.hyperlink_color = Color32::from_rgb(17, 91, 158);
         cc.egui_ctx.set_style_of(Theme::Light, light);
         cc.egui_ctx.set_style_of(Theme::Dark, style);
-        let mut editor = Self::with_project(Project::starter_design());
+        let mut editor = Self::with_project(Project::empty());
+        editor.welcome = Some(welcome::Start::load());
         if let Some(path) = CanvasTheme::settings_path() {
             editor.theme = CanvasTheme::load(&path);
         }
-        editor.line = editor
-            .project
-            .connections
-            .iter()
-            .find(|w| w.width > 1)
-            .map(|w| Line::Signal(w.from));
-        editor.navigation = Some(Navigate::Fit);
         editor
     }
     fn with_project(project: Project) -> Self {
@@ -264,7 +267,9 @@ impl Editor {
             section: inspector::Section::Ports,
             focus_port: None,
             child_focus: None,
+            group_layout: Default::default(),
             router: Default::default(),
+            welcome: None,
             settings_dialog: None,
             theme: CanvasTheme::default(),
             properties: false,
@@ -275,7 +280,7 @@ impl Editor {
             changes: Vec::new(),
             compare_open: false,
             import_review: Default::default(),
-            inbox_open: false,
+
             review_source: None,
             import_job: None,
             import_messages:vec![],
@@ -299,7 +304,7 @@ impl Editor {
             search: Default::default(),
             hsr_selection: None,
             hsr_filter: String::new(),
-            diagnostics: None,
+            problems: Default::default(),
             disk: None,
             directory: None,
             selected,
@@ -347,6 +352,7 @@ impl Editor {
             self.launch_defines,
         ) = preferences;
         self.directory = dir;
+        if let Some(dir) = &self.directory { welcome::remember(dir); }
         self.navigation = Some(Navigate::Fit);
     }
     fn open(&mut self) {
@@ -368,6 +374,106 @@ impl Editor {
             true,
             move || RtlImportStep::compile(input, name),
         ));
+    }
+    fn poll_rtl(&mut self, ctx: &Context) {
+        if self
+            .root()
+            .import_job
+            .as_ref()
+            .is_some_and(|j| j.is_finished())
+        {
+            self.return_to_root();
+            match self.import_job.take().unwrap().join() {
+                Ok(Ok(RtlImportStep::Choose(input))) => {
+                    if let [name] = input.choices.as_slice() {
+                        let name = name.clone();
+                        self.import_top(input, name);
+                        ctx.request_repaint();
+                    } else {
+                        self.message.clear();
+                        self.rtl_top = Some(input);
+                    }
+                }
+                Ok(Ok(RtlImportStep::Ready(project, name, warnings))) => {
+                    let path = self.import_review.pending_source.take().unwrap_or_default();
+                    self.log.info(
+                        "RTL",
+                        format!(
+                            "Import complete · {} warnings · {:.2}s",
+                            warnings.len(),
+                            self.log.elapsed()
+                        ),
+                    );
+                    self.receive_rtl(*project, path, name, warnings);
+                }
+                Ok(Err(e)) => {
+                    if e == "RTL import cancelled" {
+                        self.log.info("RTL", &e)
+                    } else {
+                        let source = if e.starts_with("Slang:") {
+                            "SLANG"
+                        } else if e.starts_with("RTL elaboration") || e.starts_with("RTL check") {
+                            "YOSYS"
+                        } else {
+                            "RTL"
+                        };
+                        for (i, line) in e.lines().enumerate() {
+                            if i == 0
+                                || line.contains("error:")
+                                || line.contains("ERROR:")
+                                || line.contains("Warning:")
+                            {
+                                self.log.error(source, line);
+                            }
+                        }
+                        self.log.error(
+                            "RTL",
+                            format!("Import stopped after {:.2}s", self.log.elapsed()),
+                        );
+                    }
+                    if e != "RTL import cancelled" {
+                        self.import_messages = vec![format!("Error · {e}")];
+                    }
+                    self.message = e;
+                }
+                Err(_) => {
+                    self.log.error("RTL", "Import worker stopped");
+                    self.message = "Import worker stopped".into()
+                }
+            }
+        } else if let Some(job) = &self.root().import_job {
+            Window::new("Importing RTL")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.set_min_width(365.);
+                    let (current, percent) = job.overall();
+                    ui.add(
+                        ProgressBar::new(percent as f32 / 100.)
+                            .text(format!("Overall · {percent}%")),
+                    );
+                    for (i, name) in crate::rtl::progress::PHASES.iter().enumerate() {
+                        let label = format!("{}. {name}", i + 1);
+                        if i == current {
+                            ui.strong(format!("> {label}"));
+                        } else if i < current {
+                            ui.label(format!("✓ {label}"));
+                        } else {
+                            ui.weak(label);
+                        }
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(job.status());
+                    });
+                    if ui.button("Cancel").clicked() {
+                        job.cancel();
+                    }
+                });
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        self.import_dialog(ctx);
     }
     fn import_dialog(&mut self, ctx: &Context) {
         if self.rtl_options.is_some() {
@@ -412,11 +518,8 @@ impl Editor {
             let mut warnings = netlist.warnings.clone();
             match netlist.outline(&key, &mut warnings) {
                 Ok(project) => {
-                    self.import_messages = warnings;
                     let path = self.import_review.pending_source.take().unwrap_or_default();
-                    if self.begin_review(project) {
-                        self.import_review.source = serde_json::to_string(&(path, key)).unwrap();
-                    }
+                    self.receive_rtl(project,path,key,warnings);
                 }
                 Err(e) => {
                     self.message = e;
@@ -428,7 +531,22 @@ impl Editor {
         }
     }
     fn save(&mut self) {
-        self.save_project(false)
+        if self.import_review.preview_open(){
+            self.message="Confirm or cancel the pending changes before saving".into();
+            return;
+        }
+        if self.root().review_source.as_ref().is_some_and(|s|s.directory.is_some()) && (self.root().directory.is_none() || self.compare_open && self.reviewing_source()){
+            self.return_to_root();
+            if self.has_changes() && !self.compare_open {
+                self.message="Temporary RTL edits · Use Save As Project to keep a separate copy".into();
+                return;
+            }
+            let source=self.review_source.as_mut().unwrap();
+            source.save_project(false);
+            self.message=format!("Original project · {}",source.message);
+        }else{
+            self.save_project(false);
+        }
     }
     fn choose(&mut self, tool: Tool) {
         self.note_pick = None;
@@ -439,7 +557,7 @@ impl Editor {
     }
     fn header(&mut self, ctx: &Context) {
         self.menu_open = false;
-        self.show_trace_settings(ctx);
+        self.show_tool_settings(ctx);
         TopBottomPanel::top("commands")
             .frame(
                 Frame::NONE
@@ -450,10 +568,15 @@ impl Editor {
                 ui.spacing_mut().interact_size.y = Icon::BUTTON_HEIGHT;
                 ui.spacing_mut().button_padding = vec2(8., 3.);
                 ui.horizontal(|ui| {
-                    Icon::Chip.mark(ui, 21.);
-                    ui.label(RichText::new("SiliconWorks").size(16.).strong());
-                    if self.root().review_source.is_some() {
-                        ui.label("RTL review");
+                    crate::icons::app_mark(ui, 23.);
+                    ui.label(RichText::new("BeyondRTL").size(16.).strong());
+                    if self.root().has_comparison() {
+                        if ui.button("RTL Changes").on_hover_text("Compare the project with the last RTL import").clicked(){
+                            self.open_comparison();
+                        }
+                    }
+                    if self.root().review_source.is_some() && ui.button(self.root().back_label()).clicked(){
+                        self.leave_rtl_review();
                     }
                     ui.separator();
                     if Icon::Search
@@ -500,7 +623,7 @@ impl Editor {
                         }
                         ui.checkbox(&mut self.tree.show_removed,"Show optimized-out RTL");
                         if ui.button("Tool settings…").clicked() {
-                            self.settings_dialog = Some(crate::trace_settings::Limits::load());
+                            self.settings_dialog = Some(crate::trace_settings::Settings::load());
                             ui.close_menu();
                         }
                         ui.menu_button("Workspace theme", |ui| {
@@ -625,7 +748,7 @@ impl Editor {
                         .button(format!("Follow-ups  {}", self.note_links(None).len()))
                         .clicked()
                     {
-                        self.inbox_open = true;
+                        self.problems.open = Some(problems::Tab::Follow);
                     }
                     if self.registers.open {
                         return;
@@ -716,15 +839,10 @@ impl Editor {
         });
     }
     fn command_history(&self) -> &History {
-        if self.compare_open {
-            if let Some(s) = &self.review_source {
-                return &s.history;
-            }
-        }
-        &self.history
+        if self.compare_open { &self.comparison_target().history } else {&self.history}
     }
     fn history_step(&mut self, redo: bool) {
-        if self.compare_open {
+        if self.compare_open && self.reviewing_source() {
             if let Some(source) = self.review_source.as_mut() {
                 source.history_step(redo);
                 self.refresh_comparison();
@@ -733,6 +851,7 @@ impl Editor {
         }
         self.note_pick = None;
         if let Some(p) = self.history.step(redo) {
+            self.problems.refresh = true;
             self.note_view = None;
             self.trace_view.stale = true;
             self.project = p;
@@ -742,6 +861,7 @@ impl Editor {
                 .filter(|id| self.project.instances.contains_key(id));
             self.line = None;
             self.choose(Tool::Select);
+            if self.compare_open {self.refresh_comparison();}
         }
     }
     fn end_label(&self, e: End) -> String {
@@ -946,11 +1066,18 @@ impl Editor {
     fn block_rect(&self, id: Id) -> Rect {
         let [x, y] = self.project.layout[&id];
         let d = &self.project.definitions[&self.project.instances[&id].definition];
-        let outputs = d.ports.iter().filter(|p| p.output).count();
-        let rows = outputs.max(d.ports.len() - outputs).max(1);
+        let (rows, width) = if let Some(cols) = self.group_layout.blocks.get(&id) {
+            (cols.rows[0].max(cols.rows[1]).max(1), cols.width)
+        } else {
+            let outputs = d.ports.iter().filter(|p| p.output).count();
+            (
+                outputs.max(d.ports.len() - outputs).max(1),
+                d.diagram_width(),
+            )
+        };
         let mut r = Rect::from_min_size(
             pos2(x, y),
-            vec2(d.diagram_width(), FIRST_PIN + 18. + ROW * (rows - 1) as f32),
+            vec2(width, FIRST_PIN + 18. + ROW * (rows - 1) as f32),
         );
         if let Some(g) = self
             .project
@@ -1015,7 +1142,16 @@ impl Editor {
             }
         }
         let output = ports[row].output;
-        let column_row = ports[..row].iter().filter(|p| p.output == output).count();
+        if let Some(group) = self.group_layout.hidden.get(&e) {
+            return self.group_socket(e.instance, *group);
+        }
+        let column_row = self
+            .group_layout
+            .blocks
+            .get(&e.instance)
+            .and_then(|cols| cols.regular.get(&ports[row].id))
+            .copied()
+            .unwrap_or_else(|| ports[..row].iter().filter(|p| p.output == output).count());
         pos2(
             if output {
                 bounds.right()
@@ -1055,7 +1191,8 @@ impl Editor {
                     instance,
                     port: p.id,
                 };
-                if p.output == source.output
+                if self.group_layout.hidden.contains_key(&end)
+                    || p.output == source.output
                     || p.width != source.width
                     || p.real_type.is_some() != source.real_type.is_some()
                 {
@@ -1075,11 +1212,19 @@ impl Editor {
         nearest
     }
 
+    fn expand_signal_group(&mut self, id: Id) {
+        if self.project.connections.iter().any(|w| w.group == Some(id)) {
+            self.project.groups.get_mut(&id).unwrap().collapsed = false;
+            self.dirty = true;
+        }
+    }
     fn canvas(&mut self, ui: &mut Ui) {
         self.draw_canvas(ui, false);
     }
     fn draw_canvas(&mut self, ui: &mut Ui, picking: bool) -> Option<note_pick::Hit> {
         self.index.sync(&self.project.connections);
+        let diag_path = self.module_path();
+        self.group_layout = group_ports::Layout::build(&self.project, self.line);
         let rect = ui.max_rect();
         let bg = ui.allocate_rect(rect, Sense::click_and_drag());
         let palette_bounds = ui.data(|d| d.get_temp::<Rect>(ui.id().with("tool_palette_bounds")));
@@ -1244,12 +1389,7 @@ impl Editor {
                 }
             };
             if let Some(name) = label {
-                let font = if matches!(line, Line::Group(_)) {
-                    FontId::monospace(inspector_style::DATA_TEXT_SIZE * self.zoom)
-                } else {
-                    FontId::proportional(13.)
-                };
-                let galley = painter.layout_no_wrap(name, font, color);
+                let galley = painter.layout_no_wrap(name, FontId::proportional(13.), color);
                 let above_wire = center - vec2(0., 5. * self.zoom + 4.);
                 let area = Align2::CENTER_BOTTOM.anchor_size(above_wire, galley.size());
                 if pointer.is_some_and(|p| area.contains(p)) {
@@ -1265,42 +1405,15 @@ impl Editor {
             }
             wires.push(wire_bridges::WirePath {line, points: pts, stroke: Stroke::new(thick, color)});
         };
-        for (&id, g) in &self.project.groups {
-            let count = self
-                .project
-                .connections
-                .iter()
-                .filter(|w| {
-                    w.group == Some(id) && !self.project.review.hidden_signals.contains(&w.from)
-                })
-                .count();
-            if count == 0 && self.project.connections.iter().any(|w| w.group == Some(id)) {
-                continue;
-            }
-            if g.blocks.iter().any(|id| {
-                self.project.review.hidden_blocks.contains(id) || self.project.folded_member(*id)
-            }) {
-                continue;
-            }
-            if g.collapsed || count == 0 {
-                let a = self.block_rect(g.blocks[0]);
-                let b = self.block_rect(g.blocks[1]);
-                let (a, b, ids) = if a.center().x <= b.center().x {
-                    (a, b, (g.blocks[0], g.blocks[1]))
-                } else {
-                    (b, a, (g.blocks[1], g.blocks[0]))
-                };
-                let a = pos2(a.right(), a.top() + 34.);
-                let b = pos2(b.left(), b.top() + 34.);
-                draw(
-                    a,
-                    b,
-                    Line::Group(id),
-                    Some(format!("{} · {}", g.name, count)),
-                    self.line == Some(Line::Group(id)),
-                    ids,
-                );
-            }
+        for (&id, &[a, b]) in &self.group_layout.wires {
+            draw(
+                self.group_socket(a, id),
+                self.group_socket(b, id),
+                Line::Group(id),
+                None,
+                self.line == Some(Line::Group(id)),
+                (a, b),
+            );
         }
         for w in self
             .project
@@ -1461,6 +1574,7 @@ impl Editor {
         let mut find_refs = None;
         let mut clicked_pin = None;
         let mut picked_block = None;
+        let mut group_click = None;
         let mut toggle_group = None;
         let snapped = self.first.and_then(|a| {
             pointer
@@ -1583,6 +1697,9 @@ impl Editor {
             );
             block_symbols::header(&painter, r, self.zoom, &colors, self.project.block_role(id),
                 def.boundary_label().unwrap_or(&self.project.display_name(id)), counts.as_deref());
+            if let Some(&rgb) = self.project.review.borders.get(&id) {
+                wire_palette::border(&painter, r, self.zoom, rgb);
+            }
             if selected {
                 painter.rect_stroke(
                     r.expand(2.),
@@ -1613,6 +1730,25 @@ impl Editor {
             {
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
+            if r.intersects(rect) {
+                let mut path = diag_path.clone();
+                path.push(id);
+                if let Some(index) = self.problems.mark(
+                    ui,
+                    &painter,
+                    &path,
+                    None,
+                    pos2(r.right() - 69. * self.zoom, r.top() + 14. * self.zoom),
+                    self.zoom,
+                    true,
+                    !picking && self.tool == Tool::Select,
+                ) {
+                    self.problems.selected = Some(index);
+                    self.selected = Some(id);
+                    self.line = None;
+                    self.properties = true;
+                }
+            }
             if !picking && self.tool == Tool::Select && r.intersects(rect) {
                 if let Some(notes) = self.project.notes.get(&id) {
                     if let Some(view) = note_view::badges(ui, &painter, r, self.zoom, id, notes) {
@@ -1624,11 +1760,23 @@ impl Editor {
                     }
                 }
             }
+            if let Some(hit) = self.draw_group_ports(
+                ui,
+                &painter,
+                id,
+                origin,
+                !picking && self.tool == Tool::Select,
+            ) {
+                group_click = Some(hit);
+            }
             for p in &def.ports {
                 let e = End {
                     instance: id,
                     port: p.id,
                 };
+                if self.group_layout.hidden.contains_key(&e) {
+                    continue;
+                }
                 let pos = self.pin(e, origin);
                 let traced = (self.focus_port == Some(e) && self.selected == Some(e.instance))
                     || matches!(self.line,Some(Line::Signal(src)) if src==e || self.index.driver(e)==Some(src));
@@ -1669,19 +1817,27 @@ impl Editor {
                 } else {
                     name
                 };
-                let name = if let Some(gap) = p.rtl_gap.as_ref().filter(|_| {
-                    !p.output
-                        && !self
-                            .project
-                            .connections
-                            .iter()
-                            .any(|w| w.to.instance == id && w.to.port == p.id)
-                }) {
-                    format!("{name} · ⚠ {gap}")
-                } else {
-                    name
-                };
                 if self.zoom >= 0.55 || traced {
+                    if r.intersects(rect) {
+                        let mut path = diag_path.clone();
+                        path.push(id);
+                        let marker = pos + vec2(if p.output { 17. } else { -17. }, -8.) * self.zoom;
+                        if let Some(index) = self.problems.mark(
+                            ui,
+                            &painter,
+                            &path,
+                            Some(p.id),
+                            marker,
+                            self.zoom,
+                            false,
+                            !picking && self.tool == Tool::Select,
+                        ) {
+                            self.problems.selected = Some(index);
+                            self.selected = Some(id);
+                            self.line = None;
+                            self.properties = true;
+                        }
+                    }
                     let (x, align, clip) = if p.output {
                         (
                             -10.,
@@ -1695,18 +1851,21 @@ impl Editor {
                             Rect::from_min_max(r.min, pos2(r.center().x - 1., r.bottom())),
                         )
                     };
-                    let column_row = def
-                        .ports
-                        .iter()
-                        .filter(|other| other.output == p.output)
-                        .position(|other| other.id == p.id)
-                        .unwrap();
-                    let shared_row = def
-                        .ports
-                        .iter()
-                        .filter(|other| other.output != p.output)
-                        .nth(column_row)
-                        .is_some();
+                    let shared_row = if let Some(cols) = self.group_layout.blocks.get(&id) {
+                        cols.regular[&p.id] < cols.rows[usize::from(!p.output)]
+                    } else {
+                        let column_row = def
+                            .ports
+                            .iter()
+                            .filter(|other| other.output == p.output)
+                            .position(|other| other.id == p.id)
+                            .unwrap();
+                        def.ports
+                            .iter()
+                            .filter(|other| other.output != p.output)
+                            .nth(column_row)
+                            .is_some()
+                    };
                     let clip = if shared_row { clip } else { r };
                     painter.with_clip_rect(clip.intersect(rect)).text(
                         pos + vec2(x, 0.) * self.zoom,
@@ -1808,6 +1967,17 @@ impl Editor {
                 if hit.clicked() && pointer.is_some() && (available || self.first.is_some()) {
                     clicked_pin = Some(e)
                 }
+            }
+        }
+        if let Some((id, double)) = group_click {
+            self.line = Some(Line::Group(id));
+            self.first = None;
+            self.selected = None;
+            if !self.properties_manual {
+                self.properties = true;
+            }
+            if double {
+                self.expand_signal_group(id);
             }
         }
         if let Some((host, open)) = toggle_group {
@@ -1979,14 +2149,8 @@ impl Editor {
                                 .find(|line| matches!(line, Line::Group(_)))
                                 .copied()
                             {
-                                let group = self.project.groups.get_mut(&id).unwrap();
-                                if group.collapsed
-                                    && self.project.connections.iter().any(|w| w.group == Some(id))
-                                {
-                                    group.collapsed = false;
-                                    self.dirty = true;
-                                    tied = vec![Line::Group(id)];
-                                }
+                                self.expand_signal_group(id);
+                                tied = vec![Line::Group(id)];
                             }
                         }
                         self.line = if tied.is_empty() {
@@ -2123,7 +2287,32 @@ fn source_range_menu(
     }
     result
 }
+impl Editor {
+    fn saved_workspace(&self) -> Option<&std::path::Path> {
+        let root = self.root();
+        root.directory
+            .as_deref()
+            .or_else(|| root.review_source.as_deref()?.directory.as_deref())
+    }
+    fn remember_workspace(&self) {
+        use crate::trace_settings::Settings;
+        if let Some(file) = Settings::last_path() {
+            if let Err(e) = Settings::load().remember(&file, self.saved_workspace()) {
+                self.log
+                    .error("APP", format!("Could not remember last project: {e}"));
+            }
+        }
+    }
+}
 impl eframe::App for Editor {
+    #[cfg(feature = "opengl")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.remember_workspace();
+    }
+    #[cfg(not(feature = "opengl"))]
+    fn on_exit(&mut self) {
+        self.remember_workspace();
+    }
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         let theme = if self.theme == CanvasTheme::Midnight { Theme::Dark } else { Theme::Light };
         if ctx.theme() != theme { ctx.set_theme(theme); }
@@ -2133,6 +2322,16 @@ impl eframe::App for Editor {
             } else {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose)
             }
+        }
+        if self.welcome.is_some() {
+            self.show_tool_settings(ctx);
+            self.poll_rtl(ctx);
+            if self.welcome.is_some() {
+                self.welcome_page(ctx);
+            } else {
+                ctx.request_repaint();
+            }
+            return;
         }
         let before = self.location();
         let traveling = self.workspace_navigation(ctx);
@@ -2154,7 +2353,7 @@ impl eframe::App for Editor {
         if !self.search.open && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)) {
             self.save()
         }
-        if !self.search.open && !(self.registers.open && ctx.wants_keyboard_input()) {
+        if !self.search.open && !self.import_review.preview_open() && !((self.compare_open || self.registers.open) && ctx.wants_keyboard_input()) {
             if ctx.input_mut(|i| {
                 i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
                     || i.consume_key(Modifiers::CTRL, Key::Y)
@@ -2166,135 +2365,17 @@ impl eframe::App for Editor {
         }
         self.poll_external(ctx);
         self.header(ctx);
-        self.diagnostics_window(ctx);
+
         self.review_comparison(ctx);
         self.poll_rdl(ctx);
         self.import_preview(ctx);
-        self.inbox_window(ctx);
 
-        if self
-            .root()
-            .import_job
-            .as_ref()
-            .is_some_and(|j| j.is_finished())
-        {
-            self.return_to_root();
-            match self.import_job.take().unwrap().join() {
-                Ok(Ok(RtlImportStep::Choose(input))) => {
-                    if let [name] = input.choices.as_slice() {
-                        let name = name.clone();
-                        self.import_top(input, name);
-                        ctx.request_repaint();
-                    } else {
-                        self.message.clear();
-                        self.rtl_top = Some(input);
-                    }
-                }
-                Ok(Ok(RtlImportStep::Ready(project, name, warnings))) => {
-                    let path = self.import_review.pending_source.take().unwrap_or_default();
-                    self.log.info(
-                        "RTL",
-                        format!(
-                            "Import complete · {} warnings · {:.2}s",
-                            warnings.len(),
-                            self.log.elapsed()
-                        ),
-                    );
-                    if self.begin_review(*project) {
-                        self.import_review.source = serde_json::to_string(&(path, name)).unwrap();
-                        if !warnings.is_empty() {
-                            self.message = format!("RTL import · {} warnings", warnings.len());
-                            self.import_messages = warnings;
-                        }
-                    }
-                }
-                Ok(Err(e)) => {
-                    if e == "RTL import cancelled" {
-                        self.log.info("RTL", &e)
-                    } else {
-                        let source = if e.starts_with("Slang:") {
-                            "SLANG"
-                        } else if e.starts_with("RTL elaboration") || e.starts_with("RTL check") {
-                            "YOSYS"
-                        } else {
-                            "RTL"
-                        };
-                        for (i, line) in e.lines().enumerate() {
-                            if i == 0
-                                || line.contains("error:")
-                                || line.contains("ERROR:")
-                                || line.contains("Warning:")
-                            {
-                                self.log.error(source, line);
-                            }
-                        }
-                        self.log.error(
-                            "RTL",
-                            format!("Import stopped after {:.2}s", self.log.elapsed()),
-                        );
-                    }
-                    if e != "RTL import cancelled" {
-                        self.import_messages = vec![format!("Error · {e}")];
-                    }
-                    self.message = e;
-                }
-                Err(_) => {
-                    self.log.error("RTL", "Import worker stopped");
-                    self.message = "Import worker stopped".into()
-                }
-            }
-        } else if let Some(job) = &self.root().import_job {
-            Window::new("Importing RTL")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.set_min_width(365.);
-                    let (current, percent) = job.overall();
-                    ui.add(
-                        ProgressBar::new(percent as f32 / 100.)
-                            .text(format!("Overall · {percent}%")),
-                    );
-                    for (i, name) in crate::rtl::progress::PHASES.iter().enumerate() {
-                        let label = format!("{}. {name}", i + 1);
-                        if i == current {
-                            ui.strong(format!("> {label}"));
-                        } else if i < current {
-                            ui.label(format!("✓ {label}"));
-                        } else {
-                            ui.weak(label);
-                        }
-                    }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(job.status());
-                    });
-                    if ui.button("Cancel").clicked() {
-                        job.cancel();
-                    }
-                });
-            ctx.request_repaint_after(std::time::Duration::from_millis(150));
-        }
-        if !self.import_messages.is_empty() {
-            let mut open = true;
-            Window::new("RTL import diagnostics")
-                .open(&mut open)
-                .default_width(520.)
-                .show(ctx, |ui| {
-                    ScrollArea::vertical().max_height(400.).show(ui, |ui| {
-                        for m in &self.import_messages {
-                            ui.label(m);
-                            ui.separator();
-                        }
-                    });
-                });
-            if !open {
-                self.import_messages.clear();
-            }
-        }
-        self.import_dialog(ctx);
+        self.poll_rtl(ctx);
+        if self.welcome.is_some() { ctx.request_repaint(); return; }
+        self.refresh_problems(ctx);
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
+                self.problem_status(ui);
                 if self.note_pick.is_some() {
                     let prompt = if self.registers.open {
                         "Note reference · Click a register or field to insert · Esc to cancel"
@@ -2328,6 +2409,8 @@ impl eframe::App for Editor {
                 });
             });
         });
+        self.problem_panel(ctx);
+        let selected_before_draw = self.selected;
         let was_dirty = self.dirty;
         self.dirty = false;
         TopBottomPanel::top("sheet_tab")
@@ -2413,12 +2496,22 @@ impl eframe::App for Editor {
             });
         }
         if self.dirty {
+            self.problems.refresh = true;
             self.trace_view.stale = true;
             self.history
                 .record(&self.project, ctx.input(|i| i.pointer.primary_down()));
             self.dirty = self.project != self.history.saved;
         } else {
             self.dirty = was_dirty;
+        }
+        if self.selected != selected_before_draw {
+            let mut path = self.module_path();
+            if let Some(id) = self.selected {
+                path.push(id);
+            }
+            if self.problems.selection_outside(&path) {
+                self.problems.selected = None;
+            }
         }
         hover::click_cursor(ctx);
         if !ctx.input(|i| i.pointer.primary_down()) {

@@ -419,6 +419,20 @@ impl Change {
             _ => "Different",
         }
     }
+    pub(crate) fn sides(&self)->[Option<String>;2]{
+        let mut sides=[self.local.as_ref().map(Value::text),self.rtl.as_ref().map(Value::text)];
+        // Show the underlying mapping when a count or short label hides a change.
+        if sides[0]==sides[1] && self.local!=self.rtl{
+            sides=[&self.local,&self.rtl].map(|v|v.as_ref().and_then(|x|serde_json::to_string_pretty(x).ok()));
+        }
+        sides
+    }
+    pub(crate) fn prior(&self)->Option<String>{
+        self.previous.as_ref().map(|b|b.rtl.as_ref().map_or_else(||"Absent".into(),Value::text))
+    }
+    pub(crate) fn action(&self)->&'static str{
+        if self.ambiguous{"Manual"}else if self.renamed(){"Rename"}else if self.local.is_none(){"Add"}else if self.rtl.is_none(){"Remove"}else{"Modify"}
+    }
     pub fn values(&self) -> String {
         fn text(v: &Option<Value>) -> String {
             v.as_ref().map_or_else(|| "absent".into(), Value::text)
@@ -843,6 +857,7 @@ pub fn prepare(
     let incoming = facts(rtl, rtl);
     let mut next = original.clone();
     if !keep {
+        next.import_diagnostics = rtl.import_diagnostics.clone();
         Identities::for_sheet(original, rtl).adopt(&mut next);
         for (key, p) in &mut next.modules {
             if let Some(s) = rtl.modules.get(key) {

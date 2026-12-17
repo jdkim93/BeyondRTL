@@ -11,18 +11,18 @@ mod analysis;
 mod catalog;
 mod options;
 use options::Args;
-pub const HELP:&str="SiliconWorks [--open-project PROJECT] [--define NAME[=value]] ...
-SiliconWorks validate|issues PROJECT
-SiliconWorks inspect PROJECT [INSTANCE | --id SIW_ID [--scope INSTANCE]] [--details]
-SiliconWorks analyze TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--output NEW_JSON]
-SiliconWorks diff PROJECT (--rtl TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--scope INSTANCE] | --analysis SNAPSHOT [--scope INSTANCE] | --rdl FILE) [--details]
-SiliconWorks search PROJECT TEXT [--scope INSTANCE] [--type module|logic|port|group|note|hsr|register|field]
-SiliconWorks references PROJECT KEY_OR_PATH
-SiliconWorks registers PROJECT [TEXT]
-SiliconWorks connections PROJECT PORT [--driver | --load]
-SiliconWorks trace PROJECT FROM [TO] [--from-bits L:R] [--to-bits L:R] [--summary | --reachable]
+pub const HELP:&str="BeyondRTL [--open-project PROJECT] [--define NAME[=value]] ...
+BeyondRTL validate|issues PROJECT
+BeyondRTL inspect PROJECT [INSTANCE | --id SIW_ID [--scope INSTANCE]] [--details]
+BeyondRTL analyze TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--output NEW_JSON]
+BeyondRTL diff PROJECT (--rtl TOP_FILE [--top NAME] [--defines FILE] [--define NAME[=value]]... [--scope INSTANCE] | --analysis SNAPSHOT [--scope INSTANCE] | --rdl FILE) [--details]
+BeyondRTL search PROJECT TEXT [--scope INSTANCE] [--type module|logic|port|group|note|hsr|register|field]
+BeyondRTL references PROJECT KEY_OR_PATH
+BeyondRTL registers PROJECT [TEXT]
+BeyondRTL connections PROJECT PORT [--driver | --load]
+BeyondRTL trace PROJECT FROM [TO] [--from-bits L:R] [--to-bits L:R] [--summary | --reachable]
 All queries accept --limit N --offset N per collection. PROJECT is a folder or JSON file. Use paths or @keys from inspect.
-SiliconWorks --font-license";
+BeyondRTL --font-license";
 fn key(path: &[Id]) -> String {
     format!(
         "@{}",
@@ -270,7 +270,27 @@ pub fn run(args: &[OsString]) -> Result<Value, String> {
                 .iter()
                 .filter(|&&i| graph.edges[i].kind.uncertain())
                 .count();
-            let mut out = json!({"from":pin(&graph,from),"to":to.map(|n|pin(&graph,n)),"from_bits":a.get("from-bits"),"to_bits":a.get("to-bits"),"reachable":to.map(|n|result.pins.contains(&n)),"uncertain_edges":uncertain,"incomplete_fanin":result.pins.iter().any(|n|graph.uncertain_fanin.contains(n))});
+            let reachable = to.and_then(|n| {
+                if result.pins.contains(&n) {
+                    Some(true)
+                } else if result.blocked.is_empty() {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+            let blocked = result
+                .blocked
+                .iter()
+                .map(|p| graph.path_name(p))
+                .collect::<Vec<_>>();
+            let mut out = json!({
+                "from":pin(&graph,from), "to":to.map(|n|pin(&graph,n)),
+                "from_bits":a.get("from-bits"), "to_bits":a.get("to-bits"),
+                "outcome":graph.outcome(&result), "blocked":blocked, "reachable":reachable,
+                "uncertain_edges":uncertain,
+                "incomplete_fanin":!result.blocked.is_empty() || result.pins.iter().any(|n|graph.uncertain_fanin.contains(n))
+            });
             if a.has("summary") {
                 let blocks = result
                     .pins

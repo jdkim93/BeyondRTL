@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audit;
+mod app_paths;
 mod canvas;
 mod cli;
 mod connection_index;
@@ -127,30 +128,29 @@ fn main() -> eframe::Result<()> {
         #[cfg(feature = "software")]
         wgpu_options: software_renderer(),
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_icon(
-                eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../assets/icon/siliconworks.png"
-                ))
-                .expect("invalid bundled SiliconWorks icon"),
-            )
+            .with_icon(icons::app_icon())
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([920.0, 620.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "SiliconWorks",
+        "BeyondRTL",
         options,
         Box::new(move |cc| {
             #[cfg(feature = "software")]
             if let Some(state) = &cc.wgpu_render_state {
                 eprintln!(
-                    "SiliconWorks software renderer: {:?}",
+                    "BeyondRTL software renderer: {:?}",
                     state.adapter.get_info()
                 );
             }
             let mut app = editor::Editor::new(cc);
             app.launch_defines = defines;
-            if let Some(path) = folder {
+            let launch = match trace_settings::Settings::last_path() {
+                Some(file) => trace_settings::Settings::load().startup(&file, folder),
+                None => folder,
+            };
+            if let Some(path) = launch {
                 app.open_project(path);
             }
             Ok(Box::new(app))

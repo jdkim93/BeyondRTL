@@ -1,4 +1,4 @@
-# SiliconWorks 사용 가이드
+# BeyondRTL 사용 가이드
 
 [사용 장면과 다운로드](../README.md) · [실습 가이드](WORKFLOWS.md) · [프로그램 구조](PROGRAM.md) · [RTL 분석](RTL_ENGINE.md)
 
@@ -6,14 +6,16 @@
 
 - **Ctrl+1 / Ctrl+2 / Ctrl+3**으로 Diagram, Registers, Trace를 연다. **Ctrl+Tab**과 **Ctrl+Shift+Tab**으로 순환한다. 노트 참조를 선택 중이면 선택하거나 Esc를 누른 뒤 전환한다.
 - 모듈 본체를 더블클릭하면 하위 도면을 연다. 마우스 뒤로가기와 앞으로가기는 탭과 하이라키 이동을 되짚는다. 노트의 레지스터 링크를 열었다가 뒤로가면 기존 도면 위치와 선택한 노트로 돌아온다. 설계의 Undo 이력과 독립적으로 동작한다.
-- Diagram에서 접힌 신호 그룹의 선 또는 이름을 더블클릭하면 개별 신호가 펼쳐진다. Hierarchy의 Signal groups와 각 그룹의 하위 목록은 화살표로 따로 펼친다.
-- **File → Open Log**는 현재 프로젝트의 `siliconworks/siliconworks.log`를 연다. 기존 단일 폴더 프로젝트는 project.json 옆에 저장한다. 프로젝트를 열 때 초기화한 뒤 가져오기, 진단, Trace, 병합, 저장을 UTC 시각 순서로 기록한다. 경로와 설계 이름이 포함될 수 있으므로 외부 공유 전에 내용을 확인한다.
-- **File → Close Project**로 앱을 유지하면서 프로젝트를 닫는다. 변경사항이 있으면 저장 여부를 묻는다. 저장 취소 또는 실패 시 현재 작업은 유지된다.
+- Diagram에서 접힌 신호 그룹은 양쪽 블록에 그룹 이름이 붙은 포트로 표시된다. 양방향 그룹은 마름모로 구분한다. 그룹 포트나 선을 더블클릭하면 개별 신호가 펼쳐진다. Hierarchy의 Signal groups와 각 그룹의 하위 목록은 화살표로 따로 펼친다.
+- **File → Open Log**는 현재 프로젝트의 `beyondrtl/beyondrtl.log`를 연다. 기존 단일 폴더 프로젝트는 project.json 옆에 저장한다. 프로젝트를 열 때 초기화한 뒤 가져오기, 진단, Trace, 병합, 저장을 UTC 시각 순서로 기록한다. 경로와 설계 이름이 포함될 수 있으므로 외부 공유 전에 내용을 확인한다.
+- 시작 화면에서 **New Project**, **Open Project**, **Import RTL**을 선택하거나 **Recent**에서 프로젝트를 다시 연다. 최근 폴더 경로는 사용자 설정에 최대 8개까지 저장되며 ×는 목록에서만 제거한다. **Example → Request Controller**는 예시 도면을 연다.
+- **View → Tool settings… → Startup**의 **Reopen last project on startup**은 기본적으로 켜져 있다. 정상 종료 후 다음 실행 시 마지막 프로젝트 폴더의 저장된 내용을 연다. 명령줄에서 지정한 프로젝트가 우선하며, 저장하지 않은 편집과 임시 RTL 미리보기는 복원하지 않는다.
+- **File → Close Project**로 앱을 유지하면서 프로젝트를 닫는다. 이 상태로 종료하면 다음 실행은 시작 화면으로 열린다. 변경사항이 있으면 저장 여부를 묻는다. 저장 취소 또는 실패 시 현재 작업은 유지된다.
 
 
 ## 시작
 
-Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/releases/latest)의 **Assets**에서 `SiliconWorks-Windows-x64.zip`을 내려받는다. 전체 압축을 풀고 `SiliconWorks.exe`를 실행한다. 실행과 예제 열기에는 Rust 설치가 필요 없다. **File → Open Project**에서 `examples/uart16550`를 선택하면 전체 UART 도면이 열린다. 새 설계는 **File → New Project**에서 시작한다.
+Windows x64 일반판은 `BeyondRTL-Windows-x64.zip`이다. 전체 압축을 풀고 `BeyondRTL.exe`를 실행한다. 실행과 예제 열기에는 Rust 설치가 필요 없다. **File → Open Project**에서 `examples/uart16550`를 선택하면 전체 UART 도면이 열린다. 새 설계는 **File → New Project**에서 시작한다.
 
 1. 도면 상단의 플로팅 팔레트 또는 **Place** 메뉴에서 **Module**, **Combi**, **Sequential**을 고르고 캔버스를 클릭한다. 선택 도구에서 블록을 끌어 옮기고 마우스 가운데 버튼으로 화면을 이동한다.
 2. **Port**를 고른 뒤 블록의 왼쪽 절반을 누르면 입력, 오른쪽 절반을 누르면 출력이 생긴다. 오른쪽 Properties의 **+ Input / + Output**도 같은 기능이다. 이름·폭·기능 노트를 여기서 편집한다.
@@ -33,12 +35,12 @@ Windows x64에서는 [최신 릴리스](https://github.com/jdkim93/SiliconWorks/
 
 ## Copilot 및 읽기 전용 CLI
 
-프로젝트 루트를 VS Code에서 열면 `.github/copilot-instructions.md`가 설계 탐색의 시작점이 된다. `.github/instructions/`에는 설계 JSON, RTL, SystemRDL용 경로별 지침이 있다. 새 프로젝트 생성, Save As, 기존 프로젝트 열기에서 SiW는 `.github/copilot-instructions.md`와 `.github/instructions/` 아래의 `design-data.instructions.md`, `rtl.instructions.md`, `rdl.instructions.md`, `rdl-golden.instructions.md`, `siliconworks-cli.instructions.md`를 내장본으로 갱신한다. **이 여섯 파일에 직접 적은 사용자 규칙은 덮어쓰므로 기존 프로젝트를 열기 전에 별도 파일로 옮긴다.** 예를 들어 RTL 규칙은 `.github/instructions/rtl-coding-style.instructions.md`에 두고 앞부분에 `applyTo: 'rtl/**'`를 지정한다. 나머지 파일은 유지된다. RTL과 JSON은 독립적으로 편집할 수 있고 필요할 때만 동기화한다.
+프로젝트 루트를 VS Code에서 열면 `.github/copilot-instructions.md`가 설계 탐색의 시작점이 된다. `.github/instructions/`에는 설계 JSON, RTL, SystemRDL용 경로별 지침이 있다. 새 프로젝트 생성, Save As, 기존 프로젝트 열기에서 BeyondRTL은 `.github/copilot-instructions.md`와 `.github/instructions/` 아래의 `design-data.instructions.md`, `rtl.instructions.md`, `rdl.instructions.md`, `rdl-golden.instructions.md`, `beyondrtl-cli.instructions.md`를 내장본으로 갱신한다. **이 여섯 파일에 직접 적은 사용자 규칙은 덮어쓰므로 기존 프로젝트를 열기 전에 별도 파일로 옮긴다.** 예를 들어 RTL 규칙은 `.github/instructions/rtl-coding-style.instructions.md`에 두고 앞부분에 `applyTo: 'rtl/**'`를 지정한다. 나머지 파일은 유지된다. RTL과 JSON은 독립적으로 편집할 수 있고 필요할 때만 동기화한다.
 
 PowerShell에서 아래의 실행 파일 경로를 실제 위치로 바꾼다. 인자에는 프로젝트 폴더를 지정하고, 출력의 경로 또는 ID 키를 다음 조회에 사용한다. 모든 조회는 디스크에 저장된 설계에서 실행된다.
 
 ```powershell
-$sw = 'C:/tools/SiliconWorks.exe'
+$sw = 'C:/tools/BeyondRTL.exe'
 & $sw validate . | Out-String
 & $sw validate './draft.json' | Out-String
 & $sw inspect . | Out-String
@@ -63,7 +65,7 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 `diff`는 GUI의 가져오기 검토 기준으로 저장된 구조를 비교한다. `--scope`에 인스턴스 경로를 넣으면 해당 모듈 정의의 차이를 확인할 수 있다. `--details`로 변경 위치와 양쪽 값을 조회한다. 같은 영구 ID의 이름 변경은 `renamed`로 표시한다. 이전 검토 기록이 없으면 변경 주체를 확정할 수 없다. 구형 프로젝트와 최신 분석의 표현 차이도 집계된다. 구조가 같아도 RTL 연산의 기능적 동등성은 별도 검증이 필요하다.
 
-`analyze`는 지정한 새 파일에만 분석본을 저장한다. 기존 파일을 덮어쓰지 않는다. 반복 비교에는 `diff --analysis`를 사용한다. 이때 분석 이후 RTL 변경, 컴파일 경고, 기존 검토 이력은 반영되지 않는다. 분석본 경로를 프로젝트 인자로 사용하면 원본 RTL 없이 조회할 수 있다. `references`는 노트와 HSR에 명시된 대상의 키를 받는다. 직접 배선은 `connections --driver` 또는 `--load`로, 영향 범위는 `trace --summary`로 확인한다. `--limit`과 `--offset`은 각 목록에 독립적으로 적용된다. [CLI 명령과 출력 해석](../src/project_guides/siliconworks-cli.instructions.md)을 참고한다.
+`analyze`는 지정한 새 파일에만 분석본을 저장한다. 기존 파일을 덮어쓰지 않는다. 반복 비교에는 `diff --analysis`를 사용한다. 이때 분석 이후 RTL 변경, 컴파일 경고, 기존 검토 이력은 반영되지 않는다. 분석본 경로를 프로젝트 인자로 사용하면 원본 RTL 없이 조회할 수 있다. `references`는 노트와 HSR에 명시된 대상의 키를 받는다. 직접 배선은 `connections --driver` 또는 `--load`로, 영향 범위는 `trace --summary`로 확인한다. `--limit`과 `--offset`은 각 목록에 독립적으로 적용된다. [CLI 명령과 출력 해석](../src/project_guides/beyondrtl-cli.instructions.md)을 참고한다.
 
 **File → Validate Design…**은 저장 전 편집을 포함해 설계를 검사한다. CLI의 `validate`는 프로젝트 폴더 또는 임의의 설계 JSON 파일을 읽고, 오류를 `errors`, 미연결 포트나 빈 Logic Block을 `incomplete`에 기록한다. 구조 오류나 읽기 실패는 종료 코드 1, 정상 설계와 미완성 항목만 있는 설계는 0을 반환한다.
 
@@ -98,11 +100,11 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 ## 저장 범위
 
-**New Project**에서 예를 들어 `fctrl` 폴더를 선택하면 `rtl/`, `rdl/`, `siliconworks/project.json`이 생긴다. RTL과 RDL 원본은 사용자가 관리한다. SiliconWorks는 JSON에 설계·도면·노트와 가져온 레지스터 정보를 저장한다. 폴더를 통째로 복사해 다른 컴퓨터에서 **Open Project**로 열 수 있다. 기존 평면 형식의 프로젝트도 원래 위치에서 열고 저장할 수 있다.
+**New Project**에서 예를 들어 `fctrl` 폴더를 선택하면 `rtl/`, `rdl/`, `beyondrtl/project.json`이 생긴다. RTL과 RDL 원본은 사용자가 관리한다. BeyondRTL은 JSON에 설계·도면·노트와 가져온 레지스터 정보를 저장한다. 폴더를 통째로 복사해 다른 컴퓨터에서 **Open Project**로 열 수 있다. 기존 SiliconWorks 프로젝트의 `siliconworks/project.json`과 평면 형식의 `project.json`도 원래 위치에서 열고 저장한다. 기존 폴더에서는 같은 폴더의 `defines.f`를 사용한다. 로그 파일명은 `beyondrtl.log`다.
 
 **Save As Project**는 선택한 폴더에 기본 폴더와 현재 JSON을 만든다. RTL·RDL 원본을 함께 전달하려면 해당 폴더를 복사한다. 이미 프로젝트가 있는 폴더를 선택하면 다른 위치를 선택하라는 메시지가 표시된다.
 
-**File → Export Review Copy…**에서 별도 폴더를 선택하면 공유용 `project.json` 하나를 만든다. 이 기능을 지원하는 SiliconWorks에서 **Open Project**로 그 폴더를 열 수 있다. 감사본에는 모듈 계층과 인터페이스, 검증 노트, HSR과 첨부 관계가 남는다. 내부 블록은 검증 노트의 소유자이거나 검증 노트·HSR이 참조한 경우에 포함하고, 내부 포트는 참조된 것만 포함한다. 검증 노트 본문과 HSR의 요구사항·근거는 입력한 그대로 공유된다. 참조된 RDL 필드는 상위 레지스터와 함께 남는다.
+**File → Export Review Copy…**에서 별도 폴더를 선택하면 공유용 `project.json` 하나를 만든다. 이 기능을 지원하는 BeyondRTL에서 **Open Project**로 그 폴더를 열 수 있다. 감사본에는 모듈 계층과 인터페이스, 검증 노트, HSR과 첨부 관계가 남는다. 내부 블록은 검증 노트의 소유자이거나 검증 노트·HSR이 참조한 경우에 포함하고, 내부 포트는 참조된 것만 포함한다. 검증 노트 본문과 HSR의 요구사항·근거는 입력한 그대로 공유된다. 참조된 RDL 필드는 상위 레지스터와 함께 남는다.
 
 감사본의 **Trace**에서 시작 포트와 도착 포트를 선택하면 공개 지점 사이의 영향 관계를 볼 수 있다. 중간 셀과 배선을 거치는 경로도 하나의 영향 관계로 표시되며, 비트 범위와 불확실한 경로가 유지된다. 기능 노트·초안, 내부 배선, RTL 리뷰 이력과 원본 파일 경로는 내보내기에서 제외한다. 삭제된 검증 대상에 대한 참조가 있으면 내보내기 결과에 오류가 표시된다.
 
@@ -114,16 +116,25 @@ $sw = 'C:/tools/SiliconWorks.exe'
 
 RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `realtime`이 표시된다. 신호 전체를 연결하며 비트 범위는 선택할 수 없다. 실수와 디지털 신호 사이에는 변환을 수행하는 로직이 필요하다. 여러 프로세스가 한 실수 변수를 갱신하면 Trace에 초기값, 이벤트와 데이터 입력이 함께 나올 수 있다.
 
-**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택하고 전처리 설정을 확인한 뒤 **Import**를 누른다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Slang 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 가져오기에 성공하면 임시 리뷰가 열린다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 리뷰로 열 수 있다.
+**File → Import RTL…**에서 Top을 선언한 `.v` 또는 `.sv` 파일을 선택하고 전처리 설정을 확인한 뒤 **Import**를 누른다. 파일에 활성 모듈이 여러 개면 그중 하나를 고른다. 선택한 파일의 폴더와 하위 폴더에서 전개에 필요한 모듈을 찾으며, 모듈명과 파일명은 달라도 된다. 공통 헤더의 `include`와 `define`은 Slang 전처리기가 처리한다. 의존성 후보가 모호하면 오류에 표시된 경로를 확인한다. 프로젝트를 열어 둔 경우 **RTL Changes**가 열리고, 저장할 프로젝트가 없으면 임시 리뷰가 열린다. 임시 리뷰는 **Save As Project**로 저장할 수 있다. 이미 생성한 Yosys JSON은 **Open Yosys Netlist**에서 같은 방식으로 열 수 있다.
 
 #### Import 결과 확인
 
-**File → Import RTL…**에서 Top 파일을 선택하면 **Importing RTL**에 파일 검색, Slang 분석, Yosys 분석, 도면 생성, 로직 그룹화, 최종 검증의 여섯 단계가 표시된다. 전체 비율은 단계별 가중치를 사용하며 경과 시간이나 남은 시간을 뜻하지 않는다. 의존 모듈을 추가로 발견하면 세부 단계의 파일 수가 바뀌지만 전체 진행률은 감소하지 않는다. 세부 항목은 완료 수 / 전체 수와 남은 수로 표시된다. 예를 들어 `Diagrams · 250 / 1000 · 750 remaining`은 도면 750개가 남았다는 뜻이다. 폴더를 검색하는 동안은 발견한 파일 수를, Yosys에서는 분석 단계 수를 표시한다. **Cancel**을 누르면 완료된 결과가 뒤늦게 도착해도 현재 프로젝트에 반영하지 않는다. 오류와 경고는 **RTL import diagnostics**에서 확인한다.
+**File → Import RTL…**에서 Top 파일을 선택하면 **Importing RTL**에 파일 검색, Slang 분석, Yosys 분석, 도면 생성, 로직 그룹화, 최종 검증의 여섯 단계가 표시된다. 전체 비율은 단계별 가중치를 사용하며 경과 시간이나 남은 시간을 뜻하지 않는다. 의존 모듈을 추가로 발견하면 세부 단계의 파일 수가 바뀌지만 전체 진행률은 감소하지 않는다. 세부 항목은 완료 수 / 전체 수와 남은 수로 표시된다. 예를 들어 `Diagrams · 250 / 1000 · 750 remaining`은 도면 750개가 남았다는 뜻이다. 폴더를 검색하는 동안은 발견한 파일 수를, Yosys에서는 분석 단계 수를 표시한다. **Cancel**을 누르면 완료된 결과가 뒤늦게 도착해도 현재 프로젝트에 반영하지 않는다. 오류와 경고는 하단 **Diagnostics**에서 확인한다.
+
+**Ctrl+Shift+M**으로 진단 패널을 열거나 닫는다. 하단 상태 표시줄에서 빨간색 ×, 주황색 삼각형, 파란색 i를 누르면 Error, Warning, Info별로 필터링한다. 처음 오류가 발생하면 패널이 자동으로 열린다. **Current hierarchy**로 현재 계층 아래만 볼 수 있다. 같은 메시지는 묶어서 표시하며 한 번 클릭해 펼친다. 개별 항목을 클릭하면 Properties에서 상세 내용을 확인하고, 더블클릭하면 위치가 있는 항목의 도면으로 이동한다. 마우스 오른쪽 버튼으로 경로나 메시지를 복사할 수 있다.
+
+- Diagram과 Hierarchy의 채운 아이콘은 직접 진단, 윤곽선은 하위 진단을 가리킨다. Wire의 사용자 지정 색상은 유지한다.
+- **Follow-ups**에서 노트 변경 사항을 확인한다. **Output**은 현재 세션 로그의 마지막 128 KiB를 보여준다. 전체 내용은 **File → Open Log**로 연다.
+- **Validate Design**은 현재 설계를 다시 검사한다. 가져오기 당시 분석하지 못한 원인과 블랙박스 상태는 프로젝트에 보관한다. RTL을 수정했다면 다시 Import하여 해당 변경을 반영한다.
+- CLI의 `issues`와 `validate`에서 `valid`는 저장 구조의 유효성을 뜻한다. 분석 오류와 추적 제한은 `analysis` 목록에서 확인한다.
 
 - **열린 입력과 미구동 신호**는 연결되지 않은 상태로 남는다. **File → Validate Design…**에서 항목을 누르면 해당 블록으로 이동한다. 예를 들어 `y = a & enable`에서 enable의 공급원이 없어도 a에서 y까지 추적할 수 있다. enable 쪽 선을 더블클릭하면 추가로 펼칠 공급원이 없다.
-- **부분 Import**에서 포트 선언을 신뢰할 수 있는 자식의 본문에 구문 오류나 미선언 식별자 오류가 있으면 해당 인스턴스만 블랙박스로 표시한다. Top 또는 경계를 복원할 수 없는 오류는 수정한 후 다시 가져온다.
+- **부분 Import**는 포트 선언이 유효한 하위 모듈에서 본문 문법 오류, 미선언 식별자, 중복 구동을 격리할 수 있다. Yosys가 생성된 분석 단위에서 하위 모듈 본문 오류 위치를 명확히 지목하면 ANSI 포트 경계를 유지해 한 번 재시도한다. 같은 모듈 정의를 공유하는 인스턴스에 함께 적용된다. Top의 단일 대상 전체 폭 구동 충돌은 독립된 블록으로 격리할 수 있다. 경계나 쓰기 범위를 안전하게 확인할 수 없는 경우 Import를 중단한다.
+- 지연 없는 단순 정수 상수 초기화와 한 개의 에지 기반 갱신 과정은 별도로 판정한다. 분석 사본에서 지원되는 `initial`의 리터럴 비차단 초기화만 정규화한다. 시간 0의 이벤트 순서를 시뮬레이션하지 않는다.
+- **Trace 결과**에서 `No path found`는 해당 조회에 걸린 차단 블록 없이 경로가 없음을 나타낸다. `Inconclusive · Trace blocked`는 중간 차단 때문에 판단할 수 없다는 뜻이다. 이때 CLI의 From/To 결과는 `reachable: null`이며 `blocked`에 경계가 표시된다. 경로를 찾았어도 일부 차단되었으면 Incomplete analysis, 추정 경로가 포함되면 Conservative를 확인한다.
 - **정의가 없는 셀**은 활성화된 generate 내부까지 찾아 연결된 신호의 구동 및 사용 정보를 바탕으로 방향을 추론한다. `.E(a || b)`는 a와 b가 모두 영향을 주는 입력이다. 방향을 확정할 수 없는 핀은 구동원을 만들지 않도록 임시 입력으로 두고 경고한다. 이 경우와 본문 오류로 격리한 자식은 내부 Trace를 중지하며 이 상태는 프로젝트에 저장된다.
-- **View → Tool settings… → Black box Trace**에서 입력과 출력의 중단 기준을 각각 설정한다. 기본값은 입력 64개 이상 또는 출력 64개 이상이다. 버스는 폭과 관계없이 포트 하나로 계산한다. 두 기준보다 모두 작고 방향이 확인된 블랙박스는 각 입력에서 모든 출력으로 영향이 전파될 수 있다. 중단된 경우에도 블랙박스까지 들어오는 배선과 출력부터 다음 모듈로 이어지는 배선은 유지된다. Apply로 사용자 설정을 저장하면 재Import 없이 반영된다. Defaults를 누른 뒤 Apply로 기본값을 복구한다.
+- **View → Tool settings… → Black box Trace**에서 입력과 출력의 중단 기준을 각각 설정한다. 기본값은 입력 32개 이상 또는 출력 32개 이상이다. 버스는 폭과 관계없이 포트 하나로 계산한다. 두 기준보다 모두 작고 방향이 확인된 블랙박스는 각 입력에서 모든 출력으로 영향이 전파될 수 있다. 중단된 경우에도 블랙박스까지 들어오는 배선과 출력부터 다음 모듈로 이어지는 배선은 유지된다. Apply로 사용자 설정을 저장하면 재Import 없이 반영된다. Defaults를 누른 뒤 Apply로 기본값을 복구한다.
 - **공유 inout**은 같은 배선 비트를 공유하는 자식 모듈의 양방향 핀을 마름모로 표시한다. Trace에서 직접 연결된 핀을 Driver와 Load로 확인할 수 있다. 공유 핀에서 자동 내부 전파는 중단된다. 같은 배선의 일반 출력과 입력 사이의 직접 연결은 유지된다. 전기적 충돌이나 구동 시점은 시뮬레이션하지 않는다. 개별 계층의 양방향 신호에는 수신과 송신을 구분하는 `(input)`, `(output)` 추적 지점이 남아 있다.
 - **Trace**에서 점선은 보수적으로 추정한 영향을 나타낸다. 포트 이름에 마우스를 올려 입력 역할과 관계별 근거를 확인한다. 상류에 불확실한 경로가 하나라도 있으면 확정된 경로와 별도로 해당 포트에 안내가 뜬다. 새로 내보낸 Review Copy에도 이 안내가 남는다.
 - **범위 선택**은 RTL의 비트 번호를 사용한다. 예를 들어 [4:7]의 하위 두 비트를 선택할 때 MSB에는 6, LSB에는 7을 넣는다.
@@ -141,7 +152,7 @@ RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `
 (* siw_block="decode", siw_block_id="b_decode_01" *) assign enable = valid & ready;
 ```
 
-한 시트에서 같은 종류의 객체마다 서로 다른 ID를 사용한다. 같은 객체에 속하는 구문은 같은 ID를 공유한다. 이름을 바꿀 때는 ID만 유지하면 된다. 재Import에서 이름 차이는 같은 객체의 변경으로 표시된다. **Keep project**는 현재 프로젝트 이름을 유지한다. ID가 없는 RTL은 기존 이름 기준으로 비교한다. 기존 프로젝트에 ID가 없으면 이름과 그룹의 양쪽 블록이 일치할 때 처음으로 ID를 연결할 수 있다. 일반 모듈, 포트, 개별 배선은 이 규칙의 대상에서 제외된다.
+한 시트에서 같은 종류의 객체마다 서로 다른 ID를 사용한다. 같은 객체에 속하는 구문은 같은 ID를 공유한다. 이름을 바꿀 때는 ID만 유지하면 된다. 재Import에서 이름 차이는 같은 객체의 변경으로 표시된다. **Keep project values**는 현재 프로젝트 이름을 유지한다. ID가 없는 RTL은 기존 이름 기준으로 비교한다. 기존 프로젝트에 ID가 없으면 이름과 그룹의 양쪽 블록이 일치할 때 처음으로 ID를 연결할 수 있다. 일반 모듈, 포트, 개별 배선은 이 규칙의 대상에서 제외된다.
 
 `(* siw_block="decode" *)`를 같은 기능의 assign 또는 always 구문 앞에 반복해서 붙이면 해당 구문과 대응되는 로직을 `$decode`로 표시한다. 속성이 없는 조합·순차 로직은 내부에서 직접 연결된 것끼리 묶는다. 같은 클럭이나 모듈 출력을 받는 것만으로 두 블록을 합치지 않는다. 실제 하위 모듈과 Black Box는 독립적으로 표시한다.
 
@@ -155,7 +166,9 @@ RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `
 <a id="rtl-defines"></a>
 #### RTL 전처리 설정
 
-기본적으로 SiW는 `SYNTHESIS`를 정의하지 않는다. 이전 버전과 같은 합성 분기를 원하면 프로젝트의 `siliconworks/defines.f`에 첫 줄을 추가한다. 나머지 줄은 필요한 경우에만 사용한다.
+기존 `SILICONWORKS_SLANG_PYTHON`, `SILICONWORKS_YOSYS`, `SILICONWORKS_RDL_PYTHON`도 인식한다. 같은 설정에 `BEYONDRTL_` 접두사를 쓴 변수가 있으면 해당 값을 우선한다.
+
+기본적으로 BeyondRTL은 `SYNTHESIS`를 정의하지 않는다. 이전 버전과 같은 합성 분기를 원하면 프로젝트의 `beyondrtl/defines.f`에 첫 줄을 추가한다. 나머지 줄은 필요한 경우에만 사용한다.
 
 ```text
 +define+SYNTHESIS
@@ -165,18 +178,22 @@ RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `
 
 - 새 프로젝트에는 주석 예시가 담긴 파일을 만든다. 기존 파일은 덮어쓰지 않는다. 빈 파일과 파일이 없는 경우에는 실행 인자만 적용한다.
 - UTF-8 파일에 한 줄에 한 옵션씩 적는다. `//` 또는 `#`으로 시작하는 설명 줄은 무시한다. 상대 경로는 설정 파일이 있는 폴더 기준이다. `+incdir+`는 헤더 검색 경로를 추가한다.
-- **Browse**로 이번 Import에 쓸 파일을 고른다. **Project default**는 기본 파일로 돌아가고 **No file**은 파일 설정만 제외한다. 편집한 내용은 **Reload**로 다시 읽는다. 설정 파일과 추가 헤더 경로는 Slang 설치가 필요하다.
+- **Browse**로 이번 Import에 쓸 파일을 고른다. **Reset to default**는 기본 파일로 돌아가고 **Clear file**은 이번 가져오기에서 파일 설정만 제외한다. **Effective defines**와 **Include directories**에서 최종 매크로와 추가 헤더 경로를 확인한다. 편집한 내용은 **Reload**로 다시 읽는다. 설정 파일과 추가 헤더 경로는 Slang 설치가 필요하다.
 - 값 없는 매크로는 1이다. 같은 이름이 여러 번 나오면 마지막 정의가 우선한다. 실행 인자는 파일보다 우선하며 파일을 변경하지 않는다. `SYNTHESIS=0`도 정의된 상태이므로 미정의 분기를 선택하려면 그 항목을 삭제한다.
 
 ```powershell
-.\SiliconWorks.exe --open-project .\fctrl --define SYNTHESIS --define CHIP_REV=3
+.\BeyondRTL.exe --open-project .\fctrl --define SYNTHESIS --define CHIP_REV=3
 ```
 
 설정은 다음 RTL Import에 사용한다. 저장된 프로젝트의 Trace는 설정을 바꿔도 이전 설계를 유지한다. 다른 분기를 반영하려면 다시 가져와 검토하고 저장한다.
 
-**Compare with original project**를 열면 현재 설계와 처음 가져온 RTL 구조를 비교한다. 항목을 선택하고 **Preview RTL changes**에서 추가·삭제·폭 축소·배선 교체의 영향과 관련 노트를 확인한 후 **Apply**한다. 새 블록과 그 배선은 함께 선택할 수 있다. **Keep project**는 현재 설계를 유지한 결정을 기록한다. **Decide later**는 검토 기준을 변경하지 않는다. 이름만으로 대응이 모호한 항목은 직접 확인한다.
+프로젝트를 연 상태에서 RTL을 가져오면 **RTL Changes**가 자동으로 열린다. 닫은 뒤에는 상단의 **RTL Changes**에서 다시 열 수 있다. 왼쪽 행을 클릭하면 오른쪽에서 **Project**와 **Imported RTL** 값을 비교할 수 있다. **View RTL diagram**으로 가져온 도면을 따로 보고 **Back to Project**로 돌아올 수 있다.
 
-검토 기준은 프로젝트 JSON의 `rtlReview`에 원본 경로·선택한 모듈별로 저장된다. **Record matching items**는 일치하는 항목의 기준만 기록한다. 반영·유지 결정 때도 일치 항목의 기준이 함께 갱신된다. 이미 유지하기로 한 차이는 **Include reviewed**로 다시 볼 수 있다. 프로젝트나 RTL 값이 달라지면 다시 검토 대상으로 나타난다. 비교 창의 Undo/Redo는 원래 프로젝트의 결정을 되돌리거나 재적용한다. **Return to original project → Save**로 디스크에 기록한다.
+1. 반영할 항목을 체크한다. **Select shown**은 현재 필터에 보이는 항목을 선택한다. 새 블록과 그 배선은 함께 선택한다.
+2. **Apply RTL to project**를 누르면 체크한 변경이 즉시 적용된다. 적용한 항목 수와 영향을 받은 노트 수를 확인한다. 잘못 적용했다면 **Ctrl+Z**로 되돌린다. **Keep project values**를 누르면 선택한 차이를 유지하기로 기록하며 **Kept**에서 다시 검토할 수 있다.
+3. **Ctrl+S** 또는 **Save project**로 현재 프로젝트의 변경과 검토 결정을 저장한다. 체크만 한 항목은 적용되지 않는다. **Close** 또는 **Esc**는 비교 창만 닫는다.
+
+검토 기준은 프로젝트 JSON의 `rtlReview`에 원본 경로·선택한 모듈별로 저장된다. 반영·유지 결정 때 일치 항목의 기준도 갱신된다. **More → Remember identical values**는 설계 변경 없이 일치하는 항목만 기준으로 기록한다. 프로젝트나 RTL 값이 달라지면 유지했던 항목도 다시 **Changes**에 나타난다. **Ctrl+Z**와 **Ctrl+Y**로 결정을 되돌리거나 재적용할 수 있다.
 
 **Follow-ups** 버튼은 변경으로 확인이 필요한 노트 수를 표시한다. 같은 노트에서 여러 참조가 바뀌어도 한 건으로 묶인다. 내용을 검토하면 **Mark reviewed**, 대상이 사라졌다면 **Open note → Replace reference** 또는 **Unlink**를 사용한다. Unlink는 표시 이름을 일반 텍스트로 남긴다. 작업이 남아 있어도 저장할 수 있다.
 
@@ -186,28 +203,28 @@ RTL에서 가져온 실수 포트에는 비트 폭 대신 `real`, `shortreal`, `
 
 ## SystemRDL과 노트
 
-**File → Import SystemRDL**에서 최상위 주소 맵을 정의하는 `.rdl` 파일을 선택한다. 가져오기 미리보기에서 해당 맵의 변경 전후 값과 영향을 받는 노트를 확인하고 **Apply**하면 맵과 작업함이 함께 갱신된다. 취소하면 기존 상태가 유지된다. 기능 노트와 검증 노트에서 `regs.` 또는 `fields.`를 입력하고 Tab으로 가져온 항목을 선택한다. 예를 들어 `fields.fctrl.ctrl.enable` 링크를 누르면 주소, 비트 범위, SW 접근 속성이 표시된다. 같은 경로의 원본을 다시 가져오면 같은 종류·계층 이름의 참조가 유지된다. 삭제된 항목은 노트에서 **Missing from RDL**로 표시된다. **Save**하면 다른 컴퓨터에서도 원본이나 컴파일러 없이 저장한 정보를 사용할 수 있다.
+**File → Import SystemRDL**에서 최상위 주소 맵을 정의하는 `.rdl` 파일을 선택한다. **Update Register Map** 왼쪽에서 레지스터나 필드를 선택하면 오른쪽에 바뀐 속성이 먼저 표시된다. **Affected notes**에서 영향을 받는 노트를 확인한다. 필터는 목록에만 적용되며 **Apply all changes**를 누르면 표시되지 않은 변경을 포함해 해당 맵과 작업함이 함께 갱신된다. 취소하면 기존 상태가 유지된다. 기능 노트와 검증 노트에서 `regs.` 또는 `fields.`를 입력하고 Tab으로 가져온 항목을 선택한다. 예를 들어 `fields.fctrl.ctrl.enable` 링크를 누르면 주소, 비트 범위, SW 접근 속성이 표시된다. 같은 경로의 원본을 다시 가져오면 같은 종류·계층 이름의 참조가 유지된다. 삭제된 항목은 노트에서 **Missing from RDL**로 표시된다. **Save**하면 다른 컴퓨터에서도 원본이나 컴파일러 없이 저장한 정보를 사용할 수 있다.
 
 **Registers** 탭에서 맵을 고르고 이름·필드명·16진 주소로 검색한다. 같은 주소에 배치한 읽기·쓰기 레지스터와 반복 그룹의 인스턴스는 각각 선택한다. 목록의 Reset은 필드 초기값을 합친 값이다. SW는 필드 권한이 같으면 RO·WO·RW 등으로, 다르면 Mixed로 표시한다.
 
 레지스터를 누르면 아래에 32비트 단위의 필드 배치가 열린다. 필드 아래의 Reset과 Access를 보고, 넓은 레지스터는 Word 버튼으로 이동한다. Access에는 기본 권한 아래에 W1C, W0C, RC 등 선언된 동작이 표시된다. 우측 Properties는 레지스터 이름·설명·비고를 유지하며, 필드를 누르면 아래에 필드 제목·설명·접근 동작을 추가한다. Referenced by는 현재 선택한 항목을 참조하는 노트를 연다. 기존 프로젝트는 저장된 정보로 열리며 같은 RDL을 다시 가져와 적용하면 새 속성이 채워진다.
 
-Golden 문서 생성용 RDL의 절·표 묶기, 주소 공백, 접근 효과와 내부 전용 마스크는 [RDL 작성 규칙](../.github/instructions/rdl-golden.instructions.md)에 정리되어 있다. SiliconWorks 프로젝트를 열거나 생성하면 이 지침이 프로젝트의 .github/instructions/에도 추가된다.
+Golden 문서 생성용 RDL의 절·표 묶기, 주소 공백, 접근 효과와 내부 전용 마스크는 [RDL 작성 규칙](../.github/instructions/rdl-golden.instructions.md)에 정리되어 있다. BeyondRTL 프로젝트를 열거나 생성하면 이 지침이 프로젝트의 .github/instructions/에도 추가된다.
 
 노트 안의 레지스터·필드 참조를 누르면 해당 맵과 비트로 이동한다. **← Diagram**으로 읽던 도면으로 돌아가고, **Referenced by**에서 다른 노트를 선택하면 그 인스턴스와 노트가 열린다. 노트 편집 중 **Pick from registers**로 들어가면 선택한 필드가 커서 위치에 삽입된다. 레지스터 전체를 삽입하려면 행을 선택하고 **Insert in note**를 누른다.
 
 RDL을 새로 가져올 컴퓨터에는 Python과 `systemrdl-compiler`가 필요하다. 예를 들어 PowerShell에서 다음처럼 설치한다.
 
 ```powershell
-py -m venv "$env:LOCALAPPDATA/SiliconWorks/tools/rdl"
-& "$env:LOCALAPPDATA/SiliconWorks/tools/rdl/Scripts/python.exe" -m pip install systemrdl-compiler
+py -m venv "$env:LOCALAPPDATA/BeyondRTL/tools/rdl"
+& "$env:LOCALAPPDATA/BeyondRTL/tools/rdl/Scripts/python.exe" -m pip install systemrdl-compiler
 ```
 
-다른 Python 환경을 사용하면 `SILICONWORKS_RDL_PYTHON`을 해당 실행 파일 경로로 지정한다.
+다른 Python 환경을 사용하면 `BEYONDRTL_RDL_PYTHON`을 해당 실행 파일 경로로 지정한다.
 
 ## 릴리스 버전 규칙
 
-SiliconWorks는 앱 버전을 `MAJOR.MINOR.PATCH`로 표기한다. 호환성은 새 앱이 기존 프로젝트를 열어 설계·연결·노트를 보존하는지, 문서화된 CLI 명령이 계속 동작하는지를 기준으로 판단한다. 번호 체계는 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)을 따르며, 초기 개발 단계의 `0.x`에는 다음 프로젝트 규칙을 적용한다.
+BeyondRTL은 앱 버전을 `MAJOR.MINOR.PATCH`로 표기한다. 호환성은 새 앱이 기존 프로젝트를 열어 설계·연결·노트를 보존하는지, 문서화된 CLI 명령이 계속 동작하는지를 기준으로 판단한다. 번호 체계는 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)을 따르며, 초기 개발 단계의 `0.x`에는 다음 프로젝트 규칙을 적용한다.
 
 | 변경 내용 | 다음 버전 예시 |
 | --- | --- |
@@ -217,11 +234,11 @@ SiliconWorks는 앱 버전을 `MAJOR.MINOR.PATCH`로 표기한다. 호환성은 
 
 프로젝트 파일과 CLI의 호환성을 안정적으로 보장하기 시작하는 버전을 `1.0.0`으로 정한다. 이후에는 호환성을 깨는 변경에 MAJOR, 호환되는 기능 추가에 MINOR, 호환되는 오류 수정에 PATCH를 올린다. 여러 변경을 묶어 배포할 때는 가장 큰 변경을 기준으로 삼고, 올린 자리의 오른쪽 숫자는 0으로 돌린다. 문서만 수정하면 기존 앱 버전을 유지한다.
 
-배포할 때는 `Cargo.toml`과 `Cargo.lock`의 `siliconworks` 버전을 맞추고, 해당 커밋에 같은 번호의 GitHub Release 태그(`vX.Y.Z`)를 붙인다. 이미 배포한 실행 파일을 수정해 다시 배포할 때도 새 번호를 사용한다.
+배포할 때는 `Cargo.toml`과 `Cargo.lock`의 `beyondrtl` 버전을 맞추고, 해당 커밋에 같은 번호의 GitHub Release 태그(`vX.Y.Z`)를 붙인다. 이미 배포한 실행 파일을 수정해 다시 배포할 때도 새 번호를 사용한다.
 
 ## 소스에서 빌드
 
-일반판은 OpenGL을 사용한다. GPU 없는 Windows 클라우드 PC에서는 릴리스의 **SiliconWorks-Windows-x64-Software.zip**을 풀어 `SiliconWorks.exe`를 실행한다. 이 버전은 Windows의 Direct3D 12 WARP 소프트웨어 어댑터가 필요하다. 두 버전은 같은 편집기와 프로젝트 형식을 사용한다.
+일반판은 OpenGL을 사용한다. GPU 없는 Windows 클라우드 PC에서는 릴리스의 **BeyondRTL-Windows-x64-Software.zip**을 풀어 `BeyondRTL.exe`를 실행한다. 이 버전은 Windows의 Direct3D 12 WARP 소프트웨어 어댑터가 필요하다. 두 버전은 같은 편집기와 프로젝트 형식을 사용한다.
 
 두 배포 ZIP을 함께 만들려면 Windows에서 Git으로 복제한 소스 루트에서 `./scripts/package-windows.ps1`을 실행한다. 기본 타깃은 x86_64-pc-windows-msvc다. GNU 도구 체인에서는 `./scripts/package-windows.ps1 -Target x86_64-pc-windows-gnu`를 사용한다. 결과는 `dist/`에 저장된다. 소프트웨어판만 개발용으로 실행하려면 `cargo run --locked --no-default-features --features software`를 사용한다.
 
@@ -242,7 +259,7 @@ cargo run --release --locked
 
 인스턴스 속성의 **Open instance**로 내부 도면을 열거나, 선을 선택하고 수신 포트의 **Inside**로 해당 포트를 따라간다. 조합 셀에서는 영향을 받을 수 있는 출력을 선택하고, 레지스터에서는 데이터·제어 입력의 역할을 확인한 뒤 **Cross sequential boundary**로 다음 단계에 들어간다. 일반 조합 연산의 출력은 보수적인 포트 단위 후보이며 조건별 시뮬레이션 결과와는 구별한다.
 
-신호 색상은 고정된 128색 팔레트에서 고른다. 같은 실행 세션에서 최근 사용한 8색은 팔레트 상단에 표시된다. 속성 창에서 신호 색상·숨김, 블록 숨김, 그룹 접기를 변경한 뒤 **Save**로 저장한다. **View → Show all hidden items**로 원래 경로를 다시 볼 수 있다. 숨긴 모듈 내부에서 같은 폭의 입력과 출력 사이에 직접 연결이 확인되면 요약선을 표시한다. 이전 형식으로 저장한 도면도 열리며, 계층과 포트 대응 정보를 추가하려면 원본 RTL 또는 넷리스트를 다시 가져온다.
+Diagram에서 모듈, Combi, Logic Block, Sequential 블록을 선택하고 `C`를 누르면 테두리 색을 고를 수 있다. **Properties → Border → Reset**으로 기본 테두리로 돌아간다. 테두리 색은 프로젝트에 저장되고 Trace에서도 표시된다. 신호선과 블록은 128색 팔레트를 공유한다. 같은 실행 세션에서 최근 사용한 8색은 팔레트 상단에 표시된다. 속성 창에서 신호 색상·숨김, 블록 숨김, 그룹 접기를 변경한 뒤 **Save**로 저장한다. **View → Show all hidden items**로 원래 경로를 다시 볼 수 있다. 숨긴 모듈 내부에서 같은 폭의 입력과 출력 사이에 직접 연결이 확인되면 요약선을 표시한다. 이전 형식으로 저장한 도면도 열리며, 계층과 포트 대응 정보를 추가하려면 원본 RTL 또는 넷리스트를 다시 가져온다.
 
 `src/router.rs`는 도면 좌표로 기존 경로와 블록의 충돌을 검사한다. 충돌 시 블록의 여백 경계를 기준으로 직교 격자를 만들고 거리·회전 비용으로 A* 탐색을 수행한다. 경로가 유지될 수 있으면 블록 이동 후에도 재사용한다. 포트가 겹쳐 탈출 경로가 없으면 도면 하단에 막힌 경로 수가 표시된다. 배선끼리의 교차와 공유 구간은 허용한다.
 

@@ -212,15 +212,10 @@ pub fn source_path(root: &Path, file: &Path) -> PathBuf {
 }
 pub fn read(file: &Path) -> Result<Vec<Item>, String> {
     let mut programs = Vec::new();
-    if let Some(exe) = std::env::var_os("SILICONWORKS_RDL_PYTHON") {
+    if let Some(exe) = crate::app_paths::tool_override("RDL_PYTHON") {
         programs.push(PathBuf::from(exe));
     } else {
-        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-            let exe = PathBuf::from(base).join("SiliconWorks/tools/rdl/Scripts/python.exe");
-            if exe.is_file() {
-                programs.push(exe);
-            }
-        }
+        programs.extend(crate::app_paths::tool("rdl/Scripts/python.exe"));
         programs.push(PathBuf::from("python"));
         programs.push(PathBuf::from("python3"));
     }
@@ -251,7 +246,7 @@ pub fn read(file: &Path) -> Result<Vec<Item>, String> {
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err(format!("RDL import requires Python with systemrdl-compiler. Set SILICONWORKS_RDL_PYTHON to its Python executable. {reason}"))
+    Err(format!("RDL import requires Python with systemrdl-compiler. Set BEYONDRTL_RDL_PYTHON to its Python executable. {reason}"))
 }
 
 #[cfg(test)]

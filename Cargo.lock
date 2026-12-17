@@ -295,6 +295,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "beyondrtl"
+version = "0.12.0"
+dependencies = [
+ "eframe",
+ "embed-resource",
+ "getrandom 0.4.3",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wgpu",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2493,20 +2507,6 @@ checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
 dependencies = [
  "errno",
  "libc",
-]
-
-[[package]]
-name = "siliconworks"
-version = "0.11.0"
-dependencies = [
- "eframe",
- "embed-resource",
- "getrandom 0.4.3",
- "rfd",
- "serde",
- "serde_json",
- "tempfile",
- "wgpu",
 ]
 
 [[package]]

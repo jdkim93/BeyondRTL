@@ -1,4 +1,4 @@
-# SiliconWorks RTL 분석 설계
+# BeyondRTL RTL 분석 설계
 
 ## 책임과 저장 경계
 
@@ -6,15 +6,15 @@
 |---|---|
 | Slang API | 원본 파일을 전처리하고 활성 계층·포트·파라미터·Generate·소스 위치를 구한다. |
 | Yosys read_slang | 디지털 회로의 반복문과 프로세스를 전개하고 FF와 셀의 포트별 비트 연결을 제공한다. |
-| SiW AST 분석 | 실수 연산을 포함한 영역에서 값과 제어 조건의 의존성을 구한다. 디지털 식을 다시 합성하지 않는다. |
-| SiW 통합 | 경계를 보존하고 동일 인스턴스의 신호만 재결합한다. 원본 블록 대응 시 인스턴스 경로와 src를 우선한다. 모호하면 자동 확정하지 않는다. |
+| BeyondRTL AST 분석 | 실수 연산을 포함한 영역에서 값과 제어 조건의 의존성을 구한다. 디지털 식을 다시 합성하지 않는다. |
+| BeyondRTL 통합 | 경계를 보존하고 동일 인스턴스의 신호만 재결합한다. 원본 블록 대응 시 인스턴스 경로와 src를 우선한다. 모호하면 자동 확정하지 않는다. |
 | Rust Trace | 현재 project.json의 계층·연결·포트 범위에서 그래프를 재구성한다. 조회 중 외부 프로세스를 실행하지 않는다. |
 
 독립 slang-netlist는 실행 의존성에서 제외한다. 분석 중에는 원본을 수정하지 않는다. 새 결과는 기존 변경 검토, 적용, 되돌리기 경로로 보낸다. 프로젝트 사용자가 바꾼 연결이 우선하며 이전 합성 결과를 덮어씌우지 않는다.
 
-## SiW AST와 FlowAnalysis의 역할
+## BeyondRTL AST와 FlowAnalysis의 역할
 
-SiW AST는 Slang이 생성한 AST에서 혼합 신호의 의존성을 추출하는 분석 코드를 뜻한다. [mixed_flow.py](../src/rtl/mixed_flow.py)는 Slang의 `FlowAnalysis`로 대입과 분기를 순회한다. 예를 들어 `r = code; v = r; r = offset;`에서 마지막 대입 후에도 `v`는 `code`에 의존한다. [analog.py](../src/rtl/analog.py)는 내부 실수 변수를 따라 디지털 입력까지 거슬러 올라간 뒤 출력별 경계를 Yosys에 전달한다. 실수 값과 시간 파형은 계산하지 않는다.
+BeyondRTL AST는 Slang이 생성한 AST에서 혼합 신호의 의존성을 추출하는 분석 코드를 뜻한다. [mixed_flow.py](../src/rtl/mixed_flow.py)는 Slang의 `FlowAnalysis`로 대입과 분기를 순회한다. 예를 들어 `r = code; v = r; r = offset;`에서 마지막 대입 후에도 `v`는 `code`에 의존한다. [analog.py](../src/rtl/analog.py)는 내부 실수 변수를 따라 디지털 입력까지 거슬러 올라간 뒤 출력별 경계를 Yosys에 전달한다. 실수 값과 시간 파형은 계산하지 않는다.
 
 | 판정 | 처리 |
 |---|---|
@@ -72,13 +72,13 @@ research/local/slang-eval에 기존 실험 전체를 복사했다. SHA256SUMS는
 
 ## Windows에서 실행하기
 
-새 PC에는 Python 3.12 x64가 필요하다. PowerShell에서 SiW 루트로 이동한 뒤 다음 명령을 한 번 실행한다.
+새 PC에는 Python 3.12 x64가 필요하다. PowerShell에서 BeyondRTL 루트로 이동한 뒤 다음 명령을 한 번 실행한다.
 
 ```powershell
 ./scripts/install-rtl.ps1
 ```
 
-특정 Python을 쓰려면 -Python 인자로 python.exe 경로를 지정한다. 설치 위치는 %LOCALAPPDATA%/SiliconWorks/tools/slang이다. pyslang 12.2.0과 yowasp-yosys 0.71.0.0.post1285를 사용한다. 분석용 Python 코드는 실행 파일에 포함되며 Import 시에만 임시 폴더에 생성된다. 다른 도구를 지정하려면 SILICONWORKS_SLANG_PYTHON과 SILICONWORKS_YOSYS에 각 실행 파일의 경로를 넣는다. Slang이 설치되지 않은 경우 이전 read_verilog 경로를 사용하고 경고한다. 설치된 Slang의 분석이 실패하면 그 오류를 표시한다.
+특정 Python을 쓰려면 -Python 인자로 python.exe 경로를 지정한다. 설치 위치는 %LOCALAPPDATA%/BeyondRTL/tools/slang이다. pyslang 12.2.0과 yowasp-yosys 0.71.0.0.post1285를 사용한다. 분석용 Python 코드는 실행 파일에 포함되며 Import 시에만 임시 폴더에 생성된다. 다른 도구를 지정하려면 BEYONDRTL_SLANG_PYTHON과 BEYONDRTL_YOSYS에 각 실행 파일의 경로를 넣는다. Slang이 설치되지 않은 경우 이전 read_verilog 경로를 사용하고 경고한다. 설치된 Slang의 분석이 실패하면 그 오류를 표시한다.
 
 File → Import RTL에서 top이 선언된 파일을 선택한다. 파일 순서나 여러 소스에 걸친 매크로 상태가 중요하면 목록 순서대로 include한 진입용 .sv 파일을 선택한다. [전처리 설정](USER_GUIDE.md#rtl-defines)에서 매크로와 헤더 검색 경로를 지정할 수 있다.
 

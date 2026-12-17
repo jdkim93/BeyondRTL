@@ -1,5 +1,5 @@
 ---
-applyTo: 'siliconworks/project.json,project.json'
+applyTo: 'beyondrtl/project.json,project.json'
 ---
 # Reading and editing the design data
 

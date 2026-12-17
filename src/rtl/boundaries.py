@@ -57,6 +57,45 @@ def simple_initial(proc):
     return simple(proc.body)
 
 
+class DriverConflict(ValueError):
+    def __init__(self, signal, drivers, message):
+        super().__init__(message)
+        self.signal = signal
+        self.drivers = drivers
+        self.code = message
+        self.location = signal.location
+        self.locations = [d.containingSymbol.location for d in drivers]
+
+
+def digital_initial(signal, drivers):
+    """A single time-zero constant writer and one ordinary clocked process."""
+    if signal.kind.name != "Variable" or not signal.type.isIntegral:
+        return False
+    writers = {d.containingSymbol for d in drivers}
+    if len(writers) != 2 or any(d.bounds != (0, signal.type.bitWidth - 1) for d in drivers):
+        return False
+    initial = update = False
+    for p in writers:
+        if p.kind.name == "InstanceBody":
+            decl = getattr(signal.syntax, "initializer", None)
+            initial = bool(decl and decl.expr.kind.name in (
+                "IntegerLiteralExpression", "IntegerVectorExpression", "UnbasedUnsizedLiteralExpression"))
+        elif p.kind.name == "ProceduralBlock":
+            if p.procedureKind.name == "Initial" and simple_initial(p):
+                assignments = []
+                def collect(n):
+                    if n.kind.name == "Assignment":
+                        assignments.append(n)
+                p.visit(collect)
+                initial = bool(assignments) and all(a.right.constant is not None for a in assignments)
+            elif p.procedureKind.name in ("Always", "AlwaysFF") and p.body.kind.name == "Timed":
+                timing = p.body.timing
+                events = timing.events if timing.kind.name == "EventList" else [timing]
+                update = all(e.kind.name == "SignalEvent" and e.edge.name in ("PosEdge", "NegEdge")
+                             for e in events)
+    return initial and update
+
+
 def analog_update(proc, signal):
     # A real calculation in an unrelated assignment must not legitimize
     # competing digital writes in the same process.
@@ -149,10 +188,12 @@ def coverage(manager, signal, merges=None, bidir=()):
                 if (prior.containingSymbol == driver.containingSymbol and
                         driver.containingSymbol.kind.name == "ProceduralBlock"):
                     continue
+                if digital_initial(signal, intervals):
+                    return "full"
                 if merges is not None and (reason := analog_writers(signal, intervals)):
                     merges[signal.name] = reason
                     return "full"
-                raise ValueError(f"Review overlapping drivers at {signal.hierarchicalPath} "
+                raise DriverConflict(signal, intervals, f"Review overlapping drivers at {signal.hierarchicalPath} "
                                  f"(bit offsets {low}..{min(high, prior.bounds[1])})")
         contiguous &= low <= end + 1
         end = max(end, high)
@@ -198,6 +239,8 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
         stopped.add(ty)
         warnings.add(f"Black box {ty}: {reason}. Internal Trace disabled")
 
+    conflicts = []
+
     def inspect(instance):
         if instance.kind.name != "Instance" or instance.hierarchicalPath in seen:
             return
@@ -219,7 +262,14 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
                         for name, lo, width in signal_lanes(e) or []:
                             bidir[name].append((lo, lo + width))
         signals = {s.hierarchicalPath: s for s in members if s.kind.name in ("Net", "Variable")}
-        driven = {name: coverage(manager, s, local, bidir.get(name)) for name, s in signals.items()}
+        driven = {}
+        for name, s in signals.items():
+            try:
+                driven[name] = coverage(manager, s, local, bidir.get(name))
+            except DriverConflict as conflict:
+                conflicts.append(conflict)
+        if conflicts:
+            return
         if local:
             merges[instance.hierarchicalPath] = local
             for key, reason in local.items():
@@ -304,6 +354,9 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
             types[ty][key].add((direction,width))
 
     root.visit(inspect)
+    if conflicts:
+        conflicts[0].all = conflicts
+        raise conflicts[0]
     result = []
     for ty, pins in types.items():
         ports = []

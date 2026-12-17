@@ -1,0 +1,12 @@
+addrmap divisor_bank {
+    reg {
+        desc = "DLAB set. Low divisor byte write starts the divisor counter.";
+        regwidth = 8;
+        field { sw = rw; hw = r; reset = 0; } value[7:0];
+    } dll @ 0x0;
+    reg {
+        desc = "DLAB set. High divisor byte.";
+        regwidth = 8;
+        field { sw = rw; hw = r; reset = 0; } value[7:0];
+    } dlm @ 0x1;
+};

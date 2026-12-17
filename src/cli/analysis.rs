@@ -98,7 +98,7 @@ pub(super) fn diff(p: &Project, file: &File, a: &Args) -> Result<Value, String> 
     } else {
         path.parent().unwrap()
     };
-    if root.ends_with("siliconworks") && !path.is_dir() {
+    if (root.ends_with("beyondrtl") || root.ends_with("siliconworks")) && !path.is_dir() {
         root = root.parent().unwrap_or(root)
     }
     if ["rtl", "analysis", "rdl"]

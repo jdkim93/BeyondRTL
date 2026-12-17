@@ -1,14 +1,16 @@
-# SiliconWorks
+# BeyondRTL
 
-SiliconWorks는 RTL 설계 의도를 블록·포트·노트로 작성하고, 구현된 회로에서 신호 하나가 어디까지 영향을 주는지 추적하는 Windows 설계·리뷰 도구입니다.
+기존 SiliconWorks 프로젝트는 **Open Project**로 그대로 열 수 있습니다. 새 프로젝트의 설계 파일은 `beyondrtl/project.json`에 저장합니다.
 
-[Windows x64 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [사용 가이드](docs/USER_GUIDE.md)
+BeyondRTL은 RTL 설계 의도를 블록·포트·노트로 작성하고, 구현된 회로에서 신호 하나가 어디까지 영향을 주는지 추적하는 Windows 설계·리뷰 도구입니다.
 
-**v0.11.0** · [처음부터 따라 하는 실습](docs/WORKFLOWS.md) · [프로그램 구조와 데이터 흐름](docs/PROGRAM.md) · [RTL 분석 원리](docs/RTL_ENGINE.md) · [CLI 명령 모음](src/project_guides/siliconworks-cli.instructions.md)
+[Windows 다운로드](https://github.com/jdkim93/BeyondRTL/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [RTL 변경 비교 실습](examples/uart16550-rtl-changes) · [사용 가이드](docs/USER_GUIDE.md)
+
+**v0.12.0** · [처음부터 따라 하는 실습](docs/WORKFLOWS.md) · [프로그램 구조와 데이터 흐름](docs/PROGRAM.md) · [RTL 분석 원리](docs/RTL_ENGINE.md) · [CLI 명령 모음](src/project_guides/beyondrtl-cli.instructions.md)
 
 저장된 UART 예제는 실행 파일만으로 열 수 있습니다. 새 RTL을 분석하려면 [분석 도구](docs/RTL_ENGINE.md#windows에서-실행하기)를 설치하세요. 기존 예제는 세부 셀을 표시하며, 새로 분석한 RTL은 Logic Block 단위로 요약될 수 있습니다. 첫 재가져오기에서는 차이를 검토한 후 필요한 부분만 적용하세요.
 
-GPU가 없거나 OpenGL 초기화에 실패하는 Windows 클라우드 PC에서는 **SiliconWorks-Windows-x64-Software.zip**을 선택하세요. Windows의 Direct3D 12 WARP로 CPU에서 화면을 그리며, 일반판과 같은 프로젝트를 열고 저장합니다.
+GPU가 없거나 OpenGL 초기화에 실패하는 Windows 클라우드 PC에서는 **BeyondRTL-Windows-x64-Software.zip**을 선택하세요. Windows의 Direct3D 12 WARP로 CPU에서 화면을 그리며, 일반판과 같은 프로젝트를 열고 저장합니다.
 
 | 도면 작성 | 설계 리뷰 | 구현 확인 |
 | --- | --- | --- |
@@ -18,14 +20,14 @@ GPU가 없거나 OpenGL 초기화에 실패하는 Windows 클라우드 PC에서�
 <a id="step01"></a>
 ## 01. 빈 프로젝트에서 시작하기
 
-배포 ZIP을 풀고 **SiliconWorks.exe → File → New Project**에서 빈 폴더를 고릅니다. 이름을 `request-controller`로 지정하고 **Ctrl+S**로 저장합니다. 다시 열 때는 **File → Open Project**에서 같은 폴더를 선택합니다.
+배포 ZIP을 풀고 **BeyondRTL.exe → File → New Project**에서 빈 폴더를 고릅니다. 이름을 `request-controller`로 지정하고 **Ctrl+S**로 저장합니다. 다시 열 때는 **File → Open Project**에서 같은 폴더를 선택합니다.
 
 ```text
 request-controller/
 ├── .github/                    # 외부 편집기용 작업 지침
 ├── rtl/                        # Verilog 원본
 ├── rdl/                        # SystemRDL 원본
-└── siliconworks/
+└── beyondrtl/
     ├── project.json            # 도면, 연결, 노트와 가져온 설계 정보
     └── defines.f               # RTL 매크로 및 헤더 검색 경로 (선택)
 ```
@@ -130,9 +132,9 @@ To에 `uart_top/regs/transmitter/fifo_tx/tfifo.we`를 지정하면 FIFO의 `push
 <a id="step13"></a>
 ## 13. 설계 변경을 비교하고 사람이 확인할 노트 찾기
 
-**UART 예제 복사본**에서 진행합니다. 첫 사례는 RTL 쪽 `uart_top`에 1비트 입력 `review_enable`을 추가한 경우입니다. 수정한 Top 파일을 다시 가져와 **Compare with original project → Preview RTL changes**에서 추가될 포트를 확인합니다. 해당 변경을 채택하려면 **Apply**, 현재 설계를 유지하려면 **Keep project**를 선택합니다.
+**UART 예제 복사본**에서 진행합니다. 첫 사례는 RTL 쪽 `uart_top`에 1비트 입력 `review_enable`을 추가한 경우입니다. 수정한 Top 파일을 다시 가져와 자동으로 열린 **RTL Changes**에서 추가될 포트를 확인합니다. 해당 변경을 채택하려면 항목을 체크하고 **Apply RTL to project**를, 현재 설계를 유지하려면 **Keep project values**를 선택합니다.
 
-![UART 최상위 입력 review_enable 추가를 적용하기 전 미리보기](docs/screenshots/tutorial/compare.png)
+**Ctrl+S**로 적용한 변경을 현재 프로젝트에 저장합니다. **Close**로 창을 닫은 뒤에도 상단 **RTL Changes**에서 다시 확인할 수 있습니다.
 
 두 번째 사례에서는 RDL의 `lcr.dlab` 리셋값을 **0 → 1**로 바꾸고 다시 가져옵니다. 미리보기를 적용한 뒤 **Follow-ups**를 열면 이 필드를 참조해서 재검토가 필요한 노트가 모입니다. 원본 노트에서 설명을 확인하고 **Mark reviewed**로 완료합니다.
 
@@ -155,7 +157,7 @@ To에 `uart_top/regs/transmitter/fifo_tx/tfifo.we`를 지정하면 FIFO의 `push
 ![요청 제어기의 미연결 포트를 보여주는 설계 진단](docs/screenshots/tutorial/diagnose.png)
 
 ```powershell
-$sw = 'C:/tools/SiliconWorks.exe'
+$sw = 'C:/tools/BeyondRTL.exe'
 & $sw validate './examples/request-controller' | Out-String
 & $sw inspect './examples/uart16550' 'uart_top/regs' | Out-String
 & $sw connections './examples/uart16550' 'uart_top/regs/transmitter.tf_push' | Out-String

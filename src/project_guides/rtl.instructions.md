@@ -1,7 +1,7 @@
 ---
 applyTo: 'rtl/**'
 ---
-# RTL and SiliconWorks
+# RTL and BeyondRTL
 
 Follow the intent in [project.json](design-data.instructions.md). Update changed requirements there first. Choose implementation details freely and synchronize structure on request. A virtual Logic Block does not require an RTL module.
 
@@ -24,4 +24,4 @@ endmodule
 // control u_ctrl((* siw_group = "command", siw_group_id = "g_cmd_02" *) .valid(req), ...);
 ```
 
-For a requested import, select the top-level .v or .sv file in File → Import RTL. Import defines and include directories can be specified in `siliconworks/defines.f`. SiliconWorks calculates digital influence from the implementation, including cases where a connected input has no effect on a constant output.
+For a requested import, select the top-level .v or .sv file in File → Import RTL. Import defines and include directories can be specified in `beyondrtl/defines.f`. BeyondRTL calculates digital influence from the implementation, including cases where a connected input has no effect on a constant output.

@@ -287,10 +287,22 @@ mod tests {
         let mut e = Editor::with_project(p);
         let pos = pos2(
             (e.block_rect(a).right() + e.block_rect(b).left()) * 0.5,
-            134.,
+            100. + FIRST_PIN,
         );
         double(&mut e, pos);
         assert!(!e.project.groups[&g].collapsed);
+    }
+    #[test]
+    fn group_socket_name_expands_instead_of_entering_module() {
+        let (mut e, id) = setup();
+        let other = e.project.place(Kind::Module, [550., 100.]);
+        let g = e.project.create_group(id, other).unwrap();
+        e.project.new_member(g, false, "request", 1).unwrap();
+        let point = pos2(e.block_rect(id).right() - 23., 100. + FIRST_PIN);
+        double(&mut e, point);
+        assert!(!e.project.groups[&g].collapsed);
+        assert_eq!(e.line, Some(Line::Group(g)));
+        assert!(e.descend.is_none());
     }
     fn double(e: &mut Editor, point: Pos2) {
         let ctx = Context::default();

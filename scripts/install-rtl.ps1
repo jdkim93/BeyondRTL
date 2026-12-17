@@ -1,7 +1,7 @@
-# Install only in the current user's SiliconWorks tool directory.
+# Install only in the current user's BeyondRTL tool directory.
 param([string]$Python = 'python')
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:LOCALAPPDATA 'SiliconWorks/tools/slang'
+$root = Join-Path $env:LOCALAPPDATA 'BeyondRTL/tools/slang'
 $exe = Join-Path $root 'Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
     & $Python -m venv $root
@@ -13,4 +13,4 @@ if ($LASTEXITCODE) { throw 'RTL tool installation failed.' }
 if ($LASTEXITCODE) { throw 'Slang import failed.' }
 $help = & (Join-Path $root 'Scripts/yowasp-yosys.exe') -Q -p 'help read_slang'
 if ($LASTEXITCODE -or -not ($help -match 'keep-hierarchy')) { throw 'Yosys read_slang check failed.' }
-Write-Output 'SiliconWorks RTL tools ready.'
+Write-Output 'BeyondRTL RTL tools ready.'

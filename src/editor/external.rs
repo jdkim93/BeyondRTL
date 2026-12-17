@@ -29,7 +29,6 @@ impl Editor {
             || root.rtl.is_some()
             || root.import_review.preview_open()
             || root.compare_open
-            || root.inbox_open
             || ctx.input(|i| i.pointer.any_down())
             || super::shortcuts::editing_text(ctx);
         if pending
@@ -164,7 +163,7 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(custom).unwrap(), "my RTL rules");
         editor.enter_module(owner, None);
-        let path = root.path().join("siliconworks/project.json");
+        let path = root.path().join("beyondrtl/project.json");
         let ctx = Context::default();
         let reformatted = serde_json::to_vec(&base).unwrap();
         editor.message = "unchanged diagram".into();

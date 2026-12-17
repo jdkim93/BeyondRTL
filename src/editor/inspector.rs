@@ -59,6 +59,7 @@ impl Editor {
                     .auto_shrink([false, false])
                     .show(&mut content, |ui| {
                         ui.set_min_width(ui.available_width());
+                        self.problem_details(ui);
                         if self.hsr_active() {
                             self.hsr_properties(ui);
                             return;
@@ -75,6 +76,26 @@ impl Editor {
                             return;
                         };
                         let def = self.project.instances[&id].definition;
+                        ui.horizontal(|ui| {
+                            ui.label("Border");
+                            let target = shortcuts::ColorTarget::Border(id);
+                            let mut color = target.rgb(&self.project, self.theme.palette().wire);
+                            let picker = ui.make_persistent_id(("border", self.module_path(), id));
+                            if wire_palette::picker(ui, picker, &mut color) {
+                                target.set(&mut self.project, color);
+                                self.dirty = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.project.review.borders.contains_key(&id),
+                                    Button::new("Reset"),
+                                )
+                                .clicked()
+                            {
+                                self.project.review.borders.remove(&id);
+                                self.dirty = true;
+                            }
+                        });
                         if let Some(source) = &self.project.instances[&id].rtl_source {
                             ui.label(format!("RTL · {source}"));
                         }
@@ -109,18 +130,6 @@ impl Editor {
                                 f32::INFINITY,
                             )
                             .changed();
-                        }
-                        if let Some(ty) = self.project.definitions[&def].rtl_type.as_deref() {
-                            let warning = if ty.starts_with("SIW_analog_blackbox_") {
-                                Some("Analog black box · Trace includes all boundary inputs.")
-                            } else if ty.starts_with("SIW_analog_conservative_") {
-                                Some("Conservative analog Trace · Some paths may be extra.")
-                            } else {
-                                None
-                            };
-                            if let Some(text) = warning {
-                                ui.colored_label(ui.visuals().warn_fg_color, text);
-                            }
                         }
                         ui.add_space(4.);
                         ui.horizontal_wrapped(|ui| {

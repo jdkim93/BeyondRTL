@@ -1,0 +1,23 @@
+#include "brand_version.h"
+1 ICON "beyondrtl.ico"
+1 VERSIONINFO
+FILEVERSION APP_VERSION_NUM
+PRODUCTVERSION APP_VERSION_NUM
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "FileDescription", "BeyondRTL"
+   VALUE "FileVersion", APP_VERSION_STR
+   VALUE "ProductVersion", APP_VERSION_STR
+   VALUE "ProductName", "BeyondRTL"
+   VALUE "OriginalFilename", "BeyondRTL.exe"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0409, 1200
+ END
+END

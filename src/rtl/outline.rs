@@ -64,6 +64,7 @@ impl Netlist {
         }
         progress::count("Logic blocks", total, total)?;
         p.modules = modules;
+        p.import_diagnostics = warnings.clone();
         progress::advance(5, 0.);
         progress::count("Validating design", 0, 1)?;
         p.validate()?;

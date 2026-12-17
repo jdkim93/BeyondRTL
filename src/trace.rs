@@ -16,6 +16,7 @@ pub struct Graph {
     limits: crate::trace_settings::Limits,
     pub shared_io: BTreeSet<Pin>,
     pub stopped: BTreeSet<Path>,
+    pub failed: BTreeSet<Path>,
     pub stages: BTreeMap<usize, crate::logic_block::Stage>,
     pub input_roles: BTreeMap<Pin, &'static str>,
     pub uncertain_fanin: BTreeSet<Pin>,
@@ -23,6 +24,7 @@ pub struct Graph {
     pub labels: Vec<String>,
     pub virtual_groups: BTreeSet<Path>,
     pub roles: BTreeMap<Path, crate::model::BlockRole>,
+    pub borders: BTreeMap<Path,[u8;3]>,
     pub names: BTreeMap<Path, String>,
     pub pins: Vec<Port>,
     pub ports: BTreeMap<Path, Vec<Pin>>,
@@ -82,6 +84,9 @@ impl Edge {
 }
 #[derive(Default)]
 pub struct ResultSet {
+    pub blocked: BTreeSet<Path>,
+    // UI-only known wires ending at a gap. They cannot prove reachability.
+    pub prefix: Option<Box<ResultSet>>,
     pub pins: BTreeSet<Pin>,
     pub edges: BTreeSet<usize>,
 }
@@ -227,6 +232,9 @@ impl Graph {
                 .unwrap_or_else(|| path.to_vec());
             let block = append(&owner, id);
             self.roles.insert(block.clone(), p.block_role(id));
+            if let Some(&color) = p.review.borders.get(&id) {
+                self.borders.insert(block.clone(), color);
+            }
             self.names
                 .insert(block.clone(), p.display_name(id).into_owned());
             for port in &p.definitions[&inst.definition].ports {
@@ -414,6 +422,9 @@ impl Graph {
                     }
                     if self.limits.stop(d) {
                         self.stopped.insert(block.clone());
+                        if d.trace_blocked {
+                            self.failed.insert(block.clone());
+                        }
                         for port in d.ports.iter().filter(|p| p.output) {
                             self.uncertain_fanin.insert(
                                 lookup[&End {
@@ -551,6 +562,7 @@ impl Graph {
         start: Pin,
         bits: std::ops::Range<u16>,
         reverse: bool,
+        probe: bool,
         stop: Option<Pin>,
         allow: Option<&BTreeSet<(Pin, u16)>>,
         cancel: &AtomicBool,
@@ -574,6 +586,20 @@ impl Graph {
             result.pins.insert(n);
             if Some(n) == stop || (n != start && self.shared_io.contains(&n)) {
                 continue;
+            }
+            // Probe only for gaps. Never add synthetic edges to the actual route.
+            let pin = &self.pins[n];
+            if pin.output == reverse
+                && self.stopped.contains(&pin.block)
+                && result.blocked.insert(pin.block.clone())
+                && probe
+                && reverse
+            {
+                for &other in &self.ports[&pin.block] {
+                    if !self.pins[other].output {
+                        todo.extend((0..self.pins[other].width).map(|b| (other, b)));
+                    }
+                }
             }
             for &i in if reverse { &self.up[n] } else { &self.down[n] } {
                 let e = &self.edges[i];
@@ -614,26 +640,45 @@ impl Graph {
         sink: Option<std::ops::Range<u16>>,
         cancel: &AtomicBool,
     ) -> ResultSet {
-        let allow = to.map(|t| {
-            self.walk(
-                t,
-                sink.unwrap_or(0..self.pins[t].width),
-                true,
-                Some(from),
-                None,
-                cancel,
-            )
-            .0
-        });
-        self.walk(
-            from,
-            source.unwrap_or(0..self.pins[from].width),
-            false,
-            to,
-            allow.as_ref(),
-            cancel,
-        )
-        .1
+        let start = source.unwrap_or(0..self.pins[from].width);
+        let Some(t) = to else {
+            return self.walk(from, start, false, false, None, None, cancel).1;
+        };
+        let end = sink.unwrap_or(0..self.pins[t].width);
+        let (allow, reverse) = self.walk(t, end.clone(), true, false, Some(from), None, cancel);
+        let mut route = self
+            .walk(from, start.clone(), false, false, to, Some(&allow), cancel)
+            .1;
+        if !reverse.blocked.is_empty() && !cancel.load(Ordering::Relaxed) {
+            // A stopped branch elsewhere in the design must not make a negative
+            // result inconclusive. Require a bit-compatible path from both ends.
+            let possible = self.walk(t, end, true, true, Some(from), None, cancel).0;
+            let mut prefix = self
+                .walk(from, start, false, false, to, Some(&possible), cancel)
+                .1;
+            if !prefix.blocked.is_empty() {
+                route.blocked = std::mem::take(&mut prefix.blocked);
+                route.prefix = Some(Box::new(prefix));
+            }
+        }
+        route
+    }
+    pub fn outcome(&self, r: &ResultSet) -> &'static str {
+        if r.pins.is_empty() {
+            if r.blocked.is_empty() {
+                "No path found"
+            } else {
+                "Inconclusive · Trace blocked"
+            }
+        } else if !r.blocked.is_empty() {
+            "Path found · Incomplete analysis"
+        } else if r.edges.iter().any(|&i| self.edges[i].kind.uncertain()) {
+            "Path found · Conservative"
+        } else if r.pins.iter().any(|p| self.uncertain_fanin.contains(p)) {
+            "Path found · Incomplete analysis"
+        } else {
+            "Path found"
+        }
     }
     pub fn inside_at(&self, e: &Edge, pin: Pin) -> bool {
         if matches!(

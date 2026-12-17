@@ -23,14 +23,41 @@ impl Dialog {
 
     fn options(&mut self, ui: &mut Ui, overrides: &[String]) {
         ui.strong("Top file");
-        ui.label(self.top.display().to_string());
-        ui.separator();
-        ui.strong("Preprocessor file");
-        ui.label(
-            self.file
-                .as_deref()
-                .map_or_else(|| "None".to_owned(), |p| p.display().to_string()),
-        );
+        Frame::NONE
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(10.)
+            .corner_radius(4.)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    Icon::Sheet.mark(ui, 18.);
+                    ui.add(
+                        Label::new(
+                            RichText::new(
+                                self.top.file_name().unwrap_or_default().to_string_lossy(),
+                            )
+                            .monospace()
+                            .strong(),
+                        )
+                        .truncate(),
+                    );
+                });
+                import_ui::path(ui, &self.top);
+            });
+        ui.add_space(4.);
+        ui.horizontal(|ui| {
+            ui.strong("Preprocessor file");
+            ui.weak(if self.file.is_none() {
+                "No file"
+            } else if self.file == self.default {
+                "Project default"
+            } else {
+                "Custom"
+            });
+        });
+        if let Some(path) = &self.file {
+            import_ui::path(ui, path);
+        }
         ui.horizontal_wrapped(|ui| {
             let mut reload = false;
             if ui.button("Browse…").clicked() {
@@ -44,14 +71,14 @@ impl Dialog {
                 }
             }
             if ui
-                .add_enabled(self.file != self.default, Button::new("Project default"))
+                .add_enabled(self.file != self.default, Button::new("Reset to default"))
                 .clicked()
             {
                 self.file = self.default.clone();
                 reload = true;
             }
             if ui
-                .add_enabled(self.file.is_some(), Button::new("No file"))
+                .add_enabled(self.file.is_some(), Button::new("Clear file"))
                 .clicked()
             {
                 self.file = None;
@@ -63,31 +90,74 @@ impl Dialog {
         });
         ui.separator();
         if !overrides.is_empty() {
-            ui.label(format!("Launch overrides · {}", overrides.join(", ")));
+            ui.strong("Launch overrides");
+            ui.monospace(overrides.join(", "));
         }
-        ScrollArea::vertical()
-            .max_height(230.)
-            .show(ui, |ui| match &self.preview {
-                Ok(settings) => {
-                    ui.strong("Effective defines");
-                    if settings.defines.is_empty() {
-                        ui.label("None · SYNTHESIS is undefined");
-                    }
-                    for spec in &settings.defines {
-                        ui.monospace(spec);
-                    }
-                    if !settings.includes.is_empty() {
-                        ui.strong("Additional include directories");
-                        for dir in &settings.includes {
-                            ui.label(dir.display().to_string());
-                        }
-                    }
-                }
-                Err(e) => {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
-                }
-            });
+        match &self.preview {
+            Ok(settings) => {
+                ui.columns(2, |cols| {
+                    options_list(
+                        &mut cols[0],
+                        "Effective defines",
+                        settings.defines.len(),
+                        settings.defines.iter().cloned(),
+                        "No macros defined",
+                    );
+                    options_list(
+                        &mut cols[1],
+                        "Include directories",
+                        settings.includes.len(),
+                        settings.includes.iter().map(|p| p.display().to_string()),
+                        "No additional directories",
+                    );
+                });
+                let synthesis = settings
+                    .defines
+                    .iter()
+                    .any(|s| s.split('=').next() == Some("SYNTHESIS"));
+                ui.weak(if synthesis {
+                    "SYNTHESIS is defined"
+                } else {
+                    "SYNTHESIS is undefined"
+                });
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, "Check the preprocessor file");
+                ui.add(Label::new(e).wrap().selectable(true));
+            }
+        }
     }
+}
+
+fn options_list(
+    ui: &mut Ui,
+    title: &str,
+    count: usize,
+    values: impl Iterator<Item = String>,
+    empty: &str,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(title);
+        ui.weak(count.to_string());
+    });
+    Frame::NONE
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(9.)
+        .corner_radius(4.)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if count == 0 {
+                ui.weak(empty);
+            }
+            for value in values {
+                ui.add(
+                    Label::new(RichText::new(&value).monospace())
+                        .wrap()
+                        .selectable(true),
+                )
+                .on_hover_text(value);
+            }
+        });
 }
 
 impl Editor {
@@ -95,22 +165,25 @@ impl Editor {
         let Some(mut dialog) = self.rtl_options.take() else {
             return;
         };
-        let mut open = true;
-        let mut start = false;
-        let mut cancel = false;
-        Window::new("Import RTL")
-            .open(&mut open)
-            .default_width(480.)
-            .show(ctx, |ui| {
-                dialog.options(ui, &self.launch_defines);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    start = ui
-                        .add_enabled(dialog.preview.is_ok(), Button::new("Import"))
-                        .clicked();
-                    cancel = ui.button("Cancel").clicked();
+        let response = Modal::new("rtl_import_options".into()).show(ctx, |ui| {
+            import_ui::header(ui, 660., Icon::Chip, "Import RTL");
+            ui.separator();
+            ScrollArea::vertical()
+                .id_salt("rtl_options_body")
+                .max_height((ctx.screen_rect().height() - 168.).clamp(120., 510.))
+                .show(ui, |ui| {
+                    dialog.options(ui, &self.launch_defines);
                 });
-            });
+            let hint = if dialog.preview.is_err() {
+                "Fix the settings or clear the file to continue."
+            } else if self.directory.is_some() {
+                "Review changes before updating the project."
+            } else {
+                "Open the RTL for review."
+            };
+            import_ui::footer(ui, "Import".into(), dialog.preview.is_ok(), hint)
+        });
+        let (start, cancel) = response.inner;
         if start {
             let Ok(settings) = dialog.preview else { return };
             let path = dialog.top;
@@ -133,7 +206,7 @@ impl Editor {
                     crate::rtl::TopImport::configured(&path, settings).map(RtlImportStep::Choose)
                 },
             ));
-        } else if open && !cancel {
+        } else if !response.should_close() && !cancel {
             self.rtl_options = Some(dialog);
         }
     }

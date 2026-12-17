@@ -246,8 +246,7 @@ fn cancelled_job_rejects_late_results() {
 #[test]
 #[ignore = "needs installed Slang Python"]
 fn background_cancel_running_adapter() {
-    let python = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-        .join("SiliconWorks/tools/slang/Scripts/python.exe");
+    let python = crate::app_paths::tool("slang/Scripts/python.exe").unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ready");
     let signal = path.clone();

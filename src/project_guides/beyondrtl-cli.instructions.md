@@ -1,7 +1,7 @@
 ---
-applyTo: 'siliconworks/project.json,rtl/**,rdl/**'
+applyTo: 'beyondrtl/project.json,rtl/**,rdl/**'
 ---
-# SiliconWorks CLI for design questions
+# BeyondRTL CLI for design questions
 
 Use the commands relevant to the question. The saved design carries intent. Synchronize files only when requested. The GUI may have unsaved edits. All queries are read-only. Only `analyze --output` creates a new file, and it refuses to replace existing files.
 
@@ -9,7 +9,7 @@ Use the commands relevant to the question. The saved design carries intent. Sync
 Run from the project root. In PowerShell, replace `$sw` with the installed path or set it as below. Use actual top files and names.
 
 ```powershell
-$sw = $env:SILICONWORKS_EXE
+$sw = $env:BEYONDRTL_EXE
 & $sw diff . --rtl rtl/fctrl.sv --top fctrl | Out-String
 & $sw diff . --rtl rtl/fctrl.sv --top fctrl --scope 'fctrl/u_ctrl' --details --limit 20 | Out-String
 & $sw diff . --rdl rdl/fctrl.rdl --details | Out-String
@@ -18,7 +18,7 @@ $sw = $env:SILICONWORKS_EXE
 - RTL comparison uses the GUI import review. Look at warnings, changed scopes and counts before reading individual changes. A scope selects a module definition by name or occurrence path, or a block on its sheet. Reused definitions are counted once. One-sided blocks can stand for multiple port changes. Details include the project object, JSON pointer, incoming observation, previous RTL when available and source metadata where available.
 - A baseline belongs to the same relative input path and top. Without one, a difference alone cannot establish who changed the design. Check reviewed and ambiguous entries. Permanent IDs can identify renamed Logic Blocks and Signal Groups. Ordinary names can appear as separate removals and additions. Empty groups have no RTL wires.
 - Structural differences can reflect import settings or an older representation. A zero count does not prove functional equivalence. Check source expressions and intent separately. For RDL check `known_source` and affected notes. A new source path adds a map.
-- `analyze` and RTL `diff` take a top source file. Both accept `--top NAME`, `--defines FILE` and repeatable `--define NAME[=value]`. Use the project's siliconworks/defines.f when applicable. No implicit SYNTHESIS. Check warnings for unresolved cells or incomplete evidence.
+- `analyze` and RTL `diff` take a top source file. Both accept `--top NAME`, `--defines FILE` and repeatable `--define NAME[=value]`. Use the project's beyondrtl/defines.f when applicable. No implicit SYNTHESIS. Check warnings for unresolved cells or incomplete evidence.
 
 ## Explore without importing into the open project
 
@@ -48,5 +48,7 @@ Search supports `--scope INSTANCE` and types module, logic, port, group, note, h
 ```
 
 Connections follows direct wires and boundaries. Trace uses the saved influence graph. Bit filters use declared indices when available, otherwise zero-based local lanes. Omit --reachable for path evidence. Check uncertain_edges, incomplete_fanin and edge evidence before relying on a result. Black-box paths express possibilities. A missing path can reflect missing information.
+
+For validate and issues, valid describes project structure. Check analysis for per-instance import failures, approximations and active Trace cutoffs. For a From/To query, reachable=null with a nonempty blocked list means the result is inconclusive. Use outcome, blocked and incomplete_fanin together. A known path can coexist with a blocked branch.
 
 Each query returns one JSON object. Exit 1 indicates an error or invalid validation result. Differences alone return 0. Use --limit N and --offset N per list. The pages object reports totals and truncation. New list commands default to 100 rows. Existing commands retain full output unless limited.

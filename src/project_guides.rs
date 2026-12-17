@@ -3,11 +3,11 @@ use std::{
     io::{self, Write},
     path::Path,
 };
-// Only these exact project-relative paths are managed by SiliconWorks.
+// Only these exact project-relative paths are managed by BeyondRTL.
 const FILES: [(&str, &str); 6] = [
     (
-        "instructions/siliconworks-cli.instructions.md",
-        include_str!("project_guides/siliconworks-cli.instructions.md"),
+        "instructions/beyondrtl-cli.instructions.md",
+        include_str!("project_guides/beyondrtl-cli.instructions.md"),
     ),
     (
         "instructions/rdl-golden.instructions.md",
@@ -33,7 +33,20 @@ const FILES: [(&str, &str); 6] = [
 pub fn ensure(root: &Path) -> Result<(), String> {
     let dir = root.join(".github");
     fs::create_dir_all(dir.join("instructions")).map_err(|e| e.to_string())?;
+    let old_cli = dir
+        .join("instructions/siliconworks-cli.instructions.md")
+        .is_file();
+    let old_data = crate::project_files::data_dir(root).ends_with("siliconworks");
     for (name, body) in FILES {
+        let mut name = name.to_owned();
+        let mut body = body.to_owned();
+        if old_cli {
+            name = name.replace("beyondrtl-cli.", "siliconworks-cli.");
+            body = body.replace("beyondrtl-cli.", "siliconworks-cli.");
+        }
+        if old_data {
+            body = body.replace("beyondrtl/", "siliconworks/");
+        }
         let path = dir.join(name);
         refresh(&path, body.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
     }

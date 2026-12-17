@@ -1,4 +1,4 @@
-"""Run with the SiliconWorks Python, for example python -B checks.py."""
+"""Run with the BeyondRTL Python, for example python -B checks.py."""
 from compare import A, DATA, Design, HERE, ROOT, compare, boundaries, json, sv, Counter
 
 def check():

@@ -46,6 +46,28 @@ pub(super) fn function_pressed(ctx: &Context, key: Key) -> bool {
     })
 }
 
+#[derive(Clone, Copy, Hash)]
+pub(super) enum ColorTarget {
+    Wire(End),
+    Border(Id),
+}
+impl ColorTarget {
+    pub(super) fn rgb(self, p: &Project, fallback: Color32) -> [u8; 3] {
+        match self {
+            Self::Wire(end) => p.review.color(end),
+            Self::Border(id) => p.review.borders.get(&id).copied(),
+        }
+        .unwrap_or([fallback.r(), fallback.g(), fallback.b()])
+    }
+    pub(super) fn set(self, p: &mut Project, rgb: [u8; 3]) {
+        match self {
+            Self::Wire(end) => p.review.set_color(end, rgb),
+            Self::Border(id) => {
+                p.review.borders.insert(id, rgb);
+            }
+        }
+    }
+}
 impl Editor {
     pub(super) fn navigation_shortcuts(&mut self, ctx: &Context) {
         if !self.shortcuts_available(ctx) || self.note_pick.is_some() || editing_text(ctx) {
@@ -73,11 +95,11 @@ impl Editor {
         !self.trace_view.open && self.workspace_shortcuts_available(ctx)
     }
     pub(super) fn workspace_shortcuts_available(&self, ctx: &Context) -> bool {
-        !self.search.open
+        self.settings_dialog.is_none()
+            && !self.search.open
             && !self.logic_dialog.open
             && !self.menu_open
             && !self.compare_open
-            && !self.inbox_open
             && self.rtl.is_none()
             && !self.import_review.preview_open()
             && !ctx.memory(|m| m.any_popup_open() || m.top_modal_layer().is_some())
@@ -94,15 +116,12 @@ impl Editor {
                 }
             }
         }
-        let Some(Line::Signal(source)) = self.line else {
-            return;
+        let target = match (self.line, self.selected) {
+            (Some(Line::Signal(source)), _) => ColorTarget::Wire(source),
+            (None, Some(id)) if self.project.instances.contains_key(&id) => ColorTarget::Border(id),
+            _ => return,
         };
-        let popup = ui.make_persistent_id((
-            "diagram_wire_color",
-            self.module_path(),
-            source.instance,
-            source.port,
-        ));
+        let popup = ui.make_persistent_id(("diagram_color", self.module_path(), target));
         if enabled && pressed(ctx, Key::C) {
             let rect = ui.max_rect();
             let pos = ctx
@@ -121,12 +140,9 @@ impl Editor {
                 popup.with("anchor"),
                 Sense::hover(),
             );
-            let mut color = self.project.review.color(source).unwrap_or_else(|| {
-                let [r, g, b, _] = self.theme.palette().wire.to_array();
-                [r, g, b]
-            });
+            let mut color = target.rgb(&self.project, self.theme.palette().wire);
             if wire_palette::popup(ui, popup, &anchor, &mut color) {
-                self.project.review.set_color(source, color);
+                target.set(&mut self.project, color);
                 self.dirty = true;
             }
         }
@@ -214,9 +230,36 @@ mod tests {
     }
 
     #[test]
-    fn color_key_requires_a_signal_and_escape_closes_palette() {
+    fn block_border_shortcut_and_persistence() {
+        let mut p = Project::empty();
+        let ids = [
+            p.place(Kind::Module, [0., 0.]),
+            p.place(Kind::Combi, [250., 0.]),
+            p.place(Kind::Sequential, [500., 0.]),
+            p.place_logic_block([750., 0.]),
+        ];
+        let mut e = Editor::with_project(p);
+        for id in ids {
+            e.selected = Some(id);
+            let ctx = Context::default();
+            assert!(frame(&ctx, &mut e, Key::C, false));
+            assert!(!frame(&ctx, &mut e, Key::Escape, false));
+            ColorTarget::Border(id).set(&mut e.project, [10, 20, 30]);
+        }
+        let mut reopened = Project::decode(&e.project.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.review.borders.len(), 4);
+        assert!(reopened.review.colors.is_empty());
+        let graph = crate::trace::Graph::build(&reopened);
+        assert_eq!(graph.borders[&vec![ids[0]]], [10, 20, 30]);
+        reopened.remove(ids[0]);
+        assert!(!reopened.review.borders.contains_key(&ids[0]));
+        assert!(!frame(&Context::default(), &mut e, Key::C, true));
+    }
+    #[test]
+    fn color_key_requires_selection_and_escape_closes_palette() {
         let ctx = Context::default();
         let mut editor = Editor::with_project(Project::starter_design());
+        editor.selected = None;
         assert!(!frame(&ctx, &mut editor, Key::C, false));
         editor.line = Some(Line::Signal(End {
             instance: 1,

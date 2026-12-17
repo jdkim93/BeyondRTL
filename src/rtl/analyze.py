@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 import pyslang as sv
-from boundaries import missing_stubs
+from boundaries import missing_stubs, DriverConflict
 from staging import progress
 from analog import DEFAULT_SCALE, partition
 
@@ -108,6 +108,75 @@ def lower_supplies(text, warnings):
     return raw.decode()
 
 
+def isolate_top_writers(tree, file, selected, conflicts, settings, warnings, stopped):
+    """Keep other top-level logic intact only for standalone, single-target writers.
+    No guessed input/output widths, part writes, macros or procedural side effects.
+    """
+    from boundaries import identifier, port, stub
+    sm = tree.sourceManager
+    buf = tree.root.sourceRange.start.buffer
+    raw = bytearray(sm.getSourceText(buf).removesuffix("\0").encode())
+    edits, cells = {}, []
+    for d in conflicts:
+        signal = d.signal
+        if signal.hierarchicalPath != selected + "." + signal.name or not signal.type.isIntegral:
+            raise d
+        if any(x.bounds != (0, signal.type.bitWidth - 1) for x in d.drivers):
+            raise d
+        inputs, spans = {}, set()
+        for driver in d.drivers:
+            writer = driver.containingSymbol
+            node = writer.syntax
+            if writer.kind.name == "ContinuousAssign":
+                node = node.parent
+                if node.kind.name != "ContinuousAssign" or len(node.assignments) != 1:
+                    raise d
+            elif writer.kind.name != "ProceduralBlock" or writer.procedureKind.name not in ("Always", "AlwaysFF", "Initial"):
+                raise d
+            if node.parent.kind.name != "ModuleDeclaration" or node.parent.header.name.valueText != selected:
+                raise d
+            span = node.sourceRange
+            if span.start.buffer != buf or span.end.buffer != buf or b"`" in raw[span.start.offset:span.end.offset]:
+                raise d
+            spans.add((span.start.offset, span.end.offset))
+
+            def inspect(n):
+                k = n.kind.name
+                if k == "Assignment":
+                    if n.left.kind.name != "NamedValue" or n.left.symbol != signal:
+                        raise d
+                elif k == "NamedValue" and n.symbol != signal and n.symbol.kind.name != "Parameter":
+                    s = n.symbol
+                    if (s.hierarchicalPath != selected + "." + s.name or
+                            s.kind.name not in ("Net", "Variable") or not s.type.isIntegral):
+                        raise d
+                    inputs[identifier(s.name)] = s.type.bitWidth
+                elif k in ("Call", "HierarchicalValue", "UnaryIncrement", "UnaryDecrement", "EventTrigger", "Force", "Release"):
+                    raise d
+            writer.visit(inspect)
+        ty = identifier("SIW_failed_" + signal.name)
+        inst = identifier("failed_" + signal.name)
+        if not spans or ty.encode() in raw or inst.encode() in raw:
+            raise d
+        ports = [port("input", "D" + str(i), width) for i, width in enumerate(inputs.values())]
+        ports.append(port("output", "Y", signal.type.bitWidth))
+        cells.append(stub(ty, ports))
+        args = ", ".join([*inputs, identifier(signal.name)])
+        for span in spans:
+            if span in edits:
+                raise d
+            edits[span] = b""
+        edits[min(spans)] = f"{ty} {inst}({args});".encode()
+        stopped.add(ty)
+        warnings.add(f"Black box {ty}: {d.code}. Internal Trace disabled")
+    for (a, b), replacement in sorted(edits.items(), reverse=True):
+        raw[a:b] = replacement + b"\n" * raw[a:b].count(b"\n")
+    text = raw.decode() + "\n" + "\n".join(cells)
+    repaired = sv.syntax.SyntaxTree.fromText(text, sm, file.name, str(file) + ".isolated.siw", settings)
+    check(sm, [d for d in repaired.diagnostics if d.isError()])
+    return repaired
+
+
 def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None, stopped=None):
     errors = semantic if semantic is not None else [d for d in tree.diagnostics if d.isError()]
     if not errors:
@@ -123,6 +192,9 @@ def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None,
                     not n.header.ports or n.header.ports.kind.name not in ("AnsiPortList", "NonAnsiPortList") or
                     n.header.name.valueText == selected):
                 continue
+            if isinstance(d, DriverConflict):
+                # The declaration can be a port in the header; locate the writer.
+                pos = d.locations[0]
             start, stop = n.header.sourceRange.end, n.endmodule.location
             if n.header.ports.kind.name == "NonAnsiPortList":
                 prefix = []
@@ -143,11 +215,15 @@ def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None,
                 warnings.add(f"Black box {n.header.name.valueText}: {file}:{sm.getLineNumber(pos)} {d.code}. Internal Trace disabled")
                 break
         else:
+            if isinstance(d, DriverConflict):
+                raise d
             check(sm, errors)
     buffer = tree.root.sourceRange.start.buffer
     raw = bytearray(sm.getSourceText(buffer).removesuffix("\0").encode())
     for pos, (a, b) in sorted(damaged.items(), reverse=True):
         if b > len(raw) or raw[b:b+9] != b"endmodule" or b"`" in raw[a:b]:
+            if isinstance(errors[0], DriverConflict):
+                raise errors[0]
             check(sm, errors)
         for j in range(a,b):
             if raw[j] not in (10,13):
@@ -241,7 +317,52 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
     progress("Slang analysis", 1, 1)
     progress("Checking cell boundaries", 0, 1)
     merges = {}
-    stubs = missing_stubs(comp.getRoot(), warnings, analysis, merges, holes, stopped)
+    # Retry only after all damaged child bodies have been replaced together.
+    # Rebuild the semantic model so removed drivers cannot affect pin inference.
+    pending, disabled, slots = set(), set(), []
+    try:
+        stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
+    except DriverConflict as conflict:
+        def writer_location(loc):
+            path = Path(manager.getFullPath(loc.buffer)).resolve()
+            try:
+                source = path.relative_to(top.parent.resolve()).as_posix()
+            except ValueError:
+                source = path.name
+            return f"{source}:{manager.getLineNumber(loc)}"
+
+        for d in conflict.all:
+            lines = [writer_location(loc) for loc in d.locations]
+            d.code += " at " + ", ".join(sorted(set(lines)))
+        remaining = list(conflict.all)
+        for i, (tree, file) in enumerate(zip(trees, sources)):
+            own = [d for d in remaining if d.location.buffer == tree.root.sourceRange.start.buffer]
+            if own:
+                direct = [d for d in own if d.signal.hierarchicalPath == name + "." + d.signal.name]
+                if direct:
+                    if len(direct) != len(own):
+                        raise conflict
+                    trees[i] = isolate_top_writers(tree, file, name, direct, settings, warnings, stopped)
+                else:
+                    trees[i] = isolate_body_errors(tree, file, name, settings, warnings, own, stopped)
+                remaining = [d for d in remaining if d not in own]
+        if remaining:
+            raise remaining[0]
+        comp = sv.ast.Compilation(settings)
+        for tree in trees:
+            comp.addSyntaxTree(tree)
+        errors = [d for d in comp.getAllDiagnostics() if d.isError()]
+        check(manager, [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"])
+        missing = {str(d.args[0]) for d in errors}
+        analysis = sv.analysis.AnalysisManager()
+        analysis.analyze(comp)
+        merges, pending, disabled, slots = {}, set(), set(), []
+        stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
+    warnings.update(pending)
+    if stopped is not None:
+        stopped.update(disabled)
+    if holes is not None:
+        holes.extend(slots)
     if missing - {s.split("module ")[1].split("(")[0].split()[0] for s in stubs}:
         check(manager, errors)
     texts = []
@@ -309,6 +430,20 @@ def clean_simulation(text, warnings, final=False, temporal=None):
             if calls or any(n.kind.name == "ActionBlock" and str(n).strip() != ";" for n in nodes):
                 raise ValueError("Review assertion with actions before import")
             return remove(node)
+        # read_slang rejects nonblocking initializers. For a straight-line
+        # literal-only block no RHS can observe an earlier write. Keep offsets.
+        if final and all(n.kind.name in {
+                "InitialBlock", "SequentialBlockStatement", "ExpressionStatement",
+                "NonblockingAssignmentExpression", "IdentifierName", "IntegerLiteralExpression",
+                "IntegerVectorExpression", "UnbasedUnsizedLiteralExpression"} for n in nodes):
+            assigns = [n for n in nodes if n.kind.name == "NonblockingAssignmentExpression"]
+            if assigns and all(n.left.kind.name == "IdentifierName" and n.right.kind.name in
+                               ("IntegerLiteralExpression", "IntegerVectorExpression",
+                                "UnbasedUnsizedLiteralExpression") for n in assigns):
+                for n in assigns:
+                    offset = n.operatorToken.location.offset
+                    edits.append((offset, offset + 1))
+                warnings.add("Constant initial assignments normalized for connectivity")
         if final and any("Delay" in n.kind.name for n in nodes):
             raise ValueError("Review delayed initial block before import")
         allowed = {"$display", "$monitor", "$shm_open", "$shm_probe", "$dumpfile", "$dumpvars"}
@@ -328,10 +463,57 @@ def clean_simulation(text, warnings, final=False, temporal=None):
     return raw.decode("utf8")
 
 
+def isolate_synthesis_error(texts, selected, report, locations, stopped, warnings):
+    """Map read_slang errors from emitted units back to unique expanded ANSI children."""
+    import re
+    damaged = {}
+    for message in report.splitlines():
+        match = re.search(r"unit([0-9]+)\.sv:([0-9]+)(?::[0-9]+)?:\s*error:\s*(.*)", message, re.I)
+        if not match:
+            continue
+        unit, line, reason = match.groups()
+        name = f"unit{unit}.sv"
+        tree = sv.syntax.SyntaxTree.fromFile(name)
+        sm = tree.sourceManager
+        nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
+        owners = [n for n in nodes if n.kind.name == "ModuleDeclaration" and
+                  sm.getLineNumber(n.header.sourceRange.end) < int(line) < sm.getLineNumber(n.endmodule.location)]
+        if len(owners) != 1:
+            raise ValueError("Cannot locate a unique failing body")
+        ty = owners[0].header.name.valueText
+        if ty == selected or ty.startswith("SIW_"):
+            raise ValueError("Error is outside an isolatable child")
+        where = locations.get(f"{name}:{line}", f"{name}:{line}")
+        damaged.setdefault(ty, set()).add(f"{where} {reason}")
+    if not damaged:
+        raise ValueError("No verified child source location")
+    done = set()
+    for i, text in enumerate(texts):
+        tree = sv.syntax.SyntaxTree.fromText(text)
+        raw = bytearray(text.encode())
+        nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
+        for n in reversed(list(nodes)):
+            if n.kind.name != "ModuleDeclaration" or n.header.name.valueText not in damaged:
+                continue
+            ty = n.header.name.valueText
+            if ty in done or not n.header.ports or n.header.ports.kind.name != "AnsiPortList":
+                raise ValueError(f"Cannot verify boundary {ty}")
+            a, b = n.header.sourceRange.end.offset, n.endmodule.location.offset
+            raw[a:b] = bytes(c if c in (10,13) else 32 for c in raw[a:b])
+            pos = n.sourceRange.start.offset
+            raw[pos:pos] = b"(* blackbox *) "
+            stopped.add(ty)
+            done.add(ty)
+            warnings.add(f"Black box {ty}: {'; '.join(sorted(damaged[ty]))}. Internal Trace disabled")
+        texts[i] = raw.decode()
+    if done != damaged.keys():
+        raise ValueError("Generated module has no corresponding source boundary")
+
+
 def main():
     request = json.loads(Path("request.json").read_text(encoding="utf8"))
     from staging import stage
-    top, files, includes, originals = stage(request)
+    top, files, includes, _ = stage(request)
     locations = {}
     port_types = {}
     holes = []
@@ -343,9 +525,16 @@ def main():
     from regions import prepare
     import wiring
     warnings = set(warnings)
-    if originals:
-        warnings = {message.replace(str(top.parent), str(originals[top].parent)) for message in warnings}
+    # Findings survive in project.json. Retain the source relative to the
+    # RTL root, not the workstation username or transient staging directory.
+    import os
+    prefix = os.path.join(str(top.parent), "")
+    warnings = {message.replace(prefix, "") for message in warnings}
 
+    retry = Path("isolate-error.txt")
+    if retry.is_file():
+        isolate_synthesis_error(texts, sys.argv[1], retry.read_text(encoding="utf8"),
+                                locations, stopped, warnings)
     tags = collect(texts, warnings)
     texts, regions = prepare(texts, sys.argv[1] if len(sys.argv)>1 else None, tags, warnings)
     progress("Resolving port connections",0,1)

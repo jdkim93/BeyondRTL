@@ -27,12 +27,10 @@ struct Analysis {
 pub(super) struct Slang(PathBuf);
 impl Slang {
     pub fn installed() -> Option<Self> {
-        if let Some(exe) = std::env::var_os("SILICONWORKS_SLANG_PYTHON") {
+        if let Some(exe) = crate::app_paths::tool_override("SLANG_PYTHON") {
             return Some(Self(exe.into()));
         }
-        let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
-            .join("SiliconWorks/tools/slang/Scripts/python.exe");
-        path.is_file().then_some(Self(path))
+        crate::app_paths::tool("slang/Scripts/python.exe").map(Self)
     }
     pub fn open(
         &self,
@@ -87,6 +85,14 @@ impl Slang {
         serde_json::from_slice(&out.stdout).map_err(|e| format!("Invalid Slang response: {e}"))
     }
     pub fn compile(&self, work: &tempfile::TempDir, name: &str) -> Result<Netlist, String> {
+        self.compile_attempt(work, name, false)
+    }
+    fn compile_attempt(
+        &self,
+        work: &tempfile::TempDir,
+        name: &str,
+        retried: bool,
+    ) -> Result<Netlist, String> {
         let report = self.run(work, Some(name))?;
         for message in &report.warnings {
             super::progress::warn("SLANG", message);
@@ -119,6 +125,21 @@ impl Slang {
                         .into(),
                 );
                 flat
+            }
+            Err(e)
+                if !retried
+                    && e.starts_with("RTL elaboration failed:")
+                    && e.contains("unit")
+                    && e.contains(".sv:") =>
+            {
+                // Only the staged copy is rewritten. The adapter must prove an
+                // unambiguous error inside a child body before retrying.
+                fs::write(work.path().join("isolate-error.txt"), &e)
+                    .map_err(|err| err.to_string())?;
+                super::progress::stage("Checking failed child boundaries")?;
+                return self
+                    .compile_attempt(work, name, true)
+                    .map_err(|reason| format!("{e}\nIsolation failed: {reason}"));
             }
             other => other?,
         };

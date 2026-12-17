@@ -230,3 +230,35 @@ fn changed_register_reports_affected_note_without_mutation() {
     assert_eq!(result["pages"]["affected_notes"]["total"], 1);
     assert!(p == before);
 }
+
+#[test]
+fn blocked_is_not_a_negative_trace_result() {
+    let mut p = Project::empty();
+    p.name = "top".into();
+    let id = p.place(Kind::Module, [10., 10.]);
+    p.instances.get_mut(&id).unwrap().name = "broken".into();
+    p.add_port(id, false);
+    p.add_port(id, true);
+    let d = p.definitions.get_mut(&p.instances[&id].definition).unwrap();
+    d.rtl_type = Some("bad".into());
+    d.trace_blocked = true;
+    d.ports[0].name = "a".into();
+    d.ports[1].name = "y".into();
+    p.import_diagnostics.push("Black box bad: test.sv:4".into());
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("project.json");
+    std::fs::write(&file, p.snapshot_bytes().unwrap()).unwrap();
+    for cmd in ["issues", "validate"] {
+        let r = call(cmd, &file, &[]).unwrap();
+        assert_eq!(r["valid"], true);
+        assert_eq!(r["analysis"][0]["trace"], "Blocked");
+    }
+    let r = call(
+        "trace",
+        &file,
+        &["top/broken.a", "top/broken.y", "--reachable"],
+    )
+    .unwrap();
+    assert!(r["reachable"].is_null());
+    assert_eq!(r["blocked"][0], "top/broken");
+}

@@ -6,17 +6,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const TEMPLATE: &str = "// SiliconWorks RTL import. One option per line. Paths are relative to this file.\n// +define+SYNTHESIS\n// +define+CHIP_REV=2\n// +incdir+../rtl/include\n";
+pub const TEMPLATE: &str = "// BeyondRTL RTL import. One option per line. Paths are relative to this file.\n// +define+SYNTHESIS\n// +define+CHIP_REV=2\n// +incdir+../rtl/include\n";
 
 pub fn default_file(top: &Path, project: Option<&Path>) -> Option<PathBuf> {
     let root = project.or_else(|| {
-        top.ancestors().skip(1).find(|p| {
-            p.join("siliconworks/project.json").is_file()
-                || p.join("siliconworks/defines.f").is_file()
+        top.ancestors().skip(1).find(|root| {
+            ["beyondrtl", "siliconworks"].iter().any(|dir| {
+                let dir = root.join(dir);
+                dir.join("project.json").is_file() || dir.join("defines.f").is_file()
+            })
         })
     })?;
-    let file = root.join("siliconworks/defines.f");
-    file.exists().then_some(file)
+    let dir = crate::project_files::data_dir(root);
+    let file = dir.join("defines.f");
+    if file.is_file() {
+        return Some(file);
+    }
+    if dir.join("project.json").is_file() && dir != root {
+        return None;
+    }
+    ["beyondrtl", "siliconworks"]
+        .iter()
+        .map(|d| root.join(d).join("defines.f"))
+        .find(|p| p.is_file())
 }
 
 #[derive(Debug, Default)]

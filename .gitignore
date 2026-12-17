@@ -5,6 +5,11 @@
 # Keep the complete UART16550 review example in Git
 /examples/*/rtl/
 !/examples/uart16550/rtl/
+!/examples/uart16550-rtl-changes/rtl/
+/examples/*/siliconworks/*.log
+/examples/*/beyondrtl/*.log
+/examples/*/siliconworks/.github/
+/examples/*/beyondrtl/.github/
 
 # Local editor and agent state
 /.vscode/

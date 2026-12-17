@@ -11,22 +11,33 @@ pub(super) struct State {
     pub source: String,
     pub imported: Option<Box<Project>>,
     preview: Option<Preview>,
-    show_reviewed: bool,
+    list: rtl_compare::List,
+    attached: bool,
 }
 impl State {
-    pub(super) fn preview_open(&self) -> bool { self.preview.is_some() }
+    pub(super) fn preview_open(&self) -> bool {
+        self.preview.is_some()
+    }
 }
 struct Preview {
+    changes: rdl_compare::Changes,
     plan: Plan,
     base: Project,
-    original: bool,
 }
 
 fn item_text(i: &rdl::Item) -> String {
     let mut parts = vec![i.detail()];
-    for (key, value) in [("name", &i.name), ("title", &i.doc_desc_title), ("remark", &i.doc_remark),
-        ("internal", &i.doc_internal_only), ("reset", &i.reset), ("description", &i.description)] {
-        if let Some(value) = value { parts.push(format!("{key} {value}")); }
+    for (key, value) in [
+        ("name", &i.name),
+        ("title", &i.doc_desc_title),
+        ("remark", &i.doc_remark),
+        ("internal", &i.doc_internal_only),
+        ("reset", &i.reset),
+        ("description", &i.description),
+    ] {
+        if let Some(value) = value {
+            parts.push(format!("{key} {value}"));
+        }
     }
     parts.join(" · ")
 }
@@ -34,7 +45,7 @@ pub(super) fn rdl_plan(
     p: &Project,
     file: PathBuf,
     rows: Vec<rdl::Item>,
-) -> Result<Option<Plan>, String> {
+) -> Result<Option<(Plan, rdl_compare::Changes)>, String> {
     let old = p.rdl.sources.iter().find(|s| s.file == file);
     let mut next = p.clone();
     next.rdl.update(file.clone(), rows)?;
@@ -48,12 +59,14 @@ pub(super) fn rdl_plan(
         .chain(new.items.keys())
         .collect::<BTreeSet<_>>();
     let mut impacts = vec![];
+    let mut changes = rdl_compare::Changes::new(file.clone());
     for id in keys {
         let a = old.and_then(|s| s.items.get(id));
         let b = new.items.get(id);
         if a == b {
             continue;
         }
+        changes.push(*id, a, b);
         let item = a.or(b).unwrap();
         impacts.push(format!(
             "{}  ·  {} → {}",
@@ -63,12 +76,15 @@ pub(super) fn rdl_plan(
         ));
     }
     let notes = crate::followup::mark_changes(p, &mut next);
-    Ok(Some(Plan {
-        subject: file.display().to_string(),
-        project: next,
-        impacts,
-        notes,
-    }))
+    Ok(Some((
+        Plan {
+            subject: file.display().to_string(),
+            project: next,
+            impacts,
+            notes,
+        },
+        changes,
+    )))
 }
 
 impl Editor {
@@ -82,31 +98,120 @@ impl Editor {
         self.import_review.pending_source =
             Some(dir.map_or_else(|| path.to_owned(), |d| rdl::source_path(d, path)));
     }
-    pub(super) fn refresh_comparison(&mut self) {
-        if let Some(source) = &self.review_source {
-            self.changes = rtl_changes::compare(
-                &source.project,
-                self.import_review
-                    .imported
-                    .as_deref()
-                    .unwrap_or(&self.project),
-                &self.import_review.source,
-            );
-            self.log
-                .info("MERGE", format!("{} changes", self.changes.len()));
-            for change in &self.changes {
-                self.log.info(
-                    "MERGE",
-                    format!(
-                        "{} · {}",
-                        change.status(),
-                        change.label().replace('\0', "ID ")
-                    ),
-                );
+    pub(super) fn comparison_target(&self) -> &Self {
+        if self.import_review.attached {
+            self
+        } else {
+            self.review_source.as_deref().unwrap_or(self)
+        }
+    }
+    pub(super) fn reviewing_source(&self) -> bool {
+        !self.import_review.attached && self.review_source.is_some()
+    }
+    fn change_target(&mut self) -> &mut Self {
+        if self.reviewing_source() {
+            self.review_source.as_deref_mut().unwrap()
+        } else {
+            self
+        }
+    }
+    pub(super) fn receive_rtl(
+        &mut self,
+        mut project: Project,
+        path: PathBuf,
+        top: String,
+        warnings: Vec<String>,
+    ) {
+        self.rtl = None;
+        self.return_to_root();
+        if self.directory.is_none()
+            && self
+                .review_source
+                .as_ref()
+                .is_some_and(|s| s.directory.is_some())
+        {
+            if !self.leave_rtl_review() {
+                return;
             }
+        }
+        let source = serde_json::to_string(&(path, top)).unwrap();
+        if self.directory.is_some() {
+            // Retain import-only warnings in the comparison, separate from project diagnostics.
+            if !warnings.is_empty() && project.import_diagnostics != warnings {
+                let known = project
+                    .import_diagnostics
+                    .iter()
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
+                project
+                    .import_diagnostics
+                    .extend(warnings.into_iter().filter(|s| !known.contains(s)));
+            }
+            self.import_review = State {
+                source,
+                attached: true,
+                imported: Some(Box::new(project)),
+                ..Default::default()
+            };
+            self.message.clear();
+            self.open_comparison();
+        } else if self.begin_review(project) {
+            self.import_review.source = source;
+            self.import_messages = warnings;
+        }
+    }
+    pub(super) fn leave_rtl_review(&mut self) -> bool {
+        self.return_to_root();
+        if self.review_source.is_none() || !self.discard() {
+            return false;
+        }
+        *self = *self.review_source.take().unwrap();
+        true
+    }
+    pub(super) fn open_comparison(&mut self) {
+        self.return_to_root();
+        if self
+            .review_source
+            .as_ref()
+            .is_some_and(|s| s.directory.is_some() && s.import_review.imported.is_some())
+            && self.directory.is_none()
+            && !self.leave_rtl_review()
+        {
+            return;
+        }
+        if self.import_review.imported.is_none() {
+            return;
+        }
+        self.compare_open = true;
+        self.import_review.list = Default::default();
+        self.refresh_comparison();
+    }
+    pub(super) fn refresh_comparison(&mut self) {
+        let Some(incoming) = self.import_review.imported.as_deref() else {
+            return;
+        };
+        let source = self.comparison_target();
+        self.changes = rtl_changes::compare(&source.project, incoming, &self.import_review.source);
+        self.import_review.list.focus = None;
+        self.log
+            .info("MERGE", format!("{} changes", self.changes.len()));
+        for change in &self.changes {
+            self.log.info(
+                "MERGE",
+                format!(
+                    "{} · {}",
+                    change.status(),
+                    change.label().replace('\0', "ID ")
+                ),
+            );
         }
     }
     fn commit_import(&mut self, p: Project) {
+        self.trace_view.stale = true;
+        self.problems.refresh = true;
+        self.note_view = None;
+        self.first = None;
+        self.navigation = Some(Navigate::Fit);
         self.project = p;
         self.history.dragging = false;
         self.history.record(&self.project, false);
@@ -118,211 +223,181 @@ impl Editor {
         self.line = None;
         self.focus_port = None;
     }
-    pub(super) fn stage_plan(&mut self, plan: Plan, original: bool) {
-        let base = if original {
-            self.review_source.as_ref().unwrap().project.clone()
-        } else {
-            self.project.clone()
-        };
+    pub(super) fn stage_rdl(&mut self, (plan, changes): (Plan, rdl_compare::Changes)) {
         self.import_review.preview = Some(Preview {
+            changes,
             plan,
-            base,
-            original,
+            base: self.project.clone(),
         });
     }
+
+    fn commit_plan(&mut self, plan: Plan) {
+        self.log.info(
+            "MERGE",
+            format!(
+                "Applied {} · {} impacted notes",
+                plan.subject,
+                plan.notes.len()
+            ),
+        );
+        for impact in &plan.impacts {
+            self.log.info("MERGE", impact);
+        }
+        self.commit_import(plan.project);
+    }
+
     pub(super) fn review_comparison(&mut self, ctx: &Context) {
         if !self.compare_open || self.import_review.preview.is_some() {
             return;
         }
-        let Some(source) = &self.review_source else {
+        let Some(incoming) = self.import_review.imported.as_deref() else {
             return;
         };
-        let mut open = true;
-        let mut decision = None;
-        Window::new("Compare with original project").open(&mut open).default_width(760.).show(ctx,|ui|{
-            ui.label(format!("{}   /   {}",source.project.name,self.project.name));
-            if let Ok((path,module))=serde_json::from_str::<(PathBuf,String)>(&self.import_review.source){ui.weak(format!("{} · {module}",path.display()));}
-            ui.horizontal_wrapped(|ui|{
-                ui.checkbox(&mut self.import_review.show_reviewed,"Include reviewed");
-                if ui.button("Select visible").clicked(){for c in &mut self.changes{c.selected=!c.ambiguous && (self.import_review.show_reviewed || !c.reviewed);}}
-                if ui.button("Clear").clicked(){for c in &mut self.changes{c.selected=false}}
-            });
-            let show=self.import_review.show_reviewed;
-            let visible=self.changes.iter_mut().filter(|c|show||!c.reviewed).collect::<Vec<_>>();
-            if visible.is_empty(){ui.label("No pending differences");}
-            let mut visible=visible;
-            ScrollArea::vertical().max_height(360.).show_rows(ui,44.,visible.len(),|ui,range|{
-                for c in &mut visible[range]{ui.vertical(|ui|{
-                    let label=format!("{}  ·  {}",c.status(),c.label());ui.add_enabled(!c.ambiguous,Checkbox::new(&mut c.selected,label));
-                    ui.label(c.values());
-                });}
-            });
-            ui.separator();
-            let n=self.changes.iter().filter(|c|c.selected && (show||!c.reviewed)).count();
-            ui.horizontal_wrapped(|ui|{
-                if ui.add_enabled(n>0,Button::new(format!("Preview RTL changes ({n})"))).clicked(){decision=Some((false,false))}
-                if ui.add_enabled(n>0,Button::new("Keep project")).clicked(){decision=Some((true,false))}
-                if ui.button("Record matching items").on_hover_text("Save a common baseline for equal items. Unreviewed differences stay pending.").clicked(){decision=Some((false,true))}
-                if ui.button("Decide later").clicked(){self.compare_open=false;}
-            });
-            ui.label(&self.message);
-        });
-        self.compare_open &= open;
-        if let Some((keep, common_only)) = decision {
-            let selected = self
-                .changes
-                .iter()
-                .filter(|c| {
-                    !common_only && c.selected && (self.import_review.show_reviewed || !c.reviewed)
-                })
-                .collect::<Vec<_>>();
-            match rtl_changes::prepare(
-                &source.project,
-                self.import_review
-                    .imported
-                    .as_deref()
-                    .unwrap_or(&self.project),
-                &self.import_review.source,
-                &selected,
-                keep,
-            ) {
-                Ok(plan) if keep || common_only => {
-                    self.review_source
-                        .as_mut()
-                        .unwrap()
-                        .commit_import(plan.project);
-                    self.refresh_comparison();
-                    self.message = "Review decision recorded in the original project".into();
+        let source = self.comparison_target();
+        let title = source.project.name.clone();
+        let saved = source.directory.is_some();
+        let dirty = source.has_changes();
+        let command = self.import_review.list.show(
+            ctx,
+            &title,
+            incoming,
+            &self.import_review.source,
+            &mut self.changes,
+            &self.message,
+            dirty,
+            saved,
+            self.review_source.is_none(),
+        );
+        match command {
+            rtl_compare::Command::Close => self.compare_open = false,
+            rtl_compare::Command::Save => self.save(),
+            rtl_compare::Command::View => {
+                self.compare_open = false;
+                let key = self.import_review.source.clone();
+                let p = incoming.clone();
+                if self.begin_review(p) {
+                    self.import_review.source = key;
                 }
-                Ok(plan) => self.stage_plan(plan, true),
-                Err(e) => {
-                    self.log.error("MERGE", &e);
-                    self.message = e
+            }
+            rtl_compare::Command::Choose(keep, matching) => self.prepare_selection(keep, matching),
+            rtl_compare::Command::None => {}
+        }
+    }
+    fn prepare_selection(&mut self, keep: bool, matching: bool) {
+        let Some(incoming) = self.import_review.imported.as_deref() else {
+            return;
+        };
+        let source = self.comparison_target();
+        let selected = self
+            .changes
+            .iter()
+            .filter(|c| !matching && c.selected && !c.ambiguous)
+            .collect::<Vec<_>>();
+        if !matching && selected.is_empty() {
+            return;
+        }
+        match rtl_changes::prepare(
+            &source.project,
+            incoming,
+            &self.import_review.source,
+            &selected,
+            keep || matching,
+        ) {
+            Ok(plan) if keep || matching => {
+                self.change_target().commit_import(plan.project);
+                self.refresh_comparison();
+                self.message = if matching {
+                    "Matching values recorded · Save to keep this comparison baseline"
+                } else {
+                    "Project values kept · Save to remember this decision"
                 }
+                .into();
+            }
+            Ok(plan) => {
+                let count = selected.len();
+                let notes = plan.notes.len();
+                self.change_target().commit_plan(plan);
+                self.refresh_comparison();
+                self.message = format!(
+                    "Applied {count} · Affected notes {notes} · Ctrl+Z to undo · Ctrl+S to save"
+                );
+            }
+            Err(e) => {
+                self.log.error("MERGE", &e);
+                self.message = e;
             }
         }
     }
     pub(super) fn import_preview(&mut self, ctx: &Context) {
-        let Some(preview) = &self.import_review.preview else {
+        let Some(preview) = &mut self.import_review.preview else {
             return;
         };
-        let mut apply = false;
-        let mut cancel = false;
         let response = Modal::new("import_impact_preview".into()).show(ctx, |ui| {
-            ui.set_max_width(760.);
-            ui.heading(if preview.original {
-                "Apply RTL changes"
-            } else {
-                "Update register map"
-            });
-            ui.label(&preview.plan.subject);
-            ui.label(format!("{} affected notes", preview.plan.notes.len()));
-            ScrollArea::vertical()
-                .id_salt("import_impacts")
-                .max_height(380.)
-                .show(ui, |ui| {
-                    for name in &preview.plan.notes {
-                        ui.strong(name);
-                    }
-                    for change in &preview.plan.impacts {
-                        ui.label(change);
-                    }
-                });
-            ui.horizontal(|ui| {
-                apply = ui.button("Apply").clicked();
-                cancel = ui.button("Cancel").clicked();
-            });
+            preview.changes.show(ui, &preview.base, &preview.plan)
         });
+        let (apply, cancel) = response.inner;
         if apply {
-            let preview = self.import_review.preview.take().unwrap();
-            let dest = if preview.original {
-                self.review_source.as_deref_mut().unwrap()
-            } else {
-                &mut *self
-            };
-            if dest.project == preview.base {
-                dest.log.info(
-                    "MERGE",
-                    format!(
-                        "Applied {} · {} impacted notes",
-                        preview.plan.subject,
-                        preview.plan.notes.len()
-                    ),
-                );
-                for impact in &preview.plan.impacts {
-                    dest.log.info("MERGE", impact);
-                }
-                dest.commit_import(preview.plan.project);
-                self.message = if preview.original {
-                    "Changes applied · Return to original project to view follow-ups and save"
-                } else {
-                    "Register map updated · Save to keep changes"
-                }
-                .into();
-            } else {
-                self.message =
-                    "Project changed since preview. Compare again before applying.".into();
-            }
-            if preview.original {
-                self.refresh_comparison();
-            }
+            self.apply_preview();
         } else if cancel || response.should_close() {
             self.log.info("MERGE", "Cancelled");
             self.import_review.preview = None;
         }
     }
-    pub(super) fn inbox_window(&mut self, ctx: &Context) {
-        if !self.inbox_open {
+    fn apply_preview(&mut self) {
+        let Some(preview) = self.import_review.preview.take() else {
             return;
+        };
+        if self.project == preview.base {
+            self.commit_plan(preview.plan);
+            self.message = "Register map updated · Save to keep changes".into();
+        } else {
+            self.message = "Project changed since preview. Compare again before applying.".into();
         }
-        let mut open = true;
+    }
+    pub(super) fn inbox_content(&mut self, ui: &mut Ui) {
         let mut jump = None;
-        Window::new("Follow-ups")
-            .open(&mut open)
-            .default_width(520.)
-            .show(ctx, |ui| {
-                let links = self.note_links(None);
-                if links.is_empty() {
-                    ui.label("No notes need attention");
+        let links = self.note_links(None);
+        if links.is_empty() {
+            ui.label("No notes need attention");
+        }
+        ScrollArea::vertical().max_height(420.).show(ui, |ui| {
+            for link in links {
+                let missing = link.reasons.iter().any(|i| i.current.is_none());
+                ui.strong(if missing {
+                    "Reconnect reference"
+                } else {
+                    "Check note"
+                });
+                ui.label(&link.path);
+                ui.label(if link.title.is_empty() {
+                    format!("Note {}", link.index + 1)
+                } else {
+                    link.title.clone()
+                });
+                ui.label(&link.body);
+                for i in &link.reasons {
+                    ui.label(format!(
+                        "{}: {} → {}",
+                        i.label,
+                        i.previous,
+                        i.current.as_deref().unwrap_or("removed")
+                    ));
                 }
-                ScrollArea::vertical().max_height(420.).show(ui, |ui| {
-                    for link in links {
-                        let missing = link.reasons.iter().any(|i| i.current.is_none());
-                        ui.strong(if missing {
-                            "Reconnect reference"
-                        } else {
-                            "Check note"
-                        });
-                        ui.label(&link.path);
-                        ui.label(if link.title.is_empty() {
-                            format!("Note {}", link.index + 1)
-                        } else {
-                            link.title.clone()
-                        });
-                        ui.label(&link.body);
-                        for i in &link.reasons {
-                            ui.label(format!(
-                                "{}: {} → {}",
-                                i.label,
-                                i.previous,
-                                i.current.as_deref().unwrap_or("removed")
-                            ));
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button("Open note").clicked() {
-                                jump = Some((link.clone(), false));
-                            }
-                            if !missing && ui.button("Mark reviewed").clicked() {
-                                jump = Some((link.clone(), true));
-                            }
-                        });
-                        ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Open note").clicked() {
+                        jump = Some((link.clone(), false));
+                    }
+                    if !missing && ui.button("Mark reviewed").clicked() {
+                        jump = Some((link.clone(), true));
                     }
                 });
-            });
-        self.inbox_open = open;
+                ui.separator();
+            }
+        });
         if let Some((link, done)) = jump {
-            self.inbox_open = done;
+            if !done {
+                self.problems.open = None;
+            }
             if done {
                 let mut here = self.module_path();
                 while !link.module.starts_with(&here) {
@@ -385,13 +460,14 @@ mod tests {
         let mut changed = vec![rows[0].clone()];
         changed[0].msb = Some(6);
         changed[0].lsb = Some(6);
-        let plan = rdl_plan(&p, file.clone(), changed.clone())
+        let (plan, changes) = rdl_plan(&p, file.clone(), changed.clone())
             .unwrap()
             .unwrap();
         assert_eq!(plan.notes.len(), 1);
         assert_eq!(plan.impacts.len(), 2);
         assert!(editor.project == p);
-        editor.commit_import(plan.project);
+        editor.stage_rdl((plan, changes));
+        editor.apply_preview();
         let issues = &editor.project.notes[&owner].checks[0].followups;
         assert_eq!(issues.len(), 2);
         assert!(issues.iter().any(|i| i.current.is_none()));
@@ -422,7 +498,7 @@ mod tests {
             .find(|i| i.path == "uart16550.lcr.dlab")
             .unwrap()
             .access = Some("r".into());
-        let plan = rdl_plan(&p, map.file.clone(), rows).unwrap().unwrap();
+        let (plan, _) = rdl_plan(&p, map.file.clone(), rows).unwrap().unwrap();
         assert!(plan.notes.iter().any(|l| l.contains("분주기 프로그래밍")));
         assert!(plan.notes.iter().all(|l| l.contains("regs")));
         let mut review = p.clone();
@@ -457,5 +533,95 @@ mod tests {
         assert!(e.review_source.as_ref().unwrap().project == p);
         e.history_step(true);
         assert!(e.changes[0].reviewed);
+    }
+
+    #[test]
+    #[ignore = "requires RTL engines"]
+    fn rtl_file_in_existing_empty_project_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::project_files::create(dir.path(), &Project::empty()).unwrap();
+        let file = dir.path().join("rtl/top.sv");
+        std::fs::write(&file, "module top(input a,output y);assign y=~a;endmodule").unwrap();
+        let mut e = Editor::with_project(Project::empty());
+        for pass in 0..2 {
+            e.open_disk(dir.path().to_owned()).unwrap();
+            let (p, warnings) = crate::rtl::TopImport::open(&file)
+                .unwrap()
+                .design("top")
+                .unwrap();
+            e.receive_rtl(p, "rtl/top.sv".into(), "top".into(), warnings);
+            assert!(e.compare_open);
+            if pass == 0 {
+                assert!(!e.changes.is_empty());
+                for c in &mut e.changes {
+                    c.selected = true;
+                }
+                e.prepare_selection(false, false);
+                assert!(!e.import_review.preview_open(), "{}", e.message);
+                assert!(!e.project.connections.is_empty());
+                e.save();
+                assert!(!e.has_changes(), "{}", e.message);
+            }
+            assert!(
+                e.changes.is_empty(),
+                "{:?}",
+                e.changes.iter().map(|c| c.label()).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn attached_rtl_review_saves_only_applied_changes_and_remembers_kept_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = Project::empty();
+        let id = p.place(Kind::Module, [0.; 2]);
+        p.add_port(id, false);
+        let def = p.instances[&id].definition;
+        p.definitions.get_mut(&def).unwrap().ports[0].width = 1;
+        crate::project_files::create(dir.path(), &p).unwrap();
+        let mut e = Editor::with_project(Project::empty());
+        e.open_disk(dir.path().to_owned()).unwrap();
+        let mut rtl = p.clone();
+        rtl.definitions.get_mut(&def).unwrap().ports[0].width = 8;
+        let import =
+            |e: &mut Editor| e.receive_rtl(rtl.clone(), "rtl/top.sv".into(), "top".into(), vec![]);
+        import(&mut e);
+        assert!(e.compare_open && e.review_source.is_none());
+        assert_eq!(e.changes.len(), 1);
+        let ctx = Context::default();
+        let render = |e: &mut Editor| {
+            for _ in 0..3 {
+                let _ = ctx.run(
+                    eframe::egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 720.))),
+                        ..Default::default()
+                    },
+                    |ctx| e.review_comparison(ctx),
+                );
+            }
+        };
+        render(&mut e);
+        e.changes[0].selected = true;
+        e.save();
+        let saved = || crate::project_files::load(dir.path()).unwrap();
+        assert!(saved() == p);
+        e.prepare_selection(true, false);
+        assert!(e.changes[0].reviewed);
+        e.save();
+        e.open_disk(dir.path().to_owned()).unwrap();
+        import(&mut e);
+        assert!(e.changes[0].reviewed);
+        e.changes[0].selected = true;
+        e.prepare_selection(false, false);
+        assert!(!e.import_review.preview_open(), "{}", e.message);
+        assert!(e.changes.is_empty());
+        render(&mut e);
+        e.history_step(false);
+        assert_eq!(e.changes.len(), 1);
+        e.history_step(true);
+        assert!(e.changes.is_empty());
+        assert_eq!(saved().definitions[&def].ports[0].width, 1);
+        e.save();
+        assert_eq!(saved().definitions[&def].ports[0].width, 8);
     }
 }

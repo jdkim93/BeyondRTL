@@ -85,6 +85,16 @@ pub struct Port {
     pub width: u16,
 }
 impl Port {
+    pub(crate) fn diagram_label_width(&self) -> f32 {
+        let suffix = if let Some(t) = self.real_type {
+            t.label().len() + 3
+        } else if self.width > 1 && !self.name.ends_with(']') {
+            (self.width - 1).ilog10() as usize + 6
+        } else {
+            0
+        };
+        14. + 7.5 * (self.name.chars().count() + suffix) as f32
+    }
     pub fn shared_io(&self) -> bool {
         self.rtl_span
             .as_ref()
@@ -171,14 +181,7 @@ impl Definition {
         let mut width = Self::MIN_WIDTH;
         for port in &self.ports {
             let side = usize::from(port.output);
-            let suffix = if let Some(t) = port.real_type {
-                t.label().len() + 3
-            } else if port.width > 1 && !port.name.ends_with(']') {
-                (port.width - 1).ilog10() as usize + 6
-            } else {
-                0
-            };
-            let label = 14. + 7.5 * (port.name.chars().count() + suffix) as f32;
+            let label = port.diagram_label_width();
             let shared_row = rows[side] < counts[1 - side];
             width = width.max(if shared_row { label * 2. } else { label + 14. });
             rows[side] += 1;
@@ -237,6 +240,8 @@ pub struct SignalGroup {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub import_diagnostics: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audit: Option<Vec<crate::audit::Influence>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -272,6 +277,7 @@ pub struct Project {
 impl Project {
     pub fn empty() -> Self {
         Self {
+            import_diagnostics: vec![],
             audit: None,
             hsr: Default::default(),
             rtl_review: Default::default(),
@@ -561,6 +567,7 @@ impl Project {
             }
         }
         self.review.hidden_blocks.remove(&id);
+        self.review.borders.remove(&id);
         self.review.hidden_signals.retain(|e| e.instance != id);
         self.review.colors.retain(|(e, _)| e.instance != id);
         self.groups.retain(|_, g| !g.blocks.contains(&id));

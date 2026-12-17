@@ -1,5 +1,26 @@
 use eframe::egui::*;
 
+pub fn app_icon() -> IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/beyondrtl.png"))
+        .expect("invalid bundled BeyondRTL icon")
+}
+
+/// Keep one texture per UI context across project switches.
+pub fn app_mark(ui: &mut Ui, size: f32) {
+    let key = Id::new("beyondrtl_app_icon");
+    let texture = ui.ctx().data(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
+        let icon = app_icon();
+        let image = ColorImage::from_rgba_unmultiplied(
+            [icon.width as usize, icon.height as usize],
+            &icon.rgba,
+        );
+        let texture = ui.ctx().load_texture("BeyondRTL", image, TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(key, texture.clone()));
+        texture
+    });
+    ui.image((texture.id(), Vec2::splat(size)));
+}
+
 #[derive(Clone, Copy)]
 pub enum Icon {
     Cursor,

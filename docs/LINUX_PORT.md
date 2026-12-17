@@ -1,4 +1,4 @@
-# SiliconWorks Linux 이식 조사
+# BeyondRTL Linux 이식 조사
 
 2026-12-15 조사 기록 · SiliconWorks 0.8.0 · HEAD `bfa809f` 이후 미커밋 변경을 포함한 작업 트리 기준
 
@@ -15,14 +15,14 @@
 | 영역 | 조사 당시 상태와 이식 작업 |
 |---|---|
 | GUI | [Cargo.toml](../Cargo.toml)에서 eframe 0.31.1의 기본 기능을 끄고 있다. Linux 빌드에 [x11과 wayland 기능](https://docs.rs/crate/eframe/0.31.1/features)을 명시하고 Cargo.lock 변경을 확인한다. 기본 OpenGL 경로부터 검증한다. |
-| 소프트웨어 렌더링 | [main.rs](../src/main.rs)의 software 기능은 DX12 WARP 전용이다. Windows 빌드로 한정하고 Linux에서는 Mesa 환경의 `LIBGL_ALWAYS_SOFTWARE=1 ./siliconworks`를 시험한다. VNC와 SSH X11 환경에서도 확대·이동과 큰 도면의 반응성을 확인한다. |
+| 소프트웨어 렌더링 | [main.rs](../src/main.rs)의 software 기능은 DX12 WARP 전용이다. Windows 빌드로 한정하고 Linux에서는 Mesa 환경의 `LIBGL_ALWAYS_SOFTWARE=1 ./beyondrtl`를 시험한다. VNC와 SSH X11 환경에서도 확대·이동과 큰 도면의 반응성을 확인한다. |
 | 파일 및 확인 창 | [rfd 0.15.4](https://docs.rs/rfd/0.15.4/rfd/)의 기본 Linux 백엔드는 XDG Desktop Portal이다. 최소 구성 서버에서는 세션 D-Bus, 포털 백엔드와 Zenity 가용성을 확인한다. 파일 선택, 저장 취소, 미저장 변경 폐기 확인을 각각 시험한다. |
 | 설정·도구 경로 | [theme.rs](../src/theme.rs), [slang.rs](../src/rtl/slang.rs), [yosys.rs](../src/rtl/yosys.rs), [rdl.rs](../src/rdl.rs)에 Windows 경로가 있다. OS별 경로 결정을 공통 모듈로 분리한다. |
 | 분석 취소 | [progress.rs](../src/rtl/progress.rs)의 Windows용 프로세스 트리 종료와 Python 테스트 경로를 점검한다. Linux에서 대형 Import를 취소한 뒤 자식 프로세스가 남지 않는지 확인한다. |
 | 저장·외부 수정 | [disk.rs](../src/disk.rs)에 비Windows 저장 경로가 있다. 외부 LLM의 연속 수정, 저장 충돌, 임시 파일 교체를 로컬 디스크와 실제 공유 파일시스템에서 검증한다. |
 | 프로젝트 호환성 | [rdl.rs](../src/rdl.rs)의 상대경로와 [Import 비교](../src/editor/import_review.rs)의 원본 식별 키를 점검한다. 프로젝트 내부 경로는 상대경로와 `/`로 통일하고 과거 Windows 구분자와 파일명 대소문자 차이를 시험한다. 경로 표기만 바뀌어도 `rtlReview` 기록이 끊기지 않아야 한다. |
 
-[XDG 표준](https://specifications.freedesktop.org/basedir/latest/)의 환경변수를 우선 사용하고, 미지정 시 설정은 `~/.config/siliconworks/`, 도구는 `~/.local/share/siliconworks/tools/`, 캐시는 `~/.cache/siliconworks/`를 사용하는 안이다. 프로젝트 안에 실행 환경을 저장할 필요는 없다.
+[XDG 표준](https://specifications.freedesktop.org/basedir/latest/)의 환경변수를 우선 사용하고, 미지정 시 설정은 `~/.config/beyondrtl/`, 도구는 `~/.local/share/beyondrtl/tools/`, 캐시는 `~/.cache/beyondrtl/`를 사용하는 안이다. 프로젝트 안에 실행 환경을 저장할 필요는 없다.
 
 ## 분석 도구 호환성
 
@@ -45,9 +45,9 @@ python3.12 -m pip install --dry-run --ignore-installed --only-binary=:all: \
 
 | 환경변수 | Linux 가상환경 기준 경로 예시 |
 |---|---|
-| `SILICONWORKS_SLANG_PYTHON` | `tools/slang/bin/python` |
-| `SILICONWORKS_YOSYS` | `tools/slang/bin/yowasp-yosys` |
-| `SILICONWORKS_RDL_PYTHON` | `tools/rdl/bin/python` |
+| `BEYONDRTL_SLANG_PYTHON` | `tools/slang/bin/python` |
+| `BEYONDRTL_YOSYS` | `tools/slang/bin/yowasp-yosys` |
+| `BEYONDRTL_RDL_PYTHON` | `tools/rdl/bin/python` |
 
 ## 구현·검증 순서
 

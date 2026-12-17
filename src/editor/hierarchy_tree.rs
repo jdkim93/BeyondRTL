@@ -290,6 +290,17 @@ impl Editor {
                                 Stroke::NONE,
                             ));
                         }
+                        if let Some((severity, direct)) = self.problems.indicator(&row.path) {
+                            let (rect, _) = ui.allocate_exact_size(vec2(14., 16.), Sense::hover());
+                            problems::symbol(
+                                ui.painter(),
+                                rect.center(),
+                                6.,
+                                severity,
+                                direct,
+                                ui.visuals().dark_mode,
+                            );
+                        }
                         let active = row.path == current;
                         let title = RichText::new(&row.name);
                         let title = if active {

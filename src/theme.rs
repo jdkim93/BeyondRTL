@@ -87,12 +87,12 @@ impl CanvasTheme {
     pub fn settings_path() -> Option<PathBuf> {
         env::var_os("LOCALAPPDATA").map(|dir| {
             PathBuf::from(dir)
-                .join("SiliconWorks")
+                .join("BeyondRTL")
                 .join("canvas-theme.json")
         })
     }
     pub fn load(path: &Path) -> Self {
-        fs::read(path)
+        crate::app_paths::read_setting(path)
             .ok()
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()

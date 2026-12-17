@@ -27,7 +27,7 @@ fn project_defines_select_same_branch_during_discovery_compile_and_trace() {
     let root = dir.path();
     let rtl = root.join("rtl/src");
     let inc = root.join("rtl/common headers");
-    let cfg = root.join("siliconworks/defines.f");
+    let cfg = root.join("beyondrtl/defines.f");
     std::fs::create_dir_all(&rtl).unwrap();
     std::fs::create_dir_all(&inc).unwrap();
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
@@ -463,9 +463,9 @@ endmodule"#,
         .env(FLAG, "1")
         .env("PATH", "")
         .env("LOCALAPPDATA", saved.path())
-        .env("SILICONWORKS_YOSYS", saved.path().join("absent-yosys"))
+        .env("BEYONDRTL_YOSYS", saved.path().join("absent-yosys"))
         .env(
-            "SILICONWORKS_SLANG_PYTHON",
+            "BEYONDRTL_SLANG_PYTHON",
             saved.path().join("absent-python"),
         )
         .output()
@@ -2297,7 +2297,7 @@ fn digital_inout_across_hierarchy() {
 fn black_box_default_cutoff_and_downstream_load() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("top.sv");
-    for size in [63, 64] {
+    for size in [31, 32] {
         let ins = (0..size)
             .map(|i| format!(".D{i}(d[{i}])"))
             .collect::<Vec<_>>()
@@ -2321,7 +2321,7 @@ fn black_box_default_cutoff_and_downstream_load() {
                 .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
         };
         let reach = |a, b| g.query(pin(a), Some(pin(b))).pins.contains(&pin(b));
-        assert_eq!(reach("top/u.D0", "top/u.Y"), size < 64);
+        assert_eq!(reach("top/u.D0", "top/u.Y"), size < 32);
         assert!(reach("top/u.Y", "top/v.a"));
         assert!(reach("top/u.Y", "top/$outputs.y"));
     }
@@ -2423,4 +2423,104 @@ fn project_log_survives_rtl_worker_and_keeps_blackbox_warning() {
         text.contains("BLACKBOX") && text.contains("Final validation") && text.contains("YOSYS"),
         "{text}"
     );
+}
+
+#[test]
+#[ignore = "needs Slang + Yosys"]
+fn diagnostics_partial_and_initial() {
+    let tmp = tempfile::tempdir().unwrap();
+    let folder=tmp.path().join("진단");
+    std::fs::create_dir(&folder).unwrap();
+    let f = folder.join("top.v");
+    for init in [
+        "initial begin ok_count <= 7'd0; end",
+        "initial ok_count = 0;",
+        "",
+    ] {
+        let decl = if init.is_empty() { " = 7'd0" } else { "" };
+        std::fs::write(
+            &f,
+            format!(
+                "module top(input clk, ENs, output reg [6:0] ok_count{decl});
+ {init}
+ always @(negedge clk or negedge ENs) begin
+ if (~ENs) ok_count <= 0; else if(ok_count==127) ok_count<=127;else ok_count<=ok_count+1;
+ end endmodule"
+            ),
+        )
+        .unwrap();
+        let (p, _) = TopImport::open(&f).unwrap().design("top").unwrap();
+        let g = crate::trace::Graph::build(&p);
+        for name in ["clk", "ENs"] {
+            let n = g
+                .labels
+                .iter()
+                .position(|v| *v == format!("top/$inputs.{name}"))
+                .unwrap();
+            assert!(g
+                .query(n, None)
+                .pins
+                .iter()
+                .any(|&i| g.labels[i] == "top/$outputs.ok_count"));
+        }
+    }
+    std::fs::write(
+        &f,
+        "module top(input a,b,output y,z); bad u(a,b,y);assign z=a;endmodule
+ module bad(input a,b,output reg q);
+ always @(posedge a) q<=b;
+ always @(posedge b) q<=a;
+ endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let r = crate::diagnostics::design(&p);
+    assert!(p.import_diagnostics.iter().any(|s|s.contains("at top.v:3, top.v:4")), "{w:?}");
+    assert!(
+        r.valid
+            && r.analysis
+                .iter()
+                .any(|x| x.instance_path == "top/u" && x.message.contains("overlapping drivers")),
+        "{w:?} {:?}",
+        r.analysis
+    );
+    let g = crate::trace::Graph::build(&p);
+    let n = g.labels.iter().position(|v| v == "top/$inputs.a").unwrap();
+    let pins = g.query(n, None).pins;
+    assert!(pins.iter().any(|&i| g.labels[i] == "top/$outputs.z"));
+    assert!(!pins.iter().any(|&i| g.labels[i] == "top/$outputs.y"));
+    let y = g.labels.iter().position(|v| v == "top/$outputs.y").unwrap();
+    let z = g.labels.iter().position(|v| v == "top/$outputs.z").unwrap();
+    let b = g.labels.iter().position(|v| v == "top/$inputs.b").unwrap();
+    assert_eq!(
+        g.outcome(&g.query(n, Some(y))),
+        "Inconclusive · Trace blocked"
+    );
+    assert_eq!(g.outcome(&g.query(b, Some(z))), "No path found");
+    std::fs::write(
+        &f,
+        "module top(input a,b,output reg q,output z);
+ always @(posedge a) q<=b;
+ always @(posedge b) q<=a;
+ assign z=a;
+ endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1, "{w:?}");
+    let n = g.labels.iter().position(|v| v == "top/$inputs.a").unwrap();
+    let z = g.labels.iter().position(|v| v == "top/$outputs.z").unwrap();
+    assert!(g.query(n, Some(z)).pins.contains(&z));
+    std::fs::write(
+        &f,
+        "module top(input a,output y,z); bad u(a,y);assign z=a;endmodule
+ module bad(input a,output reg q);
+ initial q <= a;
+ endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert_eq!(crate::trace::Graph::build(&p).failed.len(), 1, "{w:?}");
 }

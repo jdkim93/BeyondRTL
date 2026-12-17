@@ -8,13 +8,13 @@
 
 헤더의 종류 아이콘과 짧은 라벨은 블록을 분류하고, 바로 아래 인스턴스명은 현재 추적하는 대상을 식별한다. 본문은 포트 전용으로 남긴다. 입력 핀은 빈 원, 출력 핀은 채운 원으로 표시한다. 화면을 축소했을 때도 블록 종류색과 리뷰어가 지정한 신호색이 겹치지 않도록 종류색은 헤더로 한정한다. 이 이미지는 정적 디자인 시안이다.
 
-참고한 구성은 [React Flow Base Node](https://reactflow.dev/ui/components/base-node), [Database Schema Node](https://reactflow.dev/ui/components/database-schema-node), [IBM Carbon 색상 레이어](https://www.carbondesignsystem.com/building-blocks/foundations/color/guidelines)다. 팔레트와 RTL 기호 조합은 SiliconWorks용 제안이다.
+참고한 구성은 [React Flow Base Node](https://reactflow.dev/ui/components/base-node), [Database Schema Node](https://reactflow.dev/ui/components/database-schema-node), [IBM Carbon 색상 레이어](https://www.carbondesignsystem.com/building-blocks/foundations/color/guidelines)다. 팔레트와 RTL 기호 조합은 BeyondRTL용 제안이다.
 
 ## Figma와 React Flow에서 가져올 편집 방식
 
-다음 비교의 기준 화면은 [현재 SiliconWorks 캔버스](../../dist/workspace-preview.png)다. 적용안은 다음 UI 시안에서 시험할 설계 가설이다.
+다음 비교의 기준 화면은 [현재 BeyondRTL 캔버스](../../dist/workspace-preview.png)다. 적용안은 다음 UI 시안에서 시험할 설계 가설이다.
 
-| 대상 | 공식 자료에서 관찰한 점 | SiliconWorks 적용안 |
+| 대상 | 공식 자료에서 관찰한 점 | BeyondRTL 적용안 |
 |---|---|---|
 | Figma 패널·도구 | 탐색, 배치 도구, 선택 대상의 속성을 서로 다른 위치에서 제공한다. UI3 개발팀은 자동으로 나타났다 사라지는 패널을 시험한 뒤 화면 안정성을 중요한 기준으로 삼았다. | 상단 배치 팔레트와 왼쪽 트리는 고정한다. 오른쪽 Properties에 고정/접기 선택을 두고, 선택이 바뀌면 내용만 전환한다. 패널을 펼쳐도 추적 중인 포트가 가려지지 않는지 시험한다. |
 | 선 | React Flow는 직선·베지어·직각·둥근 직각을 제공한다. 보이는 선과 클릭 영역의 폭을 따로 지정할 수 있다. | 긴 수평·수직 구간은 유지하고 꺾이는 곳에만 작은 반경을 적용한다. 기존의 넓은 선 선택 영역을 유지한다. 교차점은 비워 두고 실제 분기에만 접속점을 그린다. |
@@ -26,7 +26,7 @@
 
 공식 자료 — [Figma 패널과 탐색](https://help.figma.com/hc/en-us/articles/360039831974-Explore-the-navigation-bar-and-left-sidebar) · [Figma UI3 설계 과정](https://www.figma.com/blog/behind-our-redesign-ui3/) · [React Flow 선 비교](https://reactflow.dev/examples/edges/edge-types) · [선 선택 영역](https://reactflow.dev/api-reference/types/default-edge-options) · [격자](https://reactflow.dev/api-reference/components/background) · [포트](https://reactflow.dev/learn/customization/handles) · [커스텀 노드](https://reactflow.dev/examples/nodes/custom-node)
 
-공식 제품 문서에서 수집한 화면 7장과 SiliconWorks에 적용할 인터랙션 제안이다. 원본 이미지는 각 제조사의 제품 화면이다. 아래 이미지는 로컬 파일이므로 오프라인에서도 열린다.
+공식 제품 문서에서 수집한 화면 7장과 BeyondRTL에 적용할 인터랙션 제안이다. 원본 이미지는 각 제조사의 제품 화면이다. 아래 이미지는 로컬 파일이므로 오프라인에서도 열린다.
 
 ## Rider — 시각적 기준
 
@@ -40,7 +40,7 @@
 
 ![Altium 회로도 작업 공간](altium-workspace.webp)
 
-**작업 공간.** 왼쪽 프로젝트 트리에서 문서를 찾고 중앙 회로도에서 작업하는 화면이다. SiliconWorks에서는 트리에 모듈 인스턴스를 표시하고, 상단에는 현재 인스턴스 경로를 둔다. 계층이 깊어져도 어느 FIFO를 보고 있는지 구별할 수 있어야 한다. [Altium 설계 환경](https://www.altium.com/documentation/altium-designer/design-environment)
+**작업 공간.** 왼쪽 프로젝트 트리에서 문서를 찾고 중앙 회로도에서 작업하는 화면이다. BeyondRTL에서는 트리에 모듈 인스턴스를 표시하고, 상단에는 현재 인스턴스 경로를 둔다. 계층이 깊어져도 어느 FIFO를 보고 있는지 구별할 수 있어야 한다. [Altium 설계 환경](https://www.altium.com/documentation/altium-designer/design-environment)
 
 | 연결 탐색기와 설계 화면 | 시트에서 대상을 선택한 결과 |
 |---|---|

@@ -1,6 +1,6 @@
 [package]
-name = "siliconworks"
-version = "0.11.0"
+name = "beyondrtl"
+version = "0.12.0"
 edition = "2021"
 
 [features]

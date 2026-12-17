@@ -10,10 +10,15 @@ pub struct Review {
     pub hidden_signals: BTreeSet<End>,
     #[serde(default)]
     pub colors: Vec<(End, [u8; 3])>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub borders: std::collections::BTreeMap<Id, [u8; 3]>,
 }
 impl Review {
     pub fn empty(&self) -> bool {
-        self.hidden_blocks.is_empty() && self.hidden_signals.is_empty() && self.colors.is_empty()
+        self.hidden_blocks.is_empty()
+            && self.hidden_signals.is_empty()
+            && self.colors.is_empty()
+            && self.borders.is_empty()
     }
     pub fn color(&self, end: End) -> Option<[u8; 3]> {
         self.colors.iter().find(|(e, _)| *e == end).map(|(_, c)| *c)

@@ -2,21 +2,15 @@ use super::Netlist;
 
 pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlist, String> {
     std::fs::write(work.path().join("import.ys"), script).map_err(|e| e.to_string())?;
-    let programs = if let Some(exe) = std::env::var_os("SILICONWORKS_YOSYS") {
+    let programs = if let Some(exe) = crate::app_paths::tool_override("YOSYS") {
         vec![exe]
     } else {
         let mut programs = vec!["yosys".into(), "yowasp-yosys".into()];
-        if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-            let bundled = std::path::PathBuf::from(&base)
-                .join("SiliconWorks/tools/slang/Scripts/yowasp-yosys.exe");
-            if bundled.is_file() {
-                programs.insert(0, bundled.into_os_string());
-            }
-            programs.push(
-                std::path::PathBuf::from(base)
-                    .join("SiliconWorks/tools/yosys/Scripts/yowasp-yosys.exe")
-                    .into_os_string(),
-            );
+        if let Some(exe) = crate::app_paths::tool("slang/Scripts/yowasp-yosys.exe") {
+            programs.insert(0, exe.into_os_string());
+        }
+        if let Some(exe) = crate::app_paths::tool("yosys/Scripts/yowasp-yosys.exe") {
+            programs.push(exe.into_os_string());
         }
         programs
     };
@@ -69,5 +63,5 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
             Err(e) => return Err(e.to_string()),
         }
     }
-    Err("Verilog import requires Yosys on PATH or SILICONWORKS_YOSYS. You can also open a Yosys JSON netlist.".into())
+    Err("Verilog import requires Yosys on PATH or BEYONDRTL_YOSYS. You can also open a Yosys JSON netlist.".into())
 }

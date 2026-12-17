@@ -77,60 +77,6 @@ pub(super) struct TraceView {
     display_order: BTreeMap<Path, usize>,
 }
 impl Editor {
-    pub(super) fn show_trace_settings(&mut self, ctx: &Context) {
-        let Some(mut limits) = self.settings_dialog else {
-            return;
-        };
-        let mut open = true;
-        let mut apply = false;
-        Window::new("Tool settings")
-            .open(&mut open)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.strong("Black box Trace");
-                ui.label("Stop internal Trace at either threshold.");
-                eframe::egui::Grid::new("trace-limits").show(ui, |ui| {
-                    for (name, value) in [
-                        ("Input ports ≥", &mut limits.inputs),
-                        ("Output ports ≥", &mut limits.outputs),
-                    ] {
-                        ui.label(name);
-                        ui.add(DragValue::new(value).range(1..=65535));
-                        ui.end_row();
-                    }
-                });
-                ui.label("External wires stay connected. A bus counts as one port.");
-                ui.label("Failed imports and ambiguous pins always stop internal Trace.");
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Defaults").clicked() {
-                        limits = Default::default()
-                    }
-                    apply = ui.button("Apply").clicked();
-                });
-            });
-        if apply {
-            match limits.save() {
-                Ok(()) => {
-                    open = false;
-                    let mut editor = &mut *self;
-                    loop {
-                        editor.trace_view.stale = true;
-                        let Some((parent, ..)) = &mut editor.parent else {
-                            break;
-                        };
-                        editor = parent;
-                    }
-                    if self.trace_view.open {
-                        self.begin_trace(None)
-                    }
-                    self.message = "Trace settings saved".into();
-                }
-                Err(e) => self.message = format!("Cannot save settings: {e}"),
-            }
-        }
-        self.settings_dialog = open.then_some(limits);
-    }
     pub(super) fn design_snapshot(&self) -> Project {
         let mut snapshot = self.root().project.clone();
         let mut current = &*self;
@@ -347,6 +293,7 @@ impl TraceView {
                     .iter()
                     .map(|&i| &g.pins[i].block)
                     .filter(|p| g.stopped.contains(*p))
+                    .chain(r.blocked.iter())
                     .collect::<BTreeSet<_>>()
                 {
                     log.write(
@@ -536,11 +483,37 @@ impl TraceView {
                 }
                 ui.separator();
                 self.expansion_controls(ui, &display, keys);
-                if self.endpoints.iter().all(Option::is_some)
-                    && self.result.pins.is_empty()
-                    && self.job.is_none()
-                {
-                    ui.label("No connecting path");
+                if self.endpoints.iter().all(Option::is_some) && self.job.is_none() {
+                    ui.label(g.outcome(&self.result));
+                }
+                if !self.result.blocked.is_empty() {
+                    let failed = self.result.blocked.iter().any(|b| g.failed.contains(b));
+                    let paths = self
+                        .result
+                        .blocked
+                        .iter()
+                        .map(|b| g.path_name(b))
+                        .collect::<Vec<_>>();
+                    ui.colored_label(
+                        problems::tint(
+                            if failed {
+                                crate::diagnostics::Severity::Error
+                            } else {
+                                crate::diagnostics::Severity::Info
+                            },
+                            ui.visuals().dark_mode,
+                        ),
+                        format!(
+                            "Stopped · {}{}",
+                            paths[0],
+                            if paths.len() > 1 {
+                                format!(" +{}", paths.len() - 1)
+                            } else {
+                                String::new()
+                            }
+                        ),
+                    )
+                    .on_hover_text(paths.join("\n"));
                 }
             });
             ui.separator();
@@ -549,15 +522,19 @@ impl TraceView {
     }
     fn report(&self, g: &Graph) -> String {
         let display = self.display.as_ref().expect("trace index displayed");
-        let projected = display.result(&self.result, &self.endpoint_pins(g));
+        let projected = display.result(self.result.prefix.as_deref().unwrap_or(&self.result), &self.endpoint_pins(g));
         let mut text = String::new();
         for (i, k) in ["From", "To"].iter().enumerate() {
             if let Some(a) = &self.endpoints[i] {
                 text.push_str(&format!("{k}: {}\n", display.endpoint(g, g.ids[a])));
             }
         }
-        if self.result.pins.is_empty() {
-            text.push_str("No connecting path\n");
+        if self.endpoints.iter().all(Option::is_some) {
+            text.push_str(g.outcome(&self.result));
+            text.push('\n');
+        }
+        for b in &self.result.blocked {
+            text.push_str(&format!("Stopped · {}\n", g.path_name(b)));
         }
         text.push_str("\nPorts\n");
         for &n in &projected.pins {
@@ -688,7 +665,10 @@ impl TraceView {
     fn diagram(&mut self, ui: &mut Ui, g: &Graph) {
         let display = self.display(g);
         let endpoints = self.endpoint_pins(g);
-        let projected = display.result(&self.result, &endpoints);
+        let projected = display.result(
+            self.result.prefix.as_deref().unwrap_or(&self.result),
+            &endpoints,
+        );
         let mut visible = projected.pins.clone();
         for n in endpoints {
             visible.extend(display.pins(n));
@@ -779,6 +759,9 @@ impl TraceView {
                     &g.names[path],
                     None,
                 );
+                if let Some(&rgb) = g.borders.get(path) {
+                    wire_palette::border(&painter, *r, z, rgb);
+                }
             }
             if let Some(ports) = shown.get(path) {
                 for (row, &n) in ports.iter().enumerate() {
@@ -930,6 +913,21 @@ impl TraceView {
                 } else {
                     block_symbols::port(ui.painter(), c, z, display::output(g, n), col, fill);
                 }
+                if g.stopped.contains(&g.pins[n].block) {
+                    let severity = if g.failed.contains(&g.pins[n].block) {
+                        crate::diagnostics::Severity::Error
+                    } else {
+                        crate::diagnostics::Severity::Info
+                    };
+                    problems::symbol(
+                        ui.painter(),
+                        c - vec2(sign * 12. * z, 0.),
+                        (5.5 * z).max(3.),
+                        severity,
+                        true,
+                        ui.visuals().dark_mode,
+                    );
+                }
                 if self.selected_pin == Some(n) {
                     ui.painter()
                         .circle_stroke(c, (8. * z).max(5.), Stroke::new(2., colors.trace));
@@ -983,7 +981,14 @@ impl TraceView {
                     tips.push("Incomplete or conservative upstream dependencies".into());
                 }
                 if g.stopped.contains(&g.pins[n].block) {
-                    tips.push("Black box: internal Trace disabled".into());
+                    tips.push(
+                        if g.failed.contains(&g.pins[n].block) {
+                            "Analysis failed · internal Trace disabled"
+                        } else {
+                            "Port limit · internal Trace disabled"
+                        }
+                        .into(),
+                    );
                 }
                 tips.push("Click to select · D Driver · L Load".into());
                 let hit = ui

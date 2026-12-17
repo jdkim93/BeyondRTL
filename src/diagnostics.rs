@@ -15,6 +15,7 @@ pub struct Issue {
 }
 #[derive(Default, Serialize)]
 pub struct Report {
+    pub analysis: Vec<Finding>,
     pub valid: bool,
     pub errors: Vec<Issue>,
     pub incomplete: Vec<Issue>,
@@ -406,7 +407,11 @@ mod tests {
     }
 }
 pub fn design(p: &Project) -> Report {
-    report(p, true)
+    let mut r = report(p, true);
+    if r.valid {
+        r.analysis = findings(p);
+    }
+    r
 }
 pub fn file(input: &Path) -> Report {
     let path = if input.is_dir() {
@@ -437,4 +442,143 @@ pub fn file(input: &Path) -> Report {
         errors: vec![problem],
         ..Default::default()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Severity {
+    Error,
+    Warning,
+    Info,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Finding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub severity: Severity,
+    pub code: &'static str,
+    pub instance_path: String,
+    pub message: String,
+    pub trace: &'static str,
+    pub ids: Vec<Id>,
+    pub port: Option<Id>,
+}
+
+// Analysis failures do not invalidate a structurally sound saved project.
+fn findings(root: &Project) -> Vec<Finding> {
+    use Severity::*;
+    let limits = crate::trace_settings::Limits::load();
+    let mut messages: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut rows = vec![];
+    for text in &root.import_diagnostics {
+        let key = text
+            .strip_prefix("Black box ")
+            .and_then(|s| s.split_once(':').map(|v| v.0))
+            .or_else(|| {
+                text.strip_prefix("Missing definition: ")
+                    .and_then(|s| s.split_whitespace().next())
+            });
+        if let Some(k) = key {
+            messages.entry(k).or_default().push(text);
+        } else {
+            rows.push(Finding {
+                source: None,
+                severity: if text.starts_with("Constant initial assignments") {
+                    Info
+                } else {
+                    Warning
+                },
+                code: "rtl_import",
+                instance_path: root.name.clone(),
+                message: text.clone(),
+                trace: "See details",
+                ids: vec![],
+                port: None,
+            });
+        }
+    }
+    let mut stack = vec![(
+        root,
+        root.name.clone(),
+        vec![],
+        vec![root as *const Project],
+    )];
+    while let Some((sheet, path, base, parents)) = stack.pop() {
+        for (&id, i) in &sheet.instances {
+            let Some(d) = sheet.definitions.get(&i.definition) else {
+                continue;
+            };
+            let ty = d.rtl_type.as_deref().unwrap_or("");
+            let mut ids = base.clone();
+            ids.push(id);
+            let here = format!("{path}/{}", i.name);
+            let mut push = |severity, code, message, trace, port| {
+                rows.push(Finding {
+                    severity,
+                    code,
+                    source: i.rtl_source.clone(),
+                    instance_path: here.clone(),
+                    message,
+                    trace,
+                    ids: ids.clone(),
+                    port,
+                })
+            };
+            if let Some(child) = sheet.modules.get(ty).or_else(|| root.modules.get(ty)) {
+                if !parents.contains(&(child as *const Project)) {
+                    let mut chain = parents.clone();
+                    chain.push(child);
+                    stack.push((child, here.clone(), ids.clone(), chain));
+                }
+            } else if d.trace_blocked {
+                let reason = messages
+                    .get(d.name.as_str())
+                    .or_else(|| messages.get(ty))
+                    .map(|v| v.join("\n"))
+                    .unwrap_or_else(|| format!("Black box {}: unresolved interface", d.name));
+                push(Error, "analysis_failed", reason, "Blocked", None);
+            } else if ty.starts_with("SIW_analog_conservative_")
+                || ty.starts_with("SIW_analog_blackbox_")
+            {
+                push(
+                    Warning,
+                    "analog_approximation",
+                    "Analog dependencies may include extra paths".into(),
+                    "Conservative",
+                    None,
+                );
+            } else if !ty.is_empty() && d.kind == crate::model::Kind::Module {
+                let cut = limits.stop(d);
+                if cut {
+                    push(
+                        Info,
+                        "trace_limit",
+                        format!(
+                            "Black box port limit reached (inputs ≥ {} or outputs ≥ {})",
+                            limits.inputs, limits.outputs
+                        ),
+                        "Blocked",
+                        None,
+                    );
+                }
+                if let Some(v) = messages.get(d.name.as_str()).or_else(|| messages.get(ty)) {
+                    push(
+                        Warning,
+                        "missing_definition",
+                        v.join("\n"),
+                        if cut { "Blocked" } else { "Conservative" },
+                        None,
+                    );
+                } else if !cut {
+                    push(
+                        Info,
+                        "black_box",
+                        format!("Black box {}", d.name),
+                        "Conservative",
+                        None,
+                    );
+                }
+            }
+        }
+    }
+    rows
 }

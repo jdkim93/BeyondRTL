@@ -53,6 +53,7 @@ impl Editor {
         path.push(id);
         child.tree.expand_path(&path);
         self.note_pick = None;
+        child.problems = std::mem::take(&mut self.problems);
         let parent = std::mem::replace(self, child);
         self.parent = Some((Box::new(parent), key, name, id));
     }
@@ -81,6 +82,7 @@ impl Editor {
             parent.history.record(&parent.project, false);
             parent.dirty = parent.project != parent.history.saved;
         }
+        parent.problems = std::mem::take(&mut self.problems);
         parent.theme = self.theme;
         parent.registers = std::mem::take(&mut self.registers);
         parent.trace_view = std::mem::take(&mut self.trace_view);

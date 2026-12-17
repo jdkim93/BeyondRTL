@@ -1,4 +1,4 @@
-//! Recent wire colors are shared by every drawing in the current UI session.
+//! Recent wire and border colors are shared by every drawing in the current UI session.
 use crate::icons::Icon;
 use eframe::egui::*;
 
@@ -91,7 +91,7 @@ pub(super) fn picker(ui: &mut Ui, popup: Id, rgb: &mut [u8; 3]) -> bool {
                 .fill(Color32::from_rgb(r, g, b))
                 .min_size(vec2(44., Icon::BUTTON_HEIGHT)),
         )
-        .on_hover_text("Choose wire color (C)");
+        .on_hover_text("Choose color (C)");
     if button.clicked() {
         ui.memory_mut(|mem| mem.toggle_popup(popup));
     }
@@ -144,6 +144,16 @@ pub(super) fn popup(ui: &mut Ui, popup: Id, anchor: &Response, rgb: &mut [u8; 3]
         return changed;
     }
     false
+}
+
+pub(super) fn border(p: &Painter, rect: Rect, zoom: f32, rgb: [u8; 3]) {
+    let [r, g, b] = rgb;
+    p.rect_stroke(
+        rect,
+        (5. * zoom).round() as u8,
+        Stroke::new((2. * zoom).clamp(1.5, 4.), Color32::from_rgb(r, g, b)),
+        StrokeKind::Inside,
+    );
 }
 
 #[cfg(test)]

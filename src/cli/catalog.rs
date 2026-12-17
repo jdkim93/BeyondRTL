@@ -355,6 +355,7 @@ pub(super) fn query(root: &Project, g: &Graph, a: &Args, refs: bool) -> Result<V
 
 pub(super) fn report(r: crate::diagnostics::Report, a: &Args) -> Result<Value, String> {
     let mut out = json!({"valid":r.valid});
+    a.page(&mut out, "analysis", r.analysis);
     a.page(&mut out, "errors", r.errors);
     a.page(&mut out, "incomplete", r.incomplete);
     Ok(out)
