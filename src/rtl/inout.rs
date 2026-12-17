@@ -11,7 +11,14 @@ pub(super) fn base(name: &str) -> Option<&str> {
     name.strip_suffix(" (input)")
         .or_else(|| name.strip_suffix(" (output)"))
 }
-pub(super) fn resolve(blocks: &mut Vec<Block>) -> Result<(), String> {
+// Shared child terminals use a single visible pin. Keep one routing anchor
+// per net (prefer the actual driver). The anchor does not imply drive priority.
+#[derive(Default)]
+pub(super) struct Shared {
+    pub nets: BTreeSet<Bit>,
+    pub omit: BTreeSet<(usize, usize, usize)>,
+}
+pub(super) fn resolve(blocks: &mut Vec<Block>) -> Result<Shared, String> {
     let buses: BTreeSet<_> = blocks
         .iter()
         .flat_map(|b| &b.pins)
@@ -25,8 +32,53 @@ pub(super) fn resolve(blocks: &mut Vec<Block>) -> Result<(), String> {
             }
         })
         .collect();
+    let mut shared = Shared::default();
     if buses.is_empty() {
-        return Ok(());
+        return Ok(shared);
+    }
+    let mut peers = BTreeMap::<Bit, Vec<(usize, usize, usize)>>::new();
+    let mut ordinary = BTreeSet::new();
+    let mut pad = BTreeSet::new();
+    for (bi, b) in blocks.iter().enumerate() {
+        for (pi, p) in b.pins.iter().enumerate().filter(|(_, p)| p.output) {
+            for (i, bit) in p.bits.iter().enumerate() {
+                if !matches!(bit, Bit::Signal(_)) {
+                    continue;
+                }
+                if b.original.is_some() && base(&p.name).is_some() {
+                    peers.entry(bit.clone()).or_default().push((bi, pi, i));
+                } else {
+                    if base(&p.name).is_some() {
+                        pad.insert(bit.clone());
+                    }
+                    ordinary.insert(bit.clone());
+                }
+            }
+        }
+    }
+    for (bit, ends) in peers {
+        // A lone child connected to a parent pad retains its two hierarchy
+        // crossings. A real driver sharing a pin must still feed other loads.
+        if ends.len() < 2 && (!ordinary.contains(&bit) || pad.contains(&bit)) {
+            continue;
+        }
+        for (index, (bi, pi, i)) in ends.into_iter().enumerate() {
+            // cell_pin emits the receive half immediately before transmit.
+            let drop_pin = if index == 0 && !ordinary.contains(&bit) {
+                pi - 1
+            } else {
+                pi
+            };
+            shared.omit.insert((bi, drop_pin, i));
+        }
+        shared.nets.insert(bit);
+    }
+    let buses: BTreeSet<_> = buses
+        .into_iter()
+        .filter(|&n| !shared.nets.contains(&Bit::Signal(n)))
+        .collect();
+    if buses.is_empty() {
+        return Ok(shared);
     }
     let mut next = blocks
         .iter()
@@ -113,5 +165,5 @@ pub(super) fn resolve(blocks: &mut Vec<Block>) -> Result<(), String> {
             column: 1,
         });
     }
-    Ok(())
+    Ok(shared)
 }

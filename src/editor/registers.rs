@@ -10,13 +10,13 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct RegisterView {
     pub open: bool,
     source: usize,
     selected: Option<Id>,
     query: String,
-    reveal: bool,
+    pub(super) reveal: bool,
     pub jump: Option<NoteLink>,
 }
 #[derive(Clone, Copy)]
@@ -614,7 +614,30 @@ mod tests {
         let owner = e.selected.unwrap();
         e.pan = vec2(73., 24.);
         e.zoom = 0.72;
+        let before = e.location();
         e.show_register(key);
+        e.record_move(before);
+        let ctx = Context::default();
+        let mouse = |e: &mut Editor, button| {
+            let raw = RawInput {
+                events: vec![Event::PointerButton {
+                    pos: Pos2::ZERO,
+                    button,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                e.workspace_navigation(ctx);
+            });
+        };
+        mouse(&mut e, PointerButton::Extra1);
+        assert!(!e.registers.open);
+        assert_eq!(e.note_view.unwrap().owner, owner);
+        assert_eq!((e.pan, e.zoom), (vec2(73., 24.), 0.72));
+        mouse(&mut e, PointerButton::Extra2);
+        assert!(e.registers.open);
         assert_eq!(e.registers.selected, Some(key));
         e.close_registers();
         assert_eq!((e.pan, e.zoom), (vec2(73., 24.), 0.72));

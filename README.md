@@ -4,7 +4,7 @@ SiliconWorks는 RTL 설계 의도를 블록·포트·노트로 작성하고, 구
 
 [Windows x64 다운로드](https://github.com/jdkim93/SiliconWorks/releases/latest) · [요청 제어기 실습 결과](examples/request-controller) · [UART16550 예제](examples/uart16550) · [사용 가이드](docs/USER_GUIDE.md)
 
-**v0.10.0** · [처음부터 따라 하는 실습](docs/WORKFLOWS.md) · [프로그램 구조와 데이터 흐름](docs/PROGRAM.md) · [RTL 분석 원리](docs/RTL_ENGINE.md) · [CLI 명령 모음](src/project_guides/siliconworks-cli.instructions.md)
+**v0.11.0** · [처음부터 따라 하는 실습](docs/WORKFLOWS.md) · [프로그램 구조와 데이터 흐름](docs/PROGRAM.md) · [RTL 분석 원리](docs/RTL_ENGINE.md) · [CLI 명령 모음](src/project_guides/siliconworks-cli.instructions.md)
 
 저장된 UART 예제는 실행 파일만으로 열 수 있습니다. 새 RTL을 분석하려면 [분석 도구](docs/RTL_ENGINE.md#windows에서-실행하기)를 설치하세요. 기존 예제는 세부 셀을 표시하며, 새로 분석한 RTL은 Logic Block 단위로 요약될 수 있습니다. 첫 재가져오기에서는 차이를 검토한 후 필요한 부분만 적용하세요.
 

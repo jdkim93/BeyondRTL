@@ -114,11 +114,25 @@ impl Editor {
         if start {
             let Ok(settings) = dialog.preview else { return };
             let path = dialog.top;
+            self.log.start();
+            self.log.info(
+                "RTL",
+                format!(
+                    "Import {} · defines {:?} · includes {:?}",
+                    path.display(),
+                    settings.defines,
+                    settings.includes
+                ),
+            );
             self.remember_import_path(&path);
             self.message = "Reading top RTL file…".into();
-            self.import_job = Some(crate::rtl::progress::Job::spawn(move || {
-                crate::rtl::TopImport::configured(&path, settings).map(RtlImportStep::Choose)
-            }));
+            self.import_job = Some(crate::rtl::progress::Job::logged(
+                self.log.clone(),
+                false,
+                move || {
+                    crate::rtl::TopImport::configured(&path, settings).map(RtlImportStep::Choose)
+                },
+            ));
         } else if open && !cancel {
             self.rtl_options = Some(dialog);
         }

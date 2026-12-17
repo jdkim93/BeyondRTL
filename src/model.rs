@@ -85,6 +85,11 @@ pub struct Port {
     pub width: u16,
 }
 impl Port {
+    pub fn shared_io(&self) -> bool {
+        self.rtl_span
+            .as_ref()
+            .is_some_and(|(name, _)| name.ends_with(" (inout)"))
+    }
     pub fn bounds(&self) -> [i64; 2] {
         self.rtl_range
             .filter(|[l, r]| l.abs_diff(*r) == u64::from(self.width.saturating_sub(1)))
@@ -127,6 +132,24 @@ pub struct Definition {
     pub ports: Vec<Port>,
 }
 impl Definition {
+    // Existing hierarchical inouts retain two directional trace endpoints.
+    // Pair only exact spans so mismatched partial slices stay addressable.
+    pub fn io_peer(&self, p: &Port) -> Option<&Port> {
+        if self.boundary_output.is_some() {
+            return None;
+        }
+        let (name, offset) = p.rtl_span.as_ref()?;
+        let base = name.strip_suffix(if p.output { " (output)" } else { " (input)" })?;
+        self.ports.iter().find(|q| {
+            q.output != p.output
+                && p.width == q.width
+                && q.rtl_span.as_ref().is_some_and(|(n, i)| {
+                    i == offset
+                        && n.strip_suffix(if q.output { " (output)" } else { " (input)" })
+                            == Some(base)
+                })
+        })
+    }
     pub fn removed(&self) -> bool {
         self.rtl_type.as_deref() == Some("$siw_removed") && self.ports.is_empty()
     }

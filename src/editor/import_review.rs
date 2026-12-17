@@ -92,6 +92,18 @@ impl Editor {
                     .unwrap_or(&self.project),
                 &self.import_review.source,
             );
+            self.log
+                .info("MERGE", format!("{} changes", self.changes.len()));
+            for change in &self.changes {
+                self.log.info(
+                    "MERGE",
+                    format!(
+                        "{} · {}",
+                        change.status(),
+                        change.label().replace('\0', "ID ")
+                    ),
+                );
+            }
         }
     }
     fn commit_import(&mut self, p: Project) {
@@ -183,7 +195,10 @@ impl Editor {
                     self.message = "Review decision recorded in the original project".into();
                 }
                 Ok(plan) => self.stage_plan(plan, true),
-                Err(e) => self.message = e,
+                Err(e) => {
+                    self.log.error("MERGE", &e);
+                    self.message = e
+                }
             }
         }
     }
@@ -226,6 +241,17 @@ impl Editor {
                 &mut *self
             };
             if dest.project == preview.base {
+                dest.log.info(
+                    "MERGE",
+                    format!(
+                        "Applied {} · {} impacted notes",
+                        preview.plan.subject,
+                        preview.plan.notes.len()
+                    ),
+                );
+                for impact in &preview.plan.impacts {
+                    dest.log.info("MERGE", impact);
+                }
                 dest.commit_import(preview.plan.project);
                 self.message = if preview.original {
                     "Changes applied · Return to original project to view follow-ups and save"
@@ -241,6 +267,7 @@ impl Editor {
                 self.refresh_comparison();
             }
         } else if cancel || response.should_close() {
+            self.log.info("MERGE", "Cancelled");
             self.import_review.preview = None;
         }
     }

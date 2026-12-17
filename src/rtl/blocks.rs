@@ -92,7 +92,11 @@ impl Netlist {
             return Err(format!("Unsupported cell or unresolved module {ty}"));
         })
     }
-    pub(super) fn blocks(&self, module_name: &str, m: &Module) -> Result<Vec<Block>, String> {
+    pub(super) fn blocks(
+        &self,
+        module_name: &str,
+        m: &Module,
+    ) -> Result<(Vec<Block>, super::inout::Shared), String> {
         let mut blocks = vec![];
         for (dir, name, column) in [("input", "$inputs", 0), ("output", "$outputs", 3)] {
             let mut pins = vec![];
@@ -208,8 +212,8 @@ impl Netlist {
                     .collect(),
             });
         }
-        super::inout::resolve(&mut blocks)?;
-        Ok(blocks)
+        let shared = super::inout::resolve(&mut blocks)?;
+        Ok((blocks, shared))
     }
 }
 

@@ -14,6 +14,9 @@ impl Editor {
         w.poll();
         let pending = w.pending.is_some();
         let error = w.error.clone();
+        if let Some(e) = &error {
+            self.log.error("SAVE", e);
+        }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         let root = self.root();
         let busy = self.search.open
@@ -72,7 +75,10 @@ impl Editor {
         let trace = std::mem::take(&mut self.trace_view);
         let show_trace = trace.open;
         let show_registers = self.registers.open;
+        let log = self.log.clone();
         self.reset(project, dir);
+        self.log = log;
+        self.log.info("SAVE", "Reloaded external changes");
         self.disk = Some(watch.accepted());
         for id in &path {
             let Some(inst) = self.project.instances.get(id) else {
@@ -110,6 +116,7 @@ impl Editor {
             return Ok(());
         }
         self.reset(project, Some(dir.clone()));
+        self.start_log(&dir);
         self.disk = Some(Watch::new(path, bytes.into()));
         if let Err(e) = crate::project_guides::ensure(&dir) {
             self.message = format!("Could not install project instructions: {e}");

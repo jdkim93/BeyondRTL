@@ -89,3 +89,18 @@ pub(super) fn port(
     );
     radius
 }
+
+pub(super) fn inout(painter: &Painter, pos: Pos2, zoom: f32, color: Color32, fill: Color32) -> f32 {
+    let size = (5. * zoom).max(2.);
+    painter.add(Shape::convex_polygon(
+        vec![
+            pos + vec2(-size, 0.),
+            pos + vec2(0., -size),
+            pos + vec2(size, 0.),
+            pos + vec2(0., size),
+        ],
+        fill,
+        Stroke::new(1.5, color),
+    ));
+    size
+}

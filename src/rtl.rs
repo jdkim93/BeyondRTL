@@ -155,10 +155,12 @@ impl Netlist {
             }
         }
         let total = visited.len();
+        progress::advance(3, 0.);
         progress::count("Diagrams", 0, total)?;
         let mut project = self.single_project(key)?;
         visited.remove(key);
         for ty in visited {
+            progress::advance(3, (1 + project.modules.len()) as f32 / total as f32);
             progress::count("Diagrams", 1 + project.modules.len(), total)?;
             project
                 .modules
@@ -172,8 +174,8 @@ impl Netlist {
             .modules
             .get(key)
             .ok_or_else(|| format!("Unknown module: {key}"))?;
-        let blocks = self.blocks(key, m)?;
-        let mut project = projection::project(self, key, &blocks)?;
+        let (blocks, shared) = self.blocks(key, m)?;
+        let mut project = projection::project(self, key, &blocks, &shared)?;
         for instance in project.instances.values_mut() {
             if let Some(cell) = instance.rtl_cell.as_ref().and_then(|k| m.cells.get(k)) {
                 instance.rtl_source.clone_from(&cell.source);

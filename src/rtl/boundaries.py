@@ -119,9 +119,16 @@ def analog_writers(signal, drivers):
     return "initialization and update" if len(updates) == 1 else "multiple analog writers"
 
 
-def coverage(manager, signal, merges=None):
+def coverage(manager, signal, merges=None, bidir=()):
     """Check native driver intervals before optimization can erase a conflict."""
     intervals = sorted(manager.getDrivers(signal), key=lambda d: d.bounds)
+    # Ignore only confirmed bidirectional port contributions. Keep all
+    # ordinary writers, including writers on other lanes of the same net.
+    if bidir:
+        intervals = [d for d in intervals if not (
+            d.containingSymbol.kind.name in ("Instance", "InstanceBody")
+            and not d.isUnidirectionalPort
+            and any(a <= d.bounds[0] and d.bounds[1] < b for a,b in bidir))]
     if signal.kind.name == "Net" and signal.netType.name in ("supply0", "supply1"):
         if intervals:
             raise ValueError(f"Conflicting supply driver: {signal.hierarchicalPath}")
@@ -199,15 +206,20 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
         members = list(active_members(body))
         local = {} if merges is not None else None
         missing = [s for s in members if s.kind.name == "UninstantiatedDef"]
-        bidir = {s.internalSymbol.hierarchicalPath for s in members
-                 if s.kind.name == "Port" and s.direction.name == "InOut" and s.internalSymbol}
+        bidir = defaultdict(list)
         for s in members:
+            if s.kind.name == "Port" and s.direction.name == "InOut" and s.internalSymbol:
+                bidir[s.internalSymbol.hierarchicalPath].append((0, s.type.bitWidth))
             if s.kind.name == "Instance":
                 for link in s.portConnections:
                     if link.port.kind.name == "Port" and link.port.direction.name == "InOut" and link.expression:
-                        bidir.update(name for name, _, _ in signal_lanes(link.expression) or [])
+                        e = link.expression
+                        if e.kind.name == "Assignment":
+                            e = e.left
+                        for name, lo, width in signal_lanes(e) or []:
+                            bidir[name].append((lo, lo + width))
         signals = {s.hierarchicalPath: s for s in members if s.kind.name in ("Net", "Variable")}
-        driven = {name: coverage(manager, s, local) for name, s in signals.items() if name not in bidir}
+        driven = {name: coverage(manager, s, local, bidir.get(name)) for name, s in signals.items()}
         if local:
             merges[instance.hierarchicalPath] = local
             for key, reason in local.items():
@@ -273,6 +285,9 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
         for ty, key, lanes, width in pins:
             directions = set()
             for net, lo, size in lanes:
+                if any(a < lo + size and lo < b for a,b in bidir.get(net, ())):
+                    directions.add("unknown")
+                    continue
                 state = driven.get(net)
                 if state == "partial":
                     spans = [d.bounds for d in manager.getDrivers(signals[net])]

@@ -7,6 +7,7 @@ pub(super) fn project(
     netlist: &Netlist,
     module_key: &str,
     blocks: &[Block],
+    shared: &super::inout::Shared,
 ) -> Result<Project, String> {
     let module_title = netlist.title(module_key);
     // Group adjacent bits only when every endpoint advances in lockstep.
@@ -35,7 +36,7 @@ pub(super) fn project(
                 }
             }
             for (offset, bit) in p.bits.iter().enumerate() {
-                if *bit == Bit::Open {
+                if shared.omit.contains(&(bi, pi, offset)) || *bit == Bit::Open {
                     continue;
                 }
                 endpoints.entry(bit).or_default().push((bi, pi, offset));
@@ -87,13 +88,13 @@ pub(super) fn project(
     let mut columns = [0usize; 4];
     let mut y = [0.0_f32; 4];
     let mut definitions = BTreeMap::<_, Id>::new();
-    for b in blocks {
+    for (bi, b) in blocks.iter().enumerate() {
         let mut spans = vec![];
         let mut schema = vec![];
         let mut gaps = vec![];
         let mut ranges = vec![];
         let mut origins = vec![];
-        for p in &b.pins {
+        for (pi, p) in b.pins.iter().enumerate() {
             let owner = if b.original.is_some() {
                 b.ty.as_str()
             } else {
@@ -113,8 +114,16 @@ pub(super) fn project(
             };
             let mut lo = 0;
             while lo < p.bits.len() {
+                if shared.omit.contains(&(bi, pi, lo)) {
+                    lo += 1;
+                    continue;
+                }
+                let common = shared.nets.contains(&p.bits[lo]);
+                let io = super::inout::base(&p.name).filter(|_| common && b.original.is_some());
                 let mut hi = lo + 1;
                 while hi < p.bits.len()
+                    && !shared.omit.contains(&(bi, pi, hi))
+                    && common == shared.nets.contains(&p.bits[hi])
                     && !missing.contains_key(&p.bits[lo])
                     && consecutive(&p.bits[hi - 1], &p.bits[hi])
                 {
@@ -122,16 +131,20 @@ pub(super) fn project(
                 }
                 let (left, right) = (index(hi - 1)?, index(lo)?);
                 ranges.push(decl.map(|_| [left, right]));
+                let name = io.unwrap_or(&p.name);
                 let label = if hi - lo == p.bits.len() {
-                    p.name.clone()
+                    name.to_owned()
                 } else if hi == lo + 1 {
-                    format!("{}[{right}]", p.name)
+                    format!("{}[{right}]", name)
                 } else {
-                    format!("{}[{left}:{right}]", p.name)
+                    format!("{}[{left}:{right}]", name)
                 };
                 let width =
                     u16::try_from(hi - lo).map_err(|_| "Port exceeds project width limit")?;
-                origins.push((p.name.clone(), lo));
+                origins.push((
+                    io.map_or_else(|| p.name.clone(), |n| format!("{n} (inout)")),
+                    lo,
+                ));
                 schema.push((label, p.output, width));
                 let bit = &p.bits[lo];
                 gaps.push(if *bit == Bit::Open {
@@ -143,7 +156,13 @@ pub(super) fn project(
                 lo = hi;
             }
         }
-        let key = (b.ty.clone(), schema.clone(), gaps.clone(), ranges.clone());
+        let key = (
+            b.ty.clone(),
+            schema.clone(),
+            origins.clone(),
+            gaps.clone(),
+            ranges.clone(),
+        );
         let outputs = schema.iter().filter(|(_, o, _)| *o).count();
         let height = 142. + 24. * outputs.max(schema.len() - outputs) as f32;
         if y[b.column] > 0. && y[b.column] + height > 2400. {

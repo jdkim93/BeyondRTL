@@ -23,6 +23,7 @@ impl Editor {
             .get(&id)
             .map(|n| n.hsr.clone())
             .unwrap_or_default();
+        child.log = self.log.clone();
         child.section = self.section;
         child.project.rdl = self.project.rdl.clone();
         child.project.modules = self.project.modules.clone();
@@ -46,6 +47,7 @@ impl Editor {
         child.registers = std::mem::take(&mut self.registers);
         child.trace_view = std::mem::take(&mut self.trace_view);
         child.search = std::mem::take(&mut self.search);
+        child.trail = std::mem::take(&mut self.trail);
         child.tree = std::mem::take(&mut self.tree);
         let mut path = self.module_path();
         path.push(id);
@@ -83,6 +85,7 @@ impl Editor {
         parent.registers = std::mem::take(&mut self.registers);
         parent.trace_view = std::mem::take(&mut self.trace_view);
         parent.search = std::mem::take(&mut self.search);
+        parent.trail = std::mem::take(&mut self.trail);
         parent.tree = std::mem::take(&mut self.tree);
         *self = *parent;
     }

@@ -21,6 +21,7 @@ mod rtl;
 mod rtl_changes;
 mod theme;
 mod trace;
+mod session_log;
 mod trace_settings;
 
 #[cfg(feature = "software")]

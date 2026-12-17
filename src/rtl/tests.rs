@@ -2326,3 +2326,101 @@ fn black_box_default_cutoff_and_downstream_load() {
         assert!(reach("top/u.Y", "top/$outputs.y"));
     }
 }
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn shared_inout_preserves_direct_links_without_internal_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pins.sv");
+    for body in [
+        "module io(inout p,input d,output y);assign y=p;assign p=d?1'b1:1'bz;endmodule",
+        "(* blackbox *) module io(inout p,input d,output y);endmodule",
+    ] {
+        std::fs::write(&file,format!("module top(input d,output y,z,q); wire [1:0] w; io a(w[0],d,y);io b(w[0],d,z);assign q=w[0];endmodule {body}")).unwrap();
+        let (p, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        let g = crate::trace::Graph::build(&p);
+        let pin = |s: &str| {
+            g.labels
+                .iter()
+                .position(|v| v == s)
+                .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+        };
+        let reach = |a, b| g.query(pin(a), Some(pin(b))).pins.contains(&pin(b));
+        assert!(reach("top/a.p", "top/b.p"));
+        assert!(reach("top/b.p", "top/a.p"));
+        assert!(reach("top/b.p", "top/$outputs.q"));
+        assert!(!reach("top/a.p", "top/$outputs.z"));
+        assert!(!reach("top/$inputs.d", "top/$outputs.q"));
+    }
+    for body in [
+        "io a(w[0],w[0]);",
+        "for(genvar i=0;i<2;i++)begin:G io a(w[i],w[i]);end",
+        "io a(w[0],w[0]);assign w[0]=d;assign q=w[0];",
+    ] {
+        std::fs::write(&file,format!("module top(input d,output q);wire [1:0] w;{body} endmodule module io(inout p,r);endmodule")).unwrap();
+        let (p, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+        let g = crate::trace::Graph::build(&p);
+        assert!(g.shared_io.len() >= 2);
+        if body.contains("assign") {
+            let src = g.labels.iter().position(|v| v == "top/$inputs.d").unwrap();
+            assert!(g
+                .query(src, None)
+                .pins
+                .iter()
+                .any(|&i| g.labels[i] == "top/$outputs.q"));
+        }
+    }
+    std::fs::write(&file,"module top(input a,b); wire [1:0] w;io x(w[0]);io y(w[0]);assign w[1]=a;assign w[1]=b;endmodule module io(inout p);endmodule").unwrap();
+    assert!(TopImport::open(&file)
+        .unwrap()
+        .design("top")
+        .err()
+        .unwrap()
+        .contains("overlapping drivers"));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn shared_pad_preserves_slices_and_no_echo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("top.sv");
+    std::fs::write(&file,"module top(inout wire [1:0] pad,output y); io a(pad[1]); io b(pad[1]);io c(pad[0]);assign y=pad[1];endmodule module io(inout p);endmodule").unwrap();
+    let (p, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| {
+        g.labels
+            .iter()
+            .position(|v| v == s)
+            .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+    };
+    let src = pin("top/$inputs.pad (input)[1]");
+    let result = g.query(src, None);
+    assert!(!result.pins.contains(&pin("top/$outputs.pad (output)[1]")));
+    assert!(result.pins.contains(&pin("top/a.p")));
+    assert!(result.pins.contains(&pin("top/b.p")));
+    assert!(result.pins.contains(&pin("top/$outputs.y")));
+    assert!(!result.pins.contains(&pin("top/c.p (input)")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn project_log_survives_rtl_worker_and_keeps_blackbox_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    crate::project_files::create(tmp.path(), &Project::empty()).unwrap();
+    let file = tmp.path().join("rtl/top.sv");
+    std::fs::write(
+        &file,
+        "module top(input a,output y);missing u(.A(a),.Y(y));endmodule",
+    )
+    .unwrap();
+    let log = crate::session_log::Log::open(tmp.path()).unwrap();
+    let path = log.path().unwrap();
+    let job = progress::Job::logged(log, true, move || TopImport::open(&file)?.design("top"));
+    job.join().unwrap().unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(
+        text.contains("BLACKBOX") && text.contains("Final validation") && text.contains("YOSYS"),
+        "{text}"
+    );
+}

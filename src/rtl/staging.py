@@ -9,8 +9,16 @@ import shutil
 def progress(label, done, total):
     if os.environ.get("SIW_PROGRESS") and (done % 16 == 0 or done == total):
         try:
+            start, end = {
+                "Staging RTL files": (0, 85), "Reading compilation units": (0, 10),
+                "Checking hierarchy": (10, 15), "Indexing sources": (15, 40),
+                "Slang analysis": (45, 60), "Checking cell boundaries": (60, 65),
+                "Expanding compilation units": (65, 75), "Resolving port connections": (80, 90),
+                "Preparing digital units": (90, 100)
+            }.get(label, (0, 0))
+            pct = start + (end-start)*done//max(total, 1)
             Path("progress.txt").write_text(
-                f"{label} · {done} / {total} · {total-done} remaining", encoding="utf8")
+                f"{pct}|{label} · {done} / {total} · {total-done} remaining", encoding="utf8")
         except OSError:
             pass
 

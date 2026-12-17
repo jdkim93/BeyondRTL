@@ -105,6 +105,77 @@ impl Editor {
         }
     }
 
+    pub(super) fn signal_group_tree(&mut self, ui: &mut Ui, query: &str) {
+        if self.project.groups.is_empty() {
+            return;
+        }
+        ui.separator();
+        let key = (self.trail_id(), self.module_path());
+        let header =
+            CollapsingHeader::new(format!("Signal groups ({})", self.project.groups.len()))
+                .id_salt(("signal-groups", &key))
+                .default_open(false);
+        header
+            .open((!query.is_empty()).then_some(true))
+            .show(ui, |ui| {
+                let mut members = BTreeMap::<Id, Vec<_>>::new();
+                for w in &self.project.connections {
+                    if let Some(group) = w.group {
+                        members.entry(group).or_default().push(w);
+                    }
+                }
+                for (&id, g) in &self.project.groups {
+                    if !g.name.to_lowercase().contains(query) {
+                        continue;
+                    }
+                    let mut state =
+                        eframe::egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            ui.make_persistent_id(("signal-members", &key, id)),
+                            false,
+                        );
+                    let rows = members.get(&id);
+                    let header = ui.horizontal(|ui| {
+                        if rows.is_some() {
+                            state.show_toggle_button(
+                                ui,
+                                eframe::egui::collapsing_header::paint_default_icon,
+                            );
+                        }
+                        Icon::Bundle.mark(ui, 15.);
+                        if ui
+                            .selectable_label(self.line == Some(Line::Group(id)), &g.name)
+                            .clicked()
+                        {
+                            self.line = Some(Line::Group(id));
+                            self.selected = None;
+                            if !self.properties_manual {
+                                self.properties = true;
+                            }
+                        }
+                    });
+                    let mut selection = None;
+                    state.show_body_indented(&header.response, ui, |ui| {
+                        for w in rows.into_iter().flatten() {
+                            if ui
+                                .link(format!(
+                                    "{} → {}",
+                                    self.end_label(w.from),
+                                    self.end_label(w.to)
+                                ))
+                                .clicked()
+                            {
+                                selection = Some(w.from);
+                            }
+                        }
+                    });
+                    if let Some(e) = selection {
+                        self.line = Some(Line::Signal(e));
+                        self.selected = None;
+                    }
+                }
+            });
+    }
     pub(super) fn hierarchy_controls(&mut self, ui: &mut Ui) -> String {
         ui.horizontal(|ui| {
             Icon::Search.mark(ui, 15.);

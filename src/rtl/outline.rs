@@ -46,6 +46,7 @@ impl Netlist {
             .chain(modules.iter_mut().map(|(k, v)| (k.as_str(), v)))
             .enumerate()
         {
+            progress::advance(4, i as f32 / total as f32);
             progress::count(&format!("Logic blocks · {}", sheet.name), i, total)?;
             let empty = Tags::default();
             let tags = self.tags.get(self.title(key)).unwrap_or(&empty);
@@ -63,7 +64,10 @@ impl Netlist {
         }
         progress::count("Logic blocks", total, total)?;
         p.modules = modules;
+        progress::advance(5, 0.);
+        progress::count("Validating design", 0, 1)?;
         p.validate()?;
+        progress::count("Validating design", 1, 1)?;
         Ok(p)
     }
 }

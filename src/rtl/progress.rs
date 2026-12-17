@@ -10,8 +10,19 @@ use std::{
     thread,
     time::Duration,
 };
+pub const PHASES: [&str; 6] = [
+    "Source discovery",
+    "Slang analysis",
+    "Yosys analysis",
+    "Design construction",
+    "Logic grouping",
+    "Final validation",
+];
+const START: [u8; 7] = [0, 5, 30, 65, 80, 97, 100];
 #[derive(Default)]
 struct State {
+    log: crate::session_log::Log,
+    overall: Mutex<(usize, u8)>,
     stop: AtomicBool,
     stage: Mutex<String>,
 }
@@ -22,7 +33,20 @@ pub struct Job<T> {
 }
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self {
-        let state = Arc::new(State::default());
+        Self::logged(Default::default(), false, f)
+    }
+    pub fn logged(
+        log: crate::session_log::Log,
+        compile: bool,
+        f: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Self {
+        let i = usize::from(compile);
+        log.info("RTL", PHASES[i]);
+        let state = Arc::new(State {
+            log,
+            overall: Mutex::new((i, START[i])),
+            ..Default::default()
+        });
         let worker = state.clone();
         let handle = thread::spawn(move || {
             ACTIVE.with(|a| a.replace(Some(worker)));
@@ -35,6 +59,9 @@ impl<T: Send + 'static> Job<T> {
     }
     pub fn cancel(&self) {
         self.state.stop.store(true, Ordering::Release);
+    }
+    pub fn overall(&self) -> (usize, u8) {
+        *self.state.overall.lock().unwrap()
     }
     pub fn status(&self) -> String {
         if self.state.stop.load(Ordering::Acquire) {
@@ -65,6 +92,46 @@ fn cancelled() -> bool {
             .as_ref()
             .is_some_and(|s| s.stop.load(Ordering::Acquire))
     })
+}
+// Each phase owns a fixed band. Discovery may revisit the same units.
+pub fn advance(phase: usize, fraction: f32) {
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            let mut current = s.overall.lock().unwrap();
+            if phase < current.0 {
+                return;
+            }
+            if phase > current.0 {
+                let area = match phase {
+                    1 => "SLANG",
+                    2 => "YOSYS",
+                    _ => "RTL",
+                };
+                s.log.info(
+                    area,
+                    format!("{} · {:.2}s since start", PHASES[phase], s.log.elapsed()),
+                );
+            }
+            let pct = START[phase]
+                + ((START[phase + 1] - START[phase]) as f32 * fraction.clamp(0., 1.)) as u8;
+            *current = (phase, current.1.max(pct.min(99)));
+        }
+    });
+}
+pub fn warn(source: &str, warning: &str) {
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            let area = if warning.contains("black box")
+                || warning.contains("Black box")
+                || warning.contains("Missing definition")
+            {
+                "BLACKBOX"
+            } else {
+                source
+            };
+            s.log.write("WARN", area, warning);
+        }
+    });
 }
 pub fn stage(label: impl Into<String>) -> Result<(), String> {
     if cancelled() {
@@ -140,11 +207,19 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
             if is_slang {
                 if let Ok(msg) = std::fs::read_to_string(dir.join("progress.txt")) {
                     if !msg.trim().is_empty() {
-                        let _ = stage(msg);
+                        if let Some((percent, detail)) = msg.split_once('|') {
+                            if let Ok(k) = percent.parse::<u8>() {
+                                let first =
+                                    cmd.get_args().last().is_some_and(|x| x == "analyze.py");
+                                advance(usize::from(!first), k as f32 / 100.);
+                            }
+                            let _ = stage(detail);
+                        }
                     }
                 }
             } else if is_yosys && dir.join("analyze.py").exists() {
                 let done = markers.iter().take_while(|f| dir.join(f).exists()).count();
+                advance(2, done as f32 / 4.);
                 let _ = count("Yosys steps", done, 4);
             }
         }
@@ -203,4 +278,19 @@ fn worker_counts_without_elapsed_time() {
     }
     assert_eq!(job.status(), "Modules · 250 / 1000 · 750 remaining");
     job.join().unwrap().unwrap();
+}
+
+#[test]
+fn repeated_substeps_never_move_back() {
+    let j = Job::spawn(|| {
+        advance(1, 0.6);
+        advance(1, 0.1);
+        advance(0, 1.);
+        Ok(())
+    });
+    while !j.is_finished() {
+        thread::yield_now()
+    }
+    assert_eq!(j.overall(), (1, 20));
+    j.join().unwrap().unwrap();
 }

@@ -97,10 +97,11 @@ fn solve_with_clearance(
             .copied()
             .unwrap_or(Rect::from_min_max(pin, pin))
     };
+    let left_exit = boxes.get(&ids.0).is_some_and(|r| a.x == r.left());
     let direct = canvas::route(a, b, 1., lane, Some((bounds(ids.0, a), bounds(ids.1, b))));
     let obstacle = |id, r: Rect| {
         let mut padded = r.expand(gap);
-        if id == ids.0 {
+        if id == ids.0 && !left_exit {
             padded.max.x = padded.max.x.max(a.x + lead);
         }
         if id == ids.1 {
@@ -110,19 +111,23 @@ fn solve_with_clearance(
     };
     let clear = |i: usize, n: usize, p: Pos2, q: Pos2| {
         boxes.iter().all(|(&id, &r)| {
-            let exit = id == ids.0 && i == 0 && p.y == q.y && q.x >= p.x;
+            let exit = id == ids.0
+                && i == 0
+                && p.y == q.y
+                && (if left_exit { q.x <= p.x } else { q.x >= p.x });
             let entry = id == ids.1 && i + 1 == n && p.y == q.y && q.x >= p.x;
             exit || entry || !crosses(p, q, obstacle(id, r))
         })
     };
-    if direct
-        .windows(2)
-        .enumerate()
-        .all(|(i, s)| clear(i, direct.len() - 1, s[0], s[1]))
+    if !left_exit
+        && direct
+            .windows(2)
+            .enumerate()
+            .all(|(i, s)| clear(i, direct.len() - 1, s[0], s[1]))
     {
         return Some(direct);
     }
-    let start = pos2(a.x + lead, a.y);
+    let start = pos2(if left_exit { a.x - lead } else { a.x + lead }, a.y);
     let goal = pos2(b.x - lead, b.y);
     if !clear(0, 3, a, start) || !clear(2, 3, goal, b) {
         return None;

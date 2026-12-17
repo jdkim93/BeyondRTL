@@ -270,6 +270,9 @@ impl TopImport {
                 }
             }
         }
+        for message in &messages[netlist.warnings.len()..] {
+            super::progress::warn("RTL", message);
+        }
         Ok((project, messages))
     }
     pub fn compile(self, name: &str) -> Result<Netlist, String> {

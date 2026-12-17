@@ -4,6 +4,36 @@ use crate::{project_files, rdl};
 pub(super) type RdlJob = std::thread::JoinHandle<Result<(PathBuf, Vec<rdl::Item>), String>>;
 
 impl Editor {
+    pub(super) fn start_log(&mut self, dir: &std::path::Path) {
+        match crate::session_log::Log::open(dir) {
+            Ok(log) => self.log = log,
+            Err(e) => {
+                self.log = Default::default();
+                self.message = format!("Session log unavailable: {e}");
+            }
+        }
+    }
+    fn validate_logged(&mut self) {
+        let r = crate::diagnostics::design(&self.design_snapshot());
+        self.log.info(
+            "VALIDATION",
+            format!(
+                "{} errors · {} incomplete",
+                r.errors.len(),
+                r.incomplete.len()
+            ),
+        );
+        for (level, items) in [("ERROR", &r.errors), ("WARN", &r.incomplete)] {
+            for i in items {
+                self.log.write(
+                    level,
+                    "VALIDATION",
+                    format!("{} {} {}", i.code, i.instance_path, i.field),
+                );
+            }
+        }
+        self.diagnostics = Some(r);
+    }
     pub(super) fn root(&self) -> &Self {
         match &self.parent {
             Some((parent, ..)) => parent.root(),
@@ -46,6 +76,7 @@ impl Editor {
         let mut review = Self::with_project(project.clone());
         review.import_review.imported = Some(Box::new(project));
         let mut previous = std::mem::replace(self, review);
+        self.log = previous.log.clone();
         self.theme = previous.theme;
         self.grid = previous.grid;
         self.grid_pattern = previous.grid_pattern;
@@ -104,6 +135,10 @@ impl Editor {
         match result {
             Ok((watch, backup)) => {
                 self.disk = Some(watch);
+                if new {
+                    self.start_log(&dir);
+                }
+                self.log.info("SAVE", format!("Saved {}", dir.display()));
                 self.directory = Some(dir);
                 self.project = saved;
                 self.history.current = self.project.clone();
@@ -114,7 +149,10 @@ impl Editor {
                     |p| format!("Concurrent external version preserved at {}", p.display()),
                 );
             }
-            Err(e) => self.message = e,
+            Err(e) => {
+                self.log.error("SAVE", &e);
+                self.message = e
+            }
         }
     }
     fn new_project(&mut self) {
@@ -138,7 +176,8 @@ impl Editor {
                     project_files::data_dir(&dir).join("project.json"),
                     bytes,
                 );
-                self.reset(project, Some(dir));
+                self.reset(project, Some(dir.clone()));
+                self.start_log(&dir);
                 self.disk = Some(watch);
             }
             Err(e) => self.message = e,
@@ -190,6 +229,7 @@ impl Editor {
             return;
         };
         self.return_to_root();
+        self.log.info("RDL", format!("Reading {}", file.display()));
         self.rdl_job = Some(std::thread::spawn(move || {
             rdl::read(&file).map(|rows| (file, rows))
         }));
@@ -205,8 +245,12 @@ impl Editor {
         }
         self.return_to_root();
         let (file, rows) = match self.rdl_job.take().unwrap().join() {
-            Ok(Ok(result)) => result,
+            Ok(Ok(result)) => {
+                self.log.info("RDL", format!("{} entries", result.1.len()));
+                result
+            }
             Ok(Err(e)) => {
+                self.log.error("RDL", &e);
                 self.message = e;
                 return;
             }
@@ -222,7 +266,10 @@ impl Editor {
         match super::import_review::rdl_plan(&self.project, source, rows) {
             Ok(Some(plan)) => self.stage_plan(plan, false),
             Ok(None) => self.message = "Register map is up to date".into(),
-            Err(e) => self.message = e,
+            Err(e) => {
+                self.log.error("RDL", &e);
+                self.message = e
+            }
         }
     }
     fn locate_diagnostic(&mut self, path: &str) {
@@ -312,17 +359,75 @@ impl Editor {
         } else if let Some(path) = locate {
             self.locate_diagnostic(&path);
         } else if rerun {
-            self.diagnostics = Some(crate::diagnostics::design(&self.design_snapshot()));
+            self.validate_logged();
         }
     }
+    fn confirm_save_before_close(&mut self) -> bool {
+        if !self.has_changes() {
+            return true;
+        }
+        match rfd::MessageDialog::new()
+            .set_title("Close Project")
+            .set_description(format!(
+                "Save changes to {} before closing?",
+                self.root().project.name
+            ))
+            .set_buttons(rfd::MessageButtons::YesNoCancel)
+            .show()
+        {
+            rfd::MessageDialogResult::Yes => {
+                self.save_project(false);
+                !self.has_changes()
+            }
+            rfd::MessageDialogResult::No => true,
+            _ => false,
+        }
+    }
+    pub(super) fn close_project(&mut self) {
+        if !self.confirm_save_before_close() {
+            return;
+        }
+        self.return_to_root();
+        if let Some(source) = self.review_source.as_mut() {
+            if !source.confirm_save_before_close() {
+                self.message = source.message.clone();
+                return;
+            }
+        }
+        self.reset(Project::starter_design(), None);
+        self.message = "Project closed · Open or create a project".into();
+    }
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {
-        if ui.button("New Project…").clicked() {
+        let idle = self.root().import_job.is_none() && self.root().rdl_job.is_none();
+        if ui.add_enabled(idle, Button::new("New Project…")).clicked() {
             ui.close_menu();
             self.new_project();
         }
-        if ui.button("Open Project…").clicked() {
+        if ui.add_enabled(idle, Button::new("Open Project…")).clicked() {
             ui.close_menu();
             self.open();
+        }
+        if ui.add_enabled(idle, Button::new("Close Project")).clicked() {
+            ui.close_menu();
+            self.close_project();
+        }
+        if ui
+            .add_enabled(self.log.path().is_some(), Button::new("Open Log"))
+            .clicked()
+        {
+            ui.close_menu();
+            if let Some(path) = self.log.path() {
+                if let Err(e) = std::process::Command::new(if cfg!(windows) {
+                    "notepad.exe"
+                } else {
+                    "xdg-open"
+                })
+                .arg(path)
+                .spawn()
+                {
+                    self.message = e.to_string();
+                }
+            }
         }
         ui.separator();
         if ui
@@ -348,7 +453,10 @@ impl Editor {
                 self.rtl_options = Some(rtl_options::Dialog::new(path, project, &self.launch_defines));
             }
         }
-        if ui.button("Open Yosys Netlist…").clicked() {
+        if ui
+            .add_enabled(idle, Button::new("Open Yosys Netlist…"))
+            .clicked()
+        {
             ui.close_menu();
             if let Some(path) = self
                 .browse("rtl")
@@ -378,7 +486,7 @@ impl Editor {
         ui.separator();
         if ui.button("Validate Design…").clicked() {
             ui.close_menu();
-            self.diagnostics = Some(crate::diagnostics::design(&self.design_snapshot()));
+            self.validate_logged();
         }
         if ui.button("Save     Ctrl+S").clicked() {
             ui.close_menu();
@@ -402,7 +510,10 @@ impl Editor {
                 self.compare_open = true;
                 self.refresh_comparison();
             }
-            if ui.button("Return to original project").clicked() {
+            if ui
+                .add_enabled(idle, Button::new("Return to original project"))
+                .clicked()
+            {
                 ui.close_menu();
                 self.return_to_root();
                 if self.discard() {

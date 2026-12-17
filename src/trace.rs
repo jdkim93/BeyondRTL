@@ -14,6 +14,7 @@ pub struct Graph {
     pub audit: bool,
     local_only: bool,
     limits: crate::trace_settings::Limits,
+    pub shared_io: BTreeSet<Pin>,
     pub stopped: BTreeSet<Path>,
     pub stages: BTreeMap<usize, crate::logic_block::Stage>,
     pub input_roles: BTreeMap<Pin, &'static str>,
@@ -230,6 +231,9 @@ impl Graph {
                 .insert(block.clone(), p.display_name(id).into_owned());
             for port in &p.definitions[&inst.definition].ports {
                 let n = self.pins.len();
+                if port.shared_io() {
+                    self.shared_io.insert(n);
+                }
                 if self.audit && port.review_incomplete {
                     self.uncertain_fanin.insert(n);
                 }
@@ -273,18 +277,64 @@ impl Graph {
             }
             return;
         }
+        let mut nets = BTreeMap::<Pin, Vec<(Pin, u16, u16)>>::new();
+        let shared = p
+            .definitions
+            .values()
+            .any(|d| d.ports.iter().any(|q| q.shared_io()));
         for w in &p.connections {
             let a = p.boundary_end(w.from, w.to.instance);
             let b = p.boundary_end(w.to, w.from.instance);
             if let (Some(&a), Some(&b)) = (lookup.get(&a), lookup.get(&b)) {
-                self.edge(
-                    a,
-                    b,
-                    Relation::Wire,
-                    [w.source_lsb, 0],
-                    w.width
-                        .min(w.available_width(self.pins[a].width, self.pins[b].width)),
-                );
+                let width = w
+                    .width
+                    .min(w.available_width(self.pins[a].width, self.pins[b].width));
+                // A parent pad is represented by two interface endpoints.
+                // It cannot be its own external driver.
+                let echo = shared
+                    && self.interface_pins.contains(&a)
+                    && self.interface_pins.contains(&b)
+                    && p.port(w.from)
+                        .and_then(|p| p.rtl_span.as_ref())
+                        .zip(p.port(w.to).and_then(|p| p.rtl_span.as_ref()))
+                        .is_some_and(|((src, _), (dst, _))| {
+                            src.strip_suffix(" (input)")
+                                .is_some_and(|name| Some(name) == dst.strip_suffix(" (output)"))
+                        });
+                if !echo {
+                    self.edge(a, b, Relation::Wire, [w.source_lsb, 0], width);
+                }
+                if shared {
+                    nets.entry(a).or_default().push((b, w.source_lsb, width));
+                }
+            }
+        }
+        // Shared inouts have no internal influence arcs. Project the other
+        // physical peers directly, intersecting only matching bus slices.
+        for (anchor, loads) in nets {
+            for &(pin, start, len) in &loads {
+                if !self.shared_io.contains(&pin) {
+                    continue;
+                }
+                if self.shared_io.contains(&anchor) {
+                    self.edge(pin, anchor, Relation::Wire, [0, start], len);
+                }
+                for &(other, offset, width) in &loads {
+                    if pin == other {
+                        continue;
+                    }
+                    let lo = start.max(offset);
+                    let hi = start.saturating_add(len).min(offset.saturating_add(width));
+                    if hi > lo {
+                        self.edge(
+                            pin,
+                            other,
+                            Relation::Wire,
+                            [lo - start, lo - offset],
+                            hi - lo,
+                        );
+                    }
+                }
             }
         }
         for (&id, inst) in &p.instances {
@@ -314,6 +364,9 @@ impl Graph {
                 self.sheet(child, root, &block, stack);
                 stack.remove(key);
                 for pp in &d.ports {
+                    if pp.shared_io() {
+                        continue;
+                    }
                     let end = End {
                         instance: id,
                         port: pp.id,
@@ -376,7 +429,7 @@ impl Graph {
                     Relation::Conservative
                 };
                 let pin = |port| lookup[&End { instance: id, port }];
-                for a in d.ports.iter().filter(|p| !p.output) {
+                for a in d.ports.iter().filter(|p| !p.output && !p.shared_io()) {
                     if lanes.is_some() {
                         if let Some((name, _)) = &a.rtl_span {
                             let role = match name.as_str() {
@@ -392,7 +445,7 @@ impl Graph {
                             self.input_roles.insert(pin(a.id), role);
                         }
                     }
-                    for b in d.ports.iter().filter(|p| p.output) {
+                    for b in d.ports.iter().filter(|p| p.output && !p.shared_io()) {
                         match lanes.as_ref().map(|l| l.mapping(a, b)) {
                             Some(lanes::Mapping::Disjoint) => (),
                             Some(lanes::Mapping::Parallel(t)) => {
@@ -519,7 +572,7 @@ impl Graph {
                 continue;
             }
             result.pins.insert(n);
-            if Some(n) == stop {
+            if Some(n) == stop || (n != start && self.shared_io.contains(&n)) {
                 continue;
             }
             for &i in if reverse { &self.up[n] } else { &self.down[n] } {

@@ -17,6 +17,42 @@ fn trace_palette(ui: &Ui) -> crate::theme::Palette {
     .palette()
 }
 type Address = (Path, Id);
+pub(super) struct Bookmark {
+    graph: Option<std::sync::Weak<Graph>>,
+    ends: [Option<Address>; 2],
+    zoom: f32,
+    pan: Vec2,
+    extra: BTreeSet<usize>,
+    selected: Option<Pin>,
+}
+impl TraceView {
+    pub(super) fn bookmark(&self) -> Bookmark {
+        Bookmark {
+            graph: self.graph.as_ref().map(Arc::downgrade),
+            ends: self.endpoints.clone(),
+            zoom: self.zoom,
+            pan: self.pan,
+            extra: self.extra.clone(),
+            selected: self.selected_pin,
+        }
+    }
+    pub(super) fn restore_mark(&mut self, b: Bookmark) {
+        let same = b
+            .graph
+            .and_then(|v| v.upgrade())
+            .is_some_and(|g| self.graph.as_ref().is_some_and(|v| Arc::ptr_eq(&g, v)));
+        if self.endpoints != b.ends {
+            self.endpoints = b.ends;
+            self.refresh();
+        }
+        if same {
+            self.zoom = b.zoom;
+            self.pan = b.pan;
+            self.selected_pin = b.selected;
+            self.extra = b.extra;
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct TraceView {
     pub open: bool,
@@ -154,7 +190,8 @@ impl Editor {
     }
     pub(super) fn trace_workspace(&mut self, ctx: &Context) {
         let keys = self.workspace_shortcuts_available(ctx);
-        self.trace_view.show(ctx, &mut self.message, keys);
+        self.trace_view
+            .show(ctx, &mut self.message, keys, &self.log);
         if let Some(mut path) = self.trace_view.reveal.take() {
             let block = path.pop();
             if let (Some(id), Some(g)) = (block, self.trace_view.graph.as_ref()) {
@@ -273,7 +310,13 @@ impl TraceView {
             self.selected_pin = None;
         }
     }
-    fn show(&mut self, ctx: &Context, message: &mut String, keys: bool) {
+    fn show(
+        &mut self,
+        ctx: &Context,
+        message: &mut String,
+        keys: bool,
+        log: &crate::session_log::Log,
+    ) {
         if let Some(g) = self.index_job.as_ref().and_then(|j| j.try_recv().ok()) {
             self.index_job = None;
             self.graph = Some(Arc::new(g));
@@ -286,6 +329,34 @@ impl TraceView {
                         let pins = self.display(&g).result(&r, &self.endpoint_pins(&g)).pins;
                         self.candidates_for = Some((from, pins));
                     }
+                }
+            }
+            if let Some(g) = &self.graph {
+                let label = |i: usize| {
+                    self.endpoints[i]
+                        .as_ref()
+                        .and_then(|k| g.ids.get(k))
+                        .map_or("*", |&n| g.labels[n].as_str())
+                };
+                log.info(
+                    "TRACE",
+                    format!("{} -> {} · {} pins", label(0), label(1), r.pins.len()),
+                );
+                for path in r
+                    .pins
+                    .iter()
+                    .map(|&i| &g.pins[i].block)
+                    .filter(|p| g.stopped.contains(*p))
+                    .collect::<BTreeSet<_>>()
+                {
+                    log.write(
+                        "WARN",
+                        "TRACE",
+                        format!(
+                            "Stopped at {} · black box limit or unresolved boundary",
+                            g.path_name(path)
+                        ),
+                    );
                 }
             }
             self.result = r;
@@ -769,6 +840,9 @@ impl TraceView {
             } else {
                 painter.add(Shape::line(path, stroke));
             }
+            if g.shared_io.contains(&src) || g.shared_io.contains(&dst) {
+                continue;
+            }
             painter.add(Shape::convex_polygon(
                 vec![
                     tip,
@@ -851,7 +925,11 @@ impl TraceView {
                 } else {
                     colors.body
                 };
-                block_symbols::port(ui.painter(), c, z, display::output(g, n), col, fill);
+                if g.shared_io.contains(&n) {
+                    block_symbols::inout(ui.painter(), c, z, col, fill);
+                } else {
+                    block_symbols::port(ui.painter(), c, z, display::output(g, n), col, fill);
+                }
                 if self.selected_pin == Some(n) {
                     ui.painter()
                         .circle_stroke(c, (8. * z).max(5.), Stroke::new(2., colors.trace));

@@ -35,6 +35,9 @@ fn key(path: &[Id]) -> String {
 fn pin(g: &Graph, n: Pin) -> Value {
     let p = &g.pins[n];
     let mut info = json!({"key":format!("{}#{}",key(&p.block),p.id),"path":g.labels[n],"name":p.name,"direction":if p.output{"output"}else{"input"},"width":p.width});
+    if g.shared_io.contains(&n) {
+        info["direction"] = json!("inout");
+    }
     if let Some(role) = g.input_roles.get(&n) {
         info["input_role"] = json!(role);
     }

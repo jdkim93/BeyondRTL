@@ -88,6 +88,9 @@ impl Slang {
     }
     pub fn compile(&self, work: &tempfile::TempDir, name: &str) -> Result<Netlist, String> {
         let report = self.run(work, Some(name))?;
+        for message in &report.warnings {
+            super::progress::warn("SLANG", message);
+        }
         let files = (0..report.sources)
             .map(|n| format!("unit{n}.sv"))
             .collect::<Vec<_>>()
