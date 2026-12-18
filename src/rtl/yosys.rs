@@ -54,10 +54,18 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
                 return Ok(netlist);
             }
             Ok(out) => {
-                return Err(format!(
-                    "RTL elaboration failed: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ))
+                let mut error = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                // read_slang prints AST diagnostics on stdout and the failure on stderr.
+                if error.contains("Feature unimplemented") {
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        if let Some(location) = line.trim().strip_prefix("Source line unit") {
+                            if let Some((position, _)) = location.split_once(": ") {
+                                error.push_str(&format!("\nSource line unit{position}:"));
+                            }
+                        }
+                    }
+                }
+                return Err(format!("RTL elaboration failed: {error}"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.to_string()),

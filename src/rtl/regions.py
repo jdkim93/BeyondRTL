@@ -251,6 +251,7 @@ def prepare(units, top, tags, warnings):
     if errors:
         raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     plans = {}
+    skipped = set()
     seen = set()
 
     def inspect(node):
@@ -272,7 +273,8 @@ def prepare(units, top, tags, warnings):
                 if item.kind.name=='TypeAlias':
                     region.types.add(item.name)
         except ValueError as error:
-            raise ValueError(f"siw_block {name}: {error}") from error
+            skipped.add((scope,name))
+            warnings.add(f"siw_block {name}: {error}. Preserved ungrouped RTL")
 
     root.visit(inspect)
     for start in marked.keys()-seen:
@@ -281,12 +283,15 @@ def prepare(units, top, tags, warnings):
     prefix = 'siw_region_'
     while prefix in source:
         prefix += '_'
-    for index, region in enumerate(plans.values()):
+    for index, (identity, region) in enumerate(plans.items()):
+        if identity in skipped:
+            continue
         key = f'{prefix}{index}'
         try:
             call, module = region.render(key, raw)
         except ValueError as error:
-            raise ValueError(f"siw_block {region.name}: {error}") from error
+            warnings.add(f"siw_block {region.name}: {error}. Preserved ungrouped RTL")
+            continue
         owners[key] = region.name
         modules.append(module)
         for pos, span in enumerate(sorted(region.statements)):

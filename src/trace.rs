@@ -232,6 +232,15 @@ impl Graph {
                 .unwrap_or_else(|| path.to_vec());
             let block = append(&owner, id);
             self.roles.insert(block.clone(), p.block_role(id));
+            if self.audit {
+                let d = &p.definitions[&inst.definition];
+                if d.trace_blocked || d.review_boundary.is_some_and(|b| b.limited) {
+                    self.stopped.insert(block.clone());
+                    if d.trace_blocked {
+                        self.failed.insert(block.clone());
+                    }
+                }
+            }
             if let Some(&color) = p.review.borders.get(&id) {
                 self.borders.insert(block.clone(), color);
             }

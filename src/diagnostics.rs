@@ -150,6 +150,10 @@ fn visit(
     }
     for (id, d) in &p.definitions {
         for (j, q) in d.ports.iter().enumerate() {
+            if matches!(q.review_io, Some(crate::model::ReviewIo::Peer(_))) && d.io_peer(q).is_none() {
+                error("review_io", format!("definitions/{id}/ports/{j}"), None,
+                      "Invalid review inout pair".into());
+            }
             if q.real_type.is_some() && q.width != 1 {
                 error(
                     "real_width",
@@ -529,6 +533,20 @@ pub(crate) fn findings(root: &Project) -> Vec<Finding> {
                     chain.push(child);
                     stack.push((child, here.clone(), ids.clone(), chain));
                 }
+            } else if let Some(boundary) = d.review_boundary {
+                let (severity, code, message, trace) = if d.trace_blocked {
+                    (Error, "analysis_failed", "Internal analysis unavailable", "Blocked")
+                } else if boundary.limited {
+                    (Info, "trace_limit", "Trace blocked by export-time port limit", "Blocked")
+                } else if boundary.analog {
+                    (Info, "analog_boundary", "Analog boundary with exported dependencies", "Review")
+                } else if boundary.inferred {
+                    (Warning, "missing_definition", "Missing module definition", "Conservative")
+                } else {
+                    (Info, "black_box", "Black box", "Conservative")
+                };
+                let inferred = if boundary.inferred { " · Inferred pins" } else { "" };
+                push(severity, code, format!("{message}{inferred}"), trace, None);
             } else if d.trace_blocked {
                 let reason = messages
                     .get(d.name.as_str())

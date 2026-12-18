@@ -159,8 +159,8 @@ impl Editor {
             self.import_review.source = source;
             self.import_messages = warnings;
             let summary = crate::rtl::ImportSummary::new(&self.project);
-            if summary.trace_blocked > 0 {
-                self.message = format!("Imported with restrictions · {summary}");
+            if summary.black_boxes > 0 {
+                self.message = format!("Import result · {summary}");
             }
         }
     }

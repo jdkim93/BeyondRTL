@@ -399,7 +399,7 @@ impl Editor {
                     self.log.info(
                         "RTL",
                         format!(
-                            "Import complete · {} · {} messages · {:.2}s",
+                            "Import result · {} · {} messages · {:.2}s",
                             crate::rtl::ImportSummary::new(&project),
                             warnings.len(),
                             self.log.elapsed()

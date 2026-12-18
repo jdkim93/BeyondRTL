@@ -64,6 +64,8 @@ impl RealType {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Port {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_io: Option<ReviewIo>,
     /// One indivisible dependency lane. No digital bit selection is valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub real_type: Option<RealType>,
@@ -84,6 +86,12 @@ pub struct Port {
     pub output: bool,
     pub width: u16,
 }
+/// Only the shared role or a remapped public peer, never the original RTL span.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ReviewIo {
+    Shared,
+    Peer(Id),
+}
 impl Port {
     pub(crate) fn diagram_label_width(&self) -> f32 {
         let suffix = if let Some(t) = self.real_type {
@@ -96,7 +104,7 @@ impl Port {
         14. + 7.5 * (self.name.chars().count() + suffix) as f32
     }
     pub fn shared_io(&self) -> bool {
-        self.rtl_span
+        self.review_io == Some(ReviewIo::Shared) || self.rtl_span
             .as_ref()
             .is_some_and(|(name, _)| name.ends_with(" (inout)"))
     }
@@ -130,6 +138,8 @@ impl Port {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Definition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_boundary: Option<ReviewBoundary>,
     #[serde(default,skip_serializing_if="std::ops::Not::not")]
     pub trace_blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,12 +151,22 @@ pub struct Definition {
     pub note: String,
     pub ports: Vec<Port>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ReviewBoundary {
+    pub limited: bool,
+    pub inferred: bool,
+    pub analog: bool,
+}
 impl Definition {
     // Existing hierarchical inouts retain two directional trace endpoints.
     // Pair only exact spans so mismatched partial slices stay addressable.
     pub fn io_peer(&self, p: &Port) -> Option<&Port> {
         if self.boundary_output.is_some() {
             return None;
+        }
+        if let Some(ReviewIo::Peer(id)) = p.review_io {
+            return self.ports.iter().find(|q| q.id == id && q.output != p.output
+                && q.width == p.width && q.review_io == Some(ReviewIo::Peer(p.id)));
         }
         let (name, offset) = p.rtl_span.as_ref()?;
         let base = name.strip_suffix(if p.output { " (output)" } else { " (input)" })?;
@@ -315,6 +335,7 @@ impl Project {
         self.definitions.insert(
             id,
             Definition {
+                review_boundary: None,
                 trace_blocked:false,
                 boundary_output: None,
                 rtl_type: None,
@@ -384,6 +405,7 @@ impl Project {
         self.definitions.get_mut(&def).unwrap().ports.push(Port {
             real_type: None,
             rtl_gap: None,
+            review_io: None,
             review_incomplete: false,
             rtl_pruned: false,
             rtl_range: None,

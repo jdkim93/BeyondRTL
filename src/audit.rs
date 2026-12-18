@@ -2,7 +2,7 @@
 //! the hidden intermediate vertices used to compute that influence.
 use crate::{
     hsr::{Blocks, Related},
-    model::{End, Id, Kind, Project},
+    model::{End, Id, Kind, Project, ReviewBoundary, ReviewIo},
     notes::{NoteTree, Notes, Part, Target},
     trace::{Graph, Path, Pin, Relation},
 };
@@ -228,6 +228,7 @@ struct Projection<'a> {
     root: &'a Project,
     graph: &'a Graph,
     selection: Selection,
+    inferred: BTreeSet<&'a str>,
     // The editable format requires unique port IDs on each sheet. Split shared
     // definitions so a reference in one occurrence cannot expose another.
     ports: BTreeMap<Address, Id>,
@@ -279,6 +280,25 @@ impl Projection<'_> {
                 original.push(host);
             }
             original.push(id);
+            // Snapshot policy at export time. A reviewer may have different
+            // local limits and never receives the original RTL type or log.
+            let mut instance_name = public_name(&inst.name);
+            if let Some(ty) = def.rtl_type.as_deref() {
+                let leaf = !src.modules.contains_key(ty) && !self.root.modules.contains_key(ty);
+                if leaf && def.kind == Kind::Module {
+                    let analog = ty.starts_with("SIW_analog_");
+                    public_def.review_boundary = Some(ReviewBoundary {
+                        limited: !def.trace_blocked && self.graph.stopped.contains(&original),
+                        inferred: self.inferred.contains(ty) || self.inferred.contains(def.name.as_str()),
+                        analog,
+                    });
+                    if ty.starts_with("SIW_failed_") || analog {
+                        let role = if analog { "Analog" } else { "Unresolved" };
+                        public_def.name = format!("{role} Logic {id}");
+                        instance_name = format!("{role}_{id}");
+                    }
+                }
+            }
             for port in &mut public_def.ports {
                 let pin = self
                     .graph
@@ -289,10 +309,23 @@ impl Projection<'_> {
                 self.ports.insert((occurrence.clone(), port.id), new_id);
                 self.public.insert(*pin, (occurrence.clone(), new_id));
                 port.id = new_id;
+                port.review_io = if port.shared_io() { Some(ReviewIo::Shared) } else { None };
                 port.rtl_span = None;
                 port.rtl_gap = None;
                 port.rtl_pruned = false;
                 port.review_incomplete = self.graph.uncertain_fanin.contains(pin);
+            }
+            for source in &def.ports {
+                if let Some(peer) = def.io_peer(source) {
+                    if let (Some(&pin), Some(&other)) = (
+                        self.ports.get(&(occurrence.clone(), source.id)),
+                        self.ports.get(&(occurrence.clone(), peer.id)),
+                    ) {
+                        if let Some(port) = public_def.ports.iter_mut().find(|p| p.id == pin) {
+                            port.review_io = Some(ReviewIo::Peer(other));
+                        }
+                    }
+                }
             }
             if let Some(key) = &def.rtl_type {
                 if let Some(body) = src.modules.get(key).or_else(|| self.root.modules.get(key)) {
@@ -312,7 +345,7 @@ impl Projection<'_> {
             out.instances.insert(
                 id,
                 crate::model::Instance {
-                    name: public_name(&inst.name),
+                    name: instance_name,
                     definition,
                     rtl_cell: None,
                     rtl_source: None,
@@ -483,8 +516,15 @@ impl References<'_> {
 }
 
 pub fn project(source: &Project) -> Result<Project, String> {
+    project_with_limits(source, crate::trace_settings::Limits::load())
+}
+
+pub(crate) fn project_with_limits(
+    source: &Project,
+    limits: crate::trace_settings::Limits,
+) -> Result<Project, String> {
     source.validate()?;
-    let g = Graph::build(source);
+    let g = Graph::with_limits(source, limits);
     let mut selection = Selection::default();
     selection.related(&[], &source.hsr);
     selection.notes(&[], &source.notes);
@@ -492,6 +532,9 @@ pub fn project(source: &Project) -> Result<Project, String> {
         root: source,
         graph: &g,
         selection,
+        inferred: source.import_diagnostics.iter()
+            .filter_map(|s| s.strip_prefix("Missing definition: ")?.split_whitespace().next())
+            .collect(),
         ports: BTreeMap::new(),
         public: BTreeMap::new(),
         modules: BTreeMap::new(),

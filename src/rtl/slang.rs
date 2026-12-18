@@ -46,6 +46,10 @@ impl Slang {
         fs::write(dir.join("annotations.py"), include_str!("annotations.py"))
             .map_err(|e| e.to_string())?;
         fs::write(dir.join("analyze.py"), include_str!("analyze.py")).map_err(|e| e.to_string())?;
+        fs::write(dir.join("isolation.py"), include_str!("isolation.py"))
+            .map_err(|e| e.to_string())?;
+        fs::write(dir.join("recovery.py"), include_str!("recovery.py"))
+            .map_err(|e| e.to_string())?;
         fs::write(dir.join("boundaries.py"), include_str!("boundaries.py"))
             .map_err(|e| e.to_string())?;
         fs::write(dir.join("analog.py"), include_str!("analog.py")).map_err(|e| e.to_string())?;
@@ -85,34 +89,169 @@ impl Slang {
         serde_json::from_slice(&out.stdout).map_err(|e| format!("Invalid Slang response: {e}"))
     }
     pub fn compile(&self, work: &tempfile::TempDir, name: &str) -> Result<Netlist, String> {
-        self.compile_attempt(work, name, false)
-    }
-    fn compile_attempt(
-        &self,
-        work: &tempfile::TempDir,
-        name: &str,
-        retried: bool,
-    ) -> Result<Netlist, String> {
-        let report = self.run(work, Some(name))?;
-        for message in &report.warnings {
-            super::progress::warn("SLANG", message);
+        use std::collections::BTreeSet;
+        let mut tried = BTreeSet::new();
+        let mut terminal = false;
+        let mut previous = None;
+        for pass in 0..=64 {
+            let report = self.run(work, Some(name)).map_err(|e| match &previous {
+                Some(cause) => format!("{cause}\nIsolation failed: {e}"),
+                None => e,
+            })?;
+            for message in &report.warnings {
+                super::progress::warn("SLANG", message);
+            }
+            let script = Self::script(name, report.sources, "unit");
+            let already_top = report
+                .stopped
+                .iter()
+                .any(|ty| ty == &format!("SIW_failed_top_{name}"));
+            let count = report.sources;
+            match self.compile_attempt(work, name, report, &script) {
+                Err(error)
+                    if !terminal
+                        && !already_top
+                        && (error.starts_with("RTL elaboration failed:")
+                            || error.starts_with("RTL check failed:")) =>
+                {
+                    super::progress::stage("Checking failed RTL boundaries")?;
+                    let located = error.contains("unit") && error.contains(".sv:");
+                    let mut mask = vec![];
+                    terminal = pass >= 63;
+                    if !terminal && (!located || !tried.insert(error.clone())) {
+                        mask = self.probe_hierarchy(work, name, count)?;
+                        terminal = mask.is_empty() || !tried.insert(format!("probe {mask:?}"));
+                    }
+                    let action = serde_json::json!({"error":error,"mask":mask,"top":terminal});
+                    fs::write(work.path().join("retry.json"), action.to_string())
+                        .map_err(|e| e.to_string())?;
+                    previous = Some(error);
+                }
+                result => return result,
+            }
         }
-        let files = (0..report.sources)
-            .map(|n| format!("unit{n}.sv"))
+        Err(previous.unwrap_or_else(|| "RTL recovery exhausted".into()))
+    }
+
+    fn script(name: &str, sources: usize, prefix: &str) -> String {
+        let files = (0..sources)
+            .map(|n| format!("{prefix}{n}.sv"))
             .collect::<Vec<_>>()
             .join(" ");
         // Preserve RAM boundaries. Lowering an entire SoC to individual
         // memory bits can exhaust the WASM runtime before JSON export.
-        let script = format!(
+        format!(
             "read_slang -j 1 --no-proc --no-synthesis-define --timescale 1ns/1ps --single-unit --keep-hierarchy --top {name} {files}\n\
              hierarchy -check -top {name}\ntee -o hierarchy.done log hierarchy\n\
              setattr -set keep 1 t:* t:$* %d\n\
              design -save original\nsetattr -set keep 1 w:*\nproc\ndelete t:$print\nmemory -nomap\n\
              write_json -noscopeinfo original.json\ntee -o original.done log original\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o checks.log check\ntee -o checks.done log checked\n\
              write_json -noscopeinfo design.json\n"
-        );
+        )
+    }
+
+    fn probe_hierarchy(
+        &self,
+        work: &tempfile::TempDir,
+        name: &str,
+        count: usize,
+    ) -> Result<Vec<String>, String> {
+        let dir = work.path();
+        let prepare = |mask: Option<&[String]>| -> Result<Vec<String>, String> {
+            super::progress::stage("Locating RTL failure by hierarchy")?;
+            let mut req = serde_json::json!({"count":count,"top":name});
+            if let Some(names) = mask {
+                req["mask"] = serde_json::json!(names);
+            }
+            fs::write(dir.join("probe.json"), req.to_string()).map_err(|e| e.to_string())?;
+            let mut cmd = Command::new(&self.0);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = super::progress::output(cmd.current_dir(dir).args([
+                "-B",
+                "-X",
+                "utf8",
+                "isolation.py",
+            ]))
+            .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(format!(
+                    "RTL hierarchy probe failed: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+        };
+        let mut candidates = prepare(None)?;
+        if candidates.is_empty() {
+            return Ok(vec![]);
+        }
+        let trial = Self::script(name, count, "probe");
+        let works = |names: &[String]| -> Result<bool, String> {
+            prepare(Some(names))?;
+            match elaborate(work, &trial) {
+                Ok(_) => Ok(true),
+                Err(e)
+                    if e.starts_with("RTL elaboration failed:")
+                        || e.starts_with("RTL check failed:") =>
+                {
+                    Ok(false)
+                }
+                Err(e) => Err(e),
+            }
+        };
+        // Keep the original selected top and parameter bindings for every test.
+        // Commit only a set whose removal actually restored the entire design.
+        if !works(&candidates)? {
+            return Ok(vec![]);
+        }
+        // Restore parents before leaves. If both halves contain errors,
+        // continue shrinking each half while holding the other cuts fixed.
+        let mut pending = vec![(0, candidates.len())];
+        let mut probes = 0;
+        while let Some((lo, hi)) = pending.pop() {
+            if hi - lo <= 1 || probes >= 24 {
+                continue;
+            }
+            let mid = lo + (hi - lo) / 2;
+            let mut left = candidates.clone();
+            left.drain(mid..hi);
+            probes += 1;
+            if works(&left)? {
+                candidates = left;
+                pending.push((lo, mid));
+                continue;
+            }
+            if probes >= 24 {
+                break;
+            }
+            let mut right = candidates.clone();
+            right.drain(lo..mid);
+            probes += 1;
+            if works(&right)? {
+                candidates = right;
+                pending.push((lo, lo + hi - mid));
+            } else {
+                // Process the higher range first, keeping lower indices stable.
+                pending.push((lo, mid));
+                pending.push((mid, hi));
+            }
+        }
+        Ok(candidates)
+    }
+
+    fn compile_attempt(
+        &self,
+        work: &tempfile::TempDir,
+        name: &str,
+        report: Analysis,
+        script: &str,
+    ) -> Result<Netlist, String> {
         let mut flattened = false;
-        let mut result = match elaborate(work, &script) {
+        let mut result = match elaborate(work, script) {
             Err(e)
                 if report.regions.is_empty()
                     && e.contains("hierarchical reference across preserved module boundary") =>
@@ -125,21 +264,6 @@ impl Slang {
                         .into(),
                 );
                 flat
-            }
-            Err(e)
-                if !retried
-                    && e.starts_with("RTL elaboration failed:")
-                    && e.contains("unit")
-                    && e.contains(".sv:") =>
-            {
-                // Only the staged copy is rewritten. The adapter must prove an
-                // unambiguous error inside a child body before retrying.
-                fs::write(work.path().join("isolate-error.txt"), &e)
-                    .map_err(|err| err.to_string())?;
-                super::progress::stage("Checking failed child boundaries")?;
-                return self
-                    .compile_attempt(work, name, true)
-                    .map_err(|reason| format!("{e}\nIsolation failed: {reason}"));
             }
             other => other?,
         };

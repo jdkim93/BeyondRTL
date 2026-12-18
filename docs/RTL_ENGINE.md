@@ -176,3 +176,38 @@ Yosys는 계층을 보존한 채 블록 내부를 최적화한다. 각 블록의
 `logic_blocks[id].paths`가 있으면 해당 블록에는 members와 bindings가 없다. 각 행은 포트 ID from, 출력 포트 ID 배열 to, 범위 transfer, 첫 순차 입력 stage 및 불확실성 uncertain을 보관한다. 시작점과 폭이 같은 매핑만 같은 행으로 합친다. parallel은 비트별 대응이고 나머지는 지정된 두 범위 사이의 전체 대응이다. 경로 합성은 두 전달 범위가 겹치는 부분만 통과시키며 내부 피드백에서 같은 핀·범위·단계·불확실성은 한 번만 처리한다. 출력에 이르는 경로가 없으면 빈 배열로 둔다. 블록 간 배선은 일반 connections로 보관한다.
 
 저장하지 않는 정보에는 내부 셀 이름, 모든 FF의 순서와 경유 횟수, 논리식, 클럭 주기 및 파형이 있다. 같은 입출력 영향성을 가진 두 식은 이 요약만으로 구별되지 않는다. 경로의 존재는 특정 입력 조건에서의 동작 보장이 아니다. 구버전 실행 파일은 paths를 해석하지 못하므로 새 프로젝트는 해당 기능을 지원하는 버전으로 연다.
+
+## 디지털 RTL 오류 격리
+
+Import는 분석용 사본에서만 오류 구간을 치환한다. 설계자가 정한 Logic Block의 경계와 오류 격리 범위는 독립적이다. `SIW_failed_`로 시작하는 격리 블록은 Problems에 원인과 함께 기록한다. Trace는 해당 블록의 입출력 사이에서 멈춘다. 다른 정상 경로와 출력 이후의 배선은 계속 추적할 수 있다. 저장 후 다시 열어도 이 구분을 유지한다.
+
+- 연속 할당과 인스턴스 출력이 겹치면 비트 구간별로 구동원을 나눠 중복 구간만 차단한다.
+- 같은 신호를 쓰는 프로세스를 연결해 충돌 그룹을 만든다. A와 B가 y를 쓰고 B와 C가 z를 쓰면 A·B·C를 함께 처리한다. y를 읽기만 하는 프로세스는 포함하지 않는다. 매크로 참조는 허용하되 전처리 지시문이 사라지는 편집은 거부한다.
+- 단일 에지 아래 나열한 단순 nonblocking 대입은 충돌 대상만 제거할 수 있다. blocking 대입의 실행 순서, 조건문 또는 부수 효과가 관여하면 분리 범위를 넓힌다. 반복 generate의 단일 프로세스가 동일한 모듈 신호 전체를 쓰는 경우 반복 구간을 한 번만 대체한다.
+- Yosys 오류는 출력한 RTL과 위치가 일치할 때 원인을 찾는다. 단순 nonblocking 대입의 우변으로 한정할 수 있으면 같은 폭의 미확정 신호로 대체해 FF와 제어 경로를 유지한다. 검증할 수 있는 단독 시뮬레이션 관찰 호출은 인수의 부수 효과를 확인한 뒤 제외한다.
+- Logic Block을 추출할 수 없는 경우 해당 그룹의 원래 대입문을 유지하고 그룹화 경고를 남긴다. 다른 그룹은 계속 추출한다.
+
+### 모듈 경계 확대와 재분석
+
+1. Slang이 한 번에 보고한 오류들을 모듈별로 모은다. 본체만 손상된 경우 선언된 인터페이스를 유지한다. 하위 모듈의 포트 선언이 손상되거나 인스턴스와 맞지 않으면 분석용 사본에서 해당 정의를 제외한다. 동명 모듈 후보가 여럿이면 임의로 고르지 않는다.
+2. 상위 모듈에서 연결식의 폭과 비트별 구동원, 사용처를 조사한다. 기존의 미정의 모듈 포트 추정기를 재사용한다. 다른 구동원이 있으면 입력, 다른 구동원이 없고 사용처가 있으며 유일한 출력 후보이면 출력으로 추정한다. 방향을 결정할 수 없으면 새 구동원을 만들지 않도록 읽기 전용 대체 핀을 사용한다. 오류 때문에 격리된 모듈은 핀 추정에 성공해도 내부 Trace가 차단된다.
+3. 포트를 열거하지 못하는 와일드카드 연결처럼 경계를 구성할 수 없으면 부모의 본체를 격리한다. 부모에서도 같은 문제가 있으면 상위로 계속 확대한다. 소스 정의 단위로 처리하므로 같은 정의를 공유하는 여러 인스턴스가 함께 영향을 받을 수 있다.
+4. Yosys가 위치를 보고하면 이전 격리 결과를 포함한 분석용 사본에 다음 수정을 적용한다. 위치가 없거나 같은 오류가 반복되면 원래 Top과 파라미터 연결을 유지한 채 하위 정의 집합을 나눠 시험 합성한다. 정상 합성으로 확인된 집합에서 제외 가능한 정의를 복구하며 여러 지점의 오류도 분리한다. 최초 검증 후 최대 24번의 분할 시험을 수행한다. 한도에 도달하면 마지막으로 검증된 집합이 최소 범위보다 넓을 수 있다.
+5. 같은 수준의 격리를 반복하지 않는다. Slang과 Yosys에는 각각 64회 안전 한도를 두며 최후에는 Top의 확인 가능한 포트만 보존한다. Top 헤더까지 깨진 경우 개별적으로 확인 가능한 명시적 ANSI 포트만 복원하므로 일부 핀이 빠질 수 있다. 파일 접근 실패, Top 식별 불가, 도구 실행 실패, 최종 결과 검증 실패 등은 오류로 반환한다. 취소는 복구 시도로 처리하지 않는다.
+
+### 결과 해석
+
+Import Review와 CLI의 `import_summary`는 디지털 Black box가 있으면 `Partial`, 없으면 `Complete`로 표시한다. `complete_sheets`와 `partial_sheets`는 각 시트에 직접 포함된 Black box를 기준으로 집계한다. 공유 시트는 한 번만 센다. `black_boxes`는 해당 시트들에 배치된 Black box 수이고 `failed`는 분석 실패로 내부 Trace를 차단한 수다. `Partial` 상태에서 Problems의 원인과 인스턴스 경로를 확인할 수 있다. `Complete`여도 그룹화 경고 등은 별도로 확인해야 한다.
+
+Slang과 Yosys가 설치된 환경에서 `cargo test -- --ignored recursive_ recovery_ overlap_ diagnostics_partial_and_initial`로 관련 회귀 테스트를 실행한다. `recursive_batch_keeps_healthy_sheets`는 512개 하위 모듈에 네 종류의 오류를 섞어 정상 시트와 진단의 저장 및 복원을 검증한다.
+
+## Review Copy boundaries
+
+Export contracts hidden paths to public endpoints. Each opaque occurrence records
+whether analysis failed, the exporter's port limit stopped Trace, pins were
+inferred, or the boundary models analog dependencies. A stopped path remains
+inconclusive after reopening. The recipient cannot recover omitted edges by
+raising local limits. Shared inout pins and reciprocal hierarchical pairs use
+public IDs. Generated failure and analog names are replaced with local labels.
+Original diagnostics and source spans stay in the design. Older copies retain
+any saved failure flag. Re-export from the design to recover missing metadata.

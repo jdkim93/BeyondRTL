@@ -88,6 +88,9 @@ impl Limits {
         if d.trace_blocked {
             return true;
         }
+        if let Some(boundary) = d.review_boundary {
+            return boundary.limited;
+        }
         let mut counts = [BTreeSet::new(), BTreeSet::new()];
         for q in &d.ports {
             // Count a split bus once, even with multiple bit ranges.

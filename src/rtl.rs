@@ -190,6 +190,9 @@ impl Netlist {
 /// A shared module definition is not expanded into every hierarchy path.
 #[derive(Default, serde::Serialize)]
 pub struct ImportSummary {
+    pub status: &'static str,
+    pub complete_sheets: usize,
+    pub partial_sheets: usize,
     pub sheets: usize,
     pub black_boxes: usize,
     pub trace_blocked: usize,
@@ -201,8 +204,24 @@ impl ImportSummary {
         let mut summary = Self::default();
         for sheet in std::iter::once(project).chain(project.modules.values()) {
             summary.sheets += 1;
+            let before = summary.black_boxes;
             for instance in sheet.instances.values() {
                 let d = &sheet.definitions[&instance.definition];
+                if d.trace_blocked && d.rtl_type.is_none() && d.review_boundary.is_none() {
+                    // Older review snapshots only retained the failure bit.
+                    summary.black_boxes += 1;
+                    summary.trace_blocked += 1;
+                    summary.failed += 1;
+                    continue;
+                }
+                if let Some(boundary) = d.review_boundary {
+                    if !boundary.analog {
+                        summary.black_boxes += 1;
+                        summary.trace_blocked += usize::from(d.trace_blocked || boundary.limited);
+                        summary.failed += usize::from(d.trace_blocked);
+                    }
+                    continue;
+                }
                 let Some(ty) = d.rtl_type.as_deref() else {
                     continue;
                 };
@@ -217,7 +236,13 @@ impl ImportSummary {
                 summary.trace_blocked += usize::from(limits.stop(d));
                 summary.failed += usize::from(d.trace_blocked);
             }
+            if summary.black_boxes > before {
+                summary.partial_sheets += 1;
+            } else {
+                summary.complete_sheets += 1;
+            }
         }
+        summary.status = if summary.black_boxes == 0 { "Complete" } else { "Partial" };
         summary
     }
 }
@@ -225,8 +250,8 @@ impl std::fmt::Display for ImportSummary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} sheets · {} black boxes · {} Trace blocked · {} unresolved",
-            self.sheets, self.black_boxes, self.trace_blocked, self.failed
+            "{} · {} sheets ({} partial) · {} black boxes · {} Trace blocked · {} unresolved",
+            self.status, self.sheets, self.partial_sheets, self.black_boxes, self.trace_blocked, self.failed
         )
     }
 }

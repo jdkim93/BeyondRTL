@@ -1,0 +1,311 @@
+"""Monotone recovery plan for one selected top. Edits apply to private copies only."""
+from collections import defaultdict
+from pathlib import Path
+import json
+import re
+import pyslang as sv
+from recovery import directives, Unsafe
+
+
+class ModuleFailure(ValueError):
+    def __init__(self, node, reason):
+        super().__init__(reason)
+        while node and node.kind.name != "ModuleDeclaration":
+            node = node.parent
+        self.owner = node.header.name.valueText if node else None
+
+
+class Retry(Exception):
+    """Restart elaboration after at least one new cut."""
+
+
+def modules(tree):
+    root = tree.root
+    nodes = root.members if root.kind.name == "CompilationUnit" else [root]
+    return [n for n in nodes if n.kind.name == "ModuleDeclaration"]
+
+
+def standalone(tree, node):
+    return tree.root == node or (tree.root.kind.name == "CompilationUnit"
+                                 and len(tree.root.members) == 1 and tree.root.members[0] == node)
+
+
+def body_span(n):
+    if not n.header.ports or n.endmodule.isMissing:
+        raise Unsafe("missing port list or endmodule")
+    start = n.header.sourceRange.end
+    if n.header.ports.kind.name == "NonAnsiPortList":
+        prefix = []
+        for m in n.members:
+            if m.kind.name not in ("PortDeclaration", "ParameterDeclarationStatement"):
+                break
+            prefix.append(m)
+        if not prefix or any(m.kind.name == "PortDeclaration" for m in n.members[len(prefix):]):
+            raise Unsafe("noncontiguous port declarations")
+        start = prefix[-1].sourceRange.end
+    elif n.header.ports.kind.name != "AnsiPortList":
+        raise Unsafe("unknown ports")
+    return start, n.endmodule.location
+
+
+def edit(raw, node, drop=False):
+    start, stop = node.sourceRange.start, node.sourceRange.end
+    if drop:
+        a, b = start.offset, stop.offset
+    else:
+        left, right = body_span(node)
+        if left.buffer != start.buffer or right.buffer != start.buffer:
+            raise Unsafe("cross-file body")
+        a, b = left.offset, right.offset
+    if (start.buffer != stop.buffer or node.endmodule.isMissing or b > len(raw)
+            or directives(raw[a:b]) or raw[node.endmodule.location.offset:node.endmodule.location.offset+9] != b"endmodule"):
+        raise Unsafe("unverified module extent")
+    raw[a:b] = re.sub(rb"[^\r\n]", b" ", raw[a:b])
+    if not drop:
+        raw[start.offset:start.offset] = b"(* blackbox *) "
+
+
+class Plan:
+    def __init__(self, top):
+        self.top = top
+        self.level = {}  # absent -> declared interface -> inferred interface -> parent
+        self.notes = {}
+        self.parents = defaultdict(set)
+        self.paths = {}
+        self.settings = None
+        self.index = None
+        self.inactive = {}
+        self.steps = 0
+
+    def advance(self, issues):
+        pending = list(issues)
+        seen = set()
+        changed = False
+        while pending:
+            name, level, reason = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name == self.top:
+                level = 1
+            elif level > 2:
+                for parent in self.parents[name] or {self.top}:
+                    pending.append((parent, self.level.get(parent, 0) + 1, reason))
+                continue
+            if level <= self.level.get(name, 0):
+                continue
+            self.level[name] = level
+            self.notes[name] = reason
+            changed = True
+        if not changed:
+            raise Unsafe("no new RTL boundary")
+        self.steps += 1
+        if self.steps >= 64:
+            self.level[self.top] = 1
+            self.notes[self.top] = "Recovery pass limit reached"
+        raise Retry()
+
+    def escalate(self, name, reason):
+        self.advance([(name, self.level.get(name, 0) + 1, reason)])
+
+    def remember(self, root):
+        def instance(n):
+            if n.kind.name == "Instance":
+                self.paths[n.hierarchicalPath] = n.definition.name
+        root.visit(instance)
+
+    def failure(self, error):
+        message = str(error)
+        for token in re.findall(r"[\w$]+(?:\[\d+\]|\.[\w$]+)*", message):
+            while token:
+                if token in self.paths:
+                    self.escalate(self.paths[token], message[:400])
+                token = token.rpartition(".")[0]
+        self.escalate(self.top, message[:400])
+
+    def render(self, tree, file, settings):
+        sm = tree.sourceManager
+        buf = tree.root.sourceRange.start.buffer
+        changes = []
+        if not self.level:
+            return tree
+        for n in modules(tree):
+            name = n.header.name.valueText
+            def link(x):
+                if isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation":
+                    self.parents[x.type.valueText].add(name)
+            n.visit(link)
+            if name in self.level:
+                changes.append((n, name))
+        if not changes:
+            return tree
+        raw = bytearray(sm.getSourceText(buf).removesuffix("\0").encode())
+        for n, name in reversed(changes):
+            try:
+                if n.sourceRange.start.buffer != buf:
+                    raise Unsafe("included module")
+                if (self.level[name] == 2 and n.endmodule.isMissing and standalone(tree, n)
+                        and not directives(raw)):
+                    # A truncated standalone child has no reliable end offset.
+                    raw = bytearray()
+                else:
+                    edit(raw, n, self.level[name] == 2)
+            except Unsafe as e:
+                if name == self.top:
+                    raise
+                self.escalate(name, str(e))
+        return sv.syntax.SyntaxTree.fromText(raw.decode(), sm, file.name, str(file) + ".repair", settings)
+
+    def diagnostics(self, trees, sources, errors):
+        issues = {}
+        for d in errors:
+            for tree, file in zip(trees, sources):
+                sm = tree.sourceManager
+                pos = sm.getFullyExpandedLoc(d.location)
+                if pos.buffer != tree.root.sourceRange.start.buffer:
+                    continue
+                for n in modules(tree):
+                    if not (n.sourceRange.start.offset <= pos.offset < n.sourceRange.end.offset or
+                            (n.endmodule.isMissing and standalone(tree, n))):
+                        continue
+                    name = n.header.name.valueText
+                    if str(d.code) in ("DiagCode(PortDoesNotExist)", "DiagCode(TooManyPortConnections)"):
+                        # A named binding error is reported at the parent call site.
+                        # Discard only the incompatible callee definition.
+                        callees = []
+                        def binding(x):
+                            if (isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation"
+                                    and x.sourceRange.start.offset <= pos.offset < x.sourceRange.end.offset):
+                                callees.append(x.type.valueText)
+                        n.visit(binding)
+                        if len(callees) == 1 and callees[0] != self.top:
+                            issues[callees[0]] = (2, f"{file}:{sm.getLineNumber(pos)} {d.code}")
+                            continue
+                    if n.endmodule.isMissing:
+                        if standalone(tree, n) and name != self.top:
+                            issues[name] = (2, f"{file}:{sm.getLineNumber(pos)} truncated module")
+                        continue
+                    try:
+                        start, end = body_span(n)
+                        inside = start.offset <= pos.offset < end.offset
+                    except Unsafe:
+                        inside = False
+                    if name == self.top and not inside:
+                        continue
+                    level = max(self.level.get(name, 0) + 1, 1 if inside else 2)
+                    reason = f"{file}:{sm.getLineNumber(pos)} {d.code}"
+                    if level > issues.get(name, (0, ""))[0]:
+                        issues[name] = (level, reason)
+        if issues:
+            self.advance([(name, *issue) for name, issue in issues.items()])
+
+    def report(self, warnings, stopped):
+        for name, level in self.level.items():
+            if name == self.top:
+                continue
+            stopped.add(name)
+            method = "inferred pins from parent" if level == 2 else "declared ports"
+            warnings.add(f"Black box {name}: {self.notes[name]} ({method}). Internal Trace disabled")
+
+
+def mask_units(texts, names):
+    """Apply a trial or committed module cut without touching the input files."""
+    result, found = [], set()
+    for text in texts:
+        raw = bytearray(text.encode())
+        for n in reversed(modules(sv.syntax.SyntaxTree.fromText(text))):
+            name = n.header.name.valueText
+            if name in names:
+                if name in found:
+                    raise Unsafe("duplicate definition")
+                edit(raw, n)
+                found.add(name)
+        result.append(raw.decode())
+    if found != set(names):
+        raise Unsafe("missing definition for module cut")
+    return result
+
+
+def candidates(texts, selected):
+    """Only probe reachable, independently replaceable source definitions."""
+    edges = defaultdict(set)
+    eligible = set()
+    for text in texts:
+        for n in modules(sv.syntax.SyntaxTree.fromText(text)):
+            name = n.header.name.valueText
+            if name.startswith(("SIW_", "siw_region_")) or "blackbox" in str(n.header):
+                continue
+            def visit(x):
+                if isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation":
+                    edges[name].add(x.type.valueText)
+            n.visit(visit)
+            try:
+                a, b = body_span(n)
+                if a.offset < b.offset:
+                    eligible.add(name)
+            except Unsafe:
+                pass
+    # Try deepest modules first so a successful leaf cut wins over its parent.
+    order, seen, pending = [], set(), [selected]
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name != selected and name in eligible:
+            order.append(name)
+        pending.extend(sorted(edges[name]))
+    return order[::-1]
+
+
+if __name__ == "__main__":
+    # The Rust worker runs each probe through its cancellable Yosys launcher.
+    import sys
+    request = json.loads(Path("probe.json").read_text(encoding="utf8"))
+    units = [Path(f"unit{i}.sv").read_bytes().decode() for i in range(request["count"])]
+    if "mask" not in request:
+        print(json.dumps(candidates(units, request["top"])))
+    else:
+        try:
+            trial = mask_units(units, request["mask"])
+        except Unsafe:
+            sys.exit(2)
+        for i, text in enumerate(trial):
+            Path(f"probe{i}.sv").write_bytes(text.encode())
+        print("[]")
+
+
+def partial_top(file, name, reason, stopped, settings):
+    """Keep independently verifiable explicit ANSI ports if the header is damaged."""
+    from boundaries import identifier, port, stub
+    manager = sv.SourceManager()
+    tree = sv.syntax.SyntaxTree.fromFile(str(file), manager, settings)
+    found = [n for n in modules(tree) if n.header.name.valueText == name and not (n.endmodule.isMissing and n.header.semi.isMissing)]
+    if len(found) != 1:
+        raise reason
+    n = found[0]
+    declarations = {}
+    ports = n.header.ports
+    if ports and ports.kind.name == "AnsiPortList":
+        for slot in ports.ports:
+            if slot.kind.name != "ImplicitAnsiPort":
+                continue
+            # Never import Slang's error types or guess missing widths/directions.
+            match = re.fullmatch(r"\s*(input|output|inout)\s+(?:(?:wire|reg|logic|signed|unsigned)\s+)*"
+                                 r"(?:\[\s*(\d+)\s*:\s*(\d+)\s*\]\s*)?([A-Za-z_]\w*)\s*",
+                                 str(slot), re.ASCII)
+            if not match:
+                continue
+            direction, left, right, key = match.groups()
+            size = abs(int(left or 0) - int(right or 0)) + 1
+            if size <= 65535:
+                declarations[key] = port(direction, key, size) if key not in declarations else None
+    args = [k for k, v in declarations.items() if v]
+    pins = [declarations[k] for k in args]
+    ty = "SIW_failed_top_" + identifier(name)
+    inst = "blocked_top"
+    while inst in args:
+        inst += "_"
+    stopped.add(ty)
+    warning = f"Black box {ty}: entire top {name} isolated. Partial interface ({len(args)} explicit pins). {str(reason).splitlines()[0][:400]}. Internal Trace disabled"
+    return [name], [stub(ty, pins), f"module {name}({', '.join(pins)}); {ty} {inst}({', '.join(args)}); endmodule"], [warning]

@@ -146,7 +146,7 @@ def _sheet(instance, regions):
     return dict(ports=ports,children=children,links=links,slices=slices)
 
 
-def collect(units, top, regions):
+def collect(units, top, regions, plan=None):
     if not top:
         return {}
     opts = sv.ast.CompilationOptions()
@@ -159,6 +159,8 @@ def collect(units, top, regions):
     root = comp.getRoot()
     errors = [d for d in comp.getAllDiagnostics() if d.isError()]
     if errors:
+        if plan is not None:
+            plan.diagnostics([tree], ["expanded RTL"], errors)
         raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     sheets = {}
 

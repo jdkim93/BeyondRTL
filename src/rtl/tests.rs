@@ -332,7 +332,7 @@ fn full_uart_from_top_file() {
 
 #[test]
 #[ignore = "requires Yosys"]
-fn ambiguous_active_module_is_rejected_and_inactive_branch_is_ignored() {
+fn ambiguous_active_module_is_isolated_and_inactive_branch_is_ignored() {
     let temp = tempfile::tempdir().unwrap();
     let top = temp.path().join("entry.sv");
     for sub in ["ip_a", "ip_b"] {
@@ -351,11 +351,9 @@ fn ambiguous_active_module_is_rejected_and_inactive_branch_is_ignored() {
     .unwrap();
     assert!(TopImport::open(&top).unwrap().compile("chosen").is_ok());
     std::fs::write(&top, "module chosen(output y); child u(y); endmodule").unwrap();
-    let error = TopImport::open(&top)
-        .unwrap()
-        .compile("chosen")
-        .err()
-        .unwrap();
+    let n = TopImport::open(&top).unwrap().compile("chosen").unwrap();
+    assert!(n.stopped.contains("child"));
+    let error = n.warnings.join(" ");
     assert!(
         error.contains("Ambiguous module child")
             && error.contains("ip_a")
@@ -858,24 +856,18 @@ fn check_mixed_cases(data: &str) {
         std::fs::write(&file, c.src).unwrap();
         let result = TopImport::open(&file).and_then(|top| top.compile("top"));
         if let Some(reason) = c.review {
-            if reason == "overlapping drivers" {
-                let net = result.unwrap_or_else(|e| panic!("{}: {e}",c.name));
-                let mut messages = net.warnings.clone();
-                let p = net.outline("top", &mut messages).unwrap();
-                let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
-                let g = crate::trace::Graph::build(&p);
-                assert!(messages.iter().any(|m|m.contains(&reason)), "{} {messages:?}",c.name);
-                assert_eq!(g.failed.len(),1,"{}",c.name);
-                let target = g.labels.iter().position(|v| v == "top/$outputs.y").unwrap();
-                for &id in &g.interface_pins {
-                    if g.pins[id].output {
-                        assert!(!g.query(id,None).pins.contains(&target), "{}", c.name);
-                    }
+            let net = result.unwrap_or_else(|e| panic!("{}: {e}",c.name));
+            let mut messages = net.warnings.clone();
+            let p = net.outline("top", &mut messages).unwrap();
+            let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+            let g = crate::trace::Graph::build(&p);
+            assert!(messages.iter().any(|m|m.contains(&reason)), "{} {messages:?}",c.name);
+            assert_eq!(g.failed.len(),1,"{}",c.name);
+            let target = g.labels.iter().position(|v| v == "top/$outputs.y").unwrap();
+            for &id in &g.interface_pins {
+                if g.labels[id].starts_with("top/$inputs.") {
+                    assert!(!g.query(id,None).pins.contains(&target), "{}", c.name);
                 }
-                continue;
-            }
-            if !result.err().is_some_and(|e| e.contains(&reason)) {
-                failures.push(format!("{}: expected review for {reason}", c.name));
             }
             continue;
         }
@@ -1161,12 +1153,9 @@ fn fixed_supplies() {
         );
     }
     std::fs::write(&f, source.replace("endmodule", "assign GND=a; endmodule")).unwrap();
-    assert!(TopImport::open(&f)
-        .unwrap()
-        .compile("top")
-        .err()
-        .unwrap()
-        .contains("Conflicting supply"));
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("Conflicting supply")));
+    assert_eq!(crate::trace::Graph::build(&p).failed.len(), 1);
 }
 
 #[test]
@@ -1195,9 +1184,9 @@ fn damaged_child_is_local() {
         .edges
         .iter()
         .any(|e| e.kind == crate::trace::Relation::Logic));
-    assert!(TopImport::open(&bad)
-        .and_then(|i| i.compile("bad"))
-        .is_err());
+    let (top, warnings) = TopImport::open(&bad).unwrap().design("bad").unwrap();
+    assert!(warnings.iter().any(|m| m.contains("entire top bad")));
+    assert_eq!(crate::trace::Graph::build(&top).failed.len(), 1);
     std::fs::write(
         &bad,
         "module bad(a,y); input a; output y; assign y=; endmodule",
@@ -1206,7 +1195,9 @@ fn damaged_child_is_local() {
     let n = TopImport::open(&f).unwrap().compile("top").unwrap();
     assert!(n.warnings.iter().any(|s| s.contains("Black box bad")));
     std::fs::write(&bad, "module bad(input a, output [ y);assign y=a;endmodule").unwrap();
-    assert!(TopImport::open(&f).unwrap().compile("top").is_err());
+    let (top, warnings) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert!(warnings.iter().any(|m| m.contains("inferred pins from parent")));
+    assert_eq!(crate::trace::Graph::build(&top).failed.len(), 1);
 }
 
 #[test]
@@ -1464,7 +1455,9 @@ fn semantic_child_failure_and_removed_ff() {
     for broken in ["module top(input a,output y);assign y=a&undeclared;endmodule",
  "module top(input a,output y);bad u(a,y);endmodule module bad(input [undeclared:0] a,output y);assign y=a;endmodule"]{
     std::fs::write(&f,broken).unwrap();
-    assert!(TopImport::open(&f).and_then(|i|i.compile("top")).is_err());
+    let (p, messages) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert_eq!(crate::trace::Graph::build(&p).failed.len(), 1, "{messages:?}");
+    assert!(messages.iter().any(|m|m.contains("UndeclaredIdentifier")));
  }
 }
 
@@ -2057,13 +2050,11 @@ endmodule"#;
     let dynamic = r#"module top(input clk, d, input [1:0] i, output logic [3:0] y);
 (* siw_block="store" *) always_ff @(posedge clk) y[i]<=d;
 endmodule"#;
-    let err = load(dynamic)
-        .err()
-        .expect("cannot infer a fixed write range");
-    assert!(
-        err.contains("store") && err.contains("dynamic write to y"),
-        "{err}"
-    );
+    std::fs::write(&file, dynamic).unwrap();
+    let (p, warnings) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(warnings.iter().any(|m| m.contains("store") && m.contains("dynamic write to y")));
+    let reference = load(&dynamic.replace("siw_block", "other")).unwrap();
+    assert_eq!(named_pairs(&p), named_pairs(&reference));
 }
 
 #[test]
@@ -2501,7 +2492,7 @@ fn diagnostics_partial_and_initial() {
         r.valid
             && r.analysis
                 .iter()
-                .any(|x| x.instance_path == "top/u" && x.message.contains("overlapping drivers")),
+                .any(|x| x.instance_path == "top/u/SIW_failed_bad_q_cut" && x.message.contains("overlapping drivers")),
         "{w:?} {:?}",
         r.analysis
     );
@@ -2645,4 +2636,522 @@ fn overlap_same_file_and_tristate_pads() {
         .query(pin("top/$inputs.a"), None)
         .pins
         .contains(&pin("top/$outputs.z")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recovery_oscillator_shared_macros_and_feedback() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.v");
+    let rtl = r#"`define C16_reference_ok_cnt 16
+`define C3_reference_ok_cnt 3
+module top(input ehosc_clk_delay,int_enh,ext_enh,pass,
+           output reg ehosc_ok_flag,output reg [7:0] ehosc_ok_cnt,output y,z);
+always @(negedge(ehosc_clk_delay))
+begin
+    if ((int_enh==1'b0) && (ext_enh==1'b0)) begin
+        ehosc_ok_flag = 1'b0;
+        ehosc_ok_cnt = 0;
+    end else if (int_enh) begin
+        if (ehosc_ok_cnt >= `C16_reference_ok_cnt) begin
+            ehosc_ok_flag = 1'b1;
+            ehosc_ok_cnt = `C16_reference_ok_cnt;
+        end else begin
+            ehosc_ok_flag = 1'b0;
+            ehosc_ok_cnt = ehosc_ok_cnt + 1;
+        end
+    end else begin
+        if (ehosc_ok_cnt >= `C3_reference_ok_cnt) begin
+            ehosc_ok_flag = 1'b1;
+            ehosc_ok_cnt = `C3_reference_ok_cnt;
+        end else begin
+            ehosc_ok_flag = 1'b0;
+            ehosc_ok_cnt = ehosc_ok_cnt + 1;
+        end
+    end
+end
+always @(int_enh or ext_enh)
+begin
+    if ((int_enh==1'b0) && (ext_enh==1'b0)) begin
+        ehosc_ok_flag = 1'b0;
+        ehosc_ok_cnt = 0;
+    end
+end
+assign y = pass & ehosc_ok_flag;
+assign z = int_enh;
+endmodule"#;
+    std::fs::write(&f, rtl).unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), rtl);
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    assert!(
+        p.import_diagnostics
+            .iter()
+            .any(|m| m.contains("ehosc_ok_flag")
+                && m.contains("ehosc_ok_cnt")
+                && m.contains("2 processes")),
+        "{w:?}"
+    );
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1, "{w:?}");
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let en = pin("top/$inputs.int_enh");
+    let y = pin("top/$outputs.y");
+    assert!(g.query(en, None).pins.contains(&pin("top/$outputs.z")));
+    assert!(g.query(pin("top/$inputs.pass"), None).pins.contains(&y));
+    assert!(!g.query(en, None).pins.contains(&y));
+    assert_eq!(
+        g.outcome(&g.query(en, Some(y))),
+        "Inconclusive · Trace blocked"
+    );
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recovery_groups_and_independent_statements() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input a,b,c,output reg x,y,z,q);
+always @(posedge a) begin x<=b; y<=c; end
+always @(posedge b) begin y<=a; z<=c; end
+always @(posedge c) z<=a;
+always @(posedge a) q<=b;
+always @(posedge b) q<=c;
+endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 2, "{w:?}");
+    assert!(w.iter().any(|m| m.contains("3 processes")), "{w:?}");
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let pins = g.query(pin("top/$inputs.b"), None).pins;
+    assert!(pins.contains(&pin("top/$outputs.x")));
+    for name in ["y", "z", "q"] {
+        assert!(!pins.contains(&pin(&format!("top/$outputs.{name}"))));
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recovery_yosys_rhs_keeps_clock_and_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input clk,b,output reg x,y);
+always @(posedge clk) begin
+    x <= $sin(b);
+    y <= b;
+end
+endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1, "{w:?}");
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let clk = pin("top/$inputs.clk");
+    let x = pin("top/$outputs.x");
+    let b = pin("top/$inputs.b");
+    assert!(g.query(clk, None).pins.contains(&x));
+    assert!(g.query(b, None).pins.contains(&pin("top/$outputs.y")));
+    assert!(!g.query(b, None).pins.contains(&x));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recovery_generated_writers_and_blocking_dependency() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input a,b,output reg x,y,z,output pass);
+for(genvar i=0;i<2;i++) begin:G
+    always @(posedge a) x<=i?b:a;
+end
+always @(posedge a) begin y=b; z=y; end
+always @(posedge b) y=a;
+assign pass=b;
+endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 2, "{w:?}");
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let b = pin("top/$inputs.b");
+    assert!(g.query(b, None).pins.contains(&pin("top/$outputs.pass")));
+    for name in ["x", "y", "z"] {
+        let dest = pin(&format!("top/$outputs.{name}"));
+        assert_eq!(
+            g.outcome(&g.query(b, Some(dest))),
+            "Inconclusive · Trace blocked"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recovery_observer_preserves_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input clk,b,output reg x);
+always @(posedge clk) begin
+    $shm_probe(b);
+    x <= b;
+end
+endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("$shm_probe")), "{w:?}");
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    assert!(g
+        .query(pin("top/$inputs.b"), None)
+        .pins
+        .contains(&pin("top/$outputs.x")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_header_inference_across_logic_and_parent_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    let leaf = dir.path().join("ehosc.sv");
+    let broken = "module EHOSC(input [7:0] I,output [ O);assign O=I;endmodule";
+    std::fs::write(&leaf, broken).unwrap();
+    for (link, expected) in [(".I(d),.O(q)", "EHOSC"), (".*", "controller")] {
+        let source = format!(
+            "module top(input clk,input [7:0] a,output [7:0] y,z);
+controller u(clk,a,y);
+assign z=~a;
+endmodule
+module controller(input clk,input [7:0] a,output logic [7:0] y);
+logic [7:0] d,q;
+always @(posedge clk) d<=a;
+EHOSC osc({link});
+assign y=q ^ a;
+endmodule"
+        );
+        std::fs::write(&file, &source).unwrap();
+        let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+        assert_eq!(std::fs::read_to_string(&leaf).unwrap(), broken);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        let summary = ImportSummary::new(&p);
+        assert_eq!(summary.status, "Partial");
+        assert_eq!(summary.failed, 1, "{w:?}");
+        let sheet = p.modules.get("controller").unwrap_or(&p);
+        let def = sheet
+            .definitions
+            .values()
+            .find(|d| d.rtl_type.as_deref() == Some(expected))
+            .unwrap_or_else(|| panic!("{w:?}"));
+        assert!(def.trace_blocked);
+        if link != ".*" {
+            assert!(def
+                .ports
+                .iter()
+                .any(|p| p.name == "I" && !p.output && p.width == 8));
+            assert!(def
+                .ports
+                .iter()
+                .any(|p| p.name == "O" && p.output && p.width == 8));
+            assert!(w.iter().any(|s| s.contains("inferred pins from parent")));
+        }
+        let g = crate::trace::Graph::build(&p);
+        let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+        assert!(g
+            .query(pin("top/$inputs.a"), None)
+            .pins
+            .contains(&pin("top/$outputs.z")));
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_slang_and_two_successive_yosys_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input clk,a,b,output reg x,y,output p,q,r,output reg m);
+broken u(a,p); semantic v(a,q);
+always @(posedge clk) x <= $sin(a);
+always @(posedge clk) y <= $cos(b);
+always @(posedge a) m<=b;
+always @(posedge b) m<=a;
+assign r=~a;
+endmodule
+module broken(input a,output y);assign y=;endmodule
+module semantic(input a,output y);assign y=not_declared;endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    assert_eq!(ImportSummary::new(&p).failed, 5, "{w:?}");
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    assert!(g
+        .query(pin("top/$inputs.a"), None)
+        .pins
+        .contains(&pin("top/$outputs.r")));
+    let pins = g.query(pin("top/$inputs.clk"), None).pins;
+    assert!(pins.contains(&pin("top/$outputs.x")) && pins.contains(&pin("top/$outputs.y")));
+    assert!(
+        crate::diagnostics::design(&p)
+            .analysis
+            .iter()
+            .filter(|x| x.code == "analysis_failed")
+            .count()
+            >= 5
+    );
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_locationless_loop_isolated_by_hierarchy() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input a,b,output y,z);
+good u(a,z);bad v(b,y);endmodule
+module good(input a,output y); assign y=~a;endmodule
+module bad(input a,output y); assign y=y^a;endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(p.modules.contains_key("good"), "{w:?}");
+    assert!(
+        w.iter()
+            .any(|m| m.contains("Black box bad: hierarchy probe")),
+        "{w:?}"
+    );
+    assert_eq!(ImportSummary::new(&p).failed, 1);
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_top_damaged_header_keeps_verified_ports_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input [7:0] a, output [ y);assign y=a;endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("Partial interface")), "{w:?}");
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1);
+    assert!(g.labels.iter().any(|s| s == "top/$inputs.a"));
+    assert!(!g.labels.iter().any(|s| s == "top/$outputs.y"));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_locationless_independent_failures_keep_healthy_siblings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input a,b,output y,z,s,t);
+good_a u(a,s);good_b v(b,t);bad_a x(a,y);bad_b w(b,z);endmodule
+module good_a(input a,output y);assign y=~a;endmodule
+module bad_a(input a,output y);assign y=y^a;endmodule
+module good_b(input b,output z);assign z=~b;endmodule
+module bad_b(input b,output z);assign z=z^b;endmodule",
+    )
+    .unwrap();
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(
+        p.modules.contains_key("good_a") && p.modules.contains_key("good_b"),
+        "{w:?}"
+    );
+    let summary = ImportSummary::new(&p);
+    assert_eq!(
+        (
+            summary.failed,
+            summary.complete_sheets,
+            summary.partial_sheets
+        ),
+        (2, 2, 1),
+        "{w:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_truncated_child_and_incompatible_port_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    let child = dir.path().join("child.sv");
+    std::fs::write(
+        &file,
+        "module top(input a,output y,z);child u(.I(a),.O(y));assign z=a;endmodule",
+    )
+    .unwrap();
+    for source in [
+        "module child(input a,output y);assign y=",
+        "module child(input a,output y);assign y=a;endmodule",
+    ] {
+        std::fs::write(&child, source).unwrap();
+        let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+        assert!(
+            w.iter()
+                .any(|m| m.contains("Black box child:") && m.contains("inferred pins")),
+            "{w:?}"
+        );
+        let g = crate::trace::Graph::build(&p);
+        let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+        let a = pin("top/$inputs.a");
+        assert!(g.query(a, None).pins.contains(&pin("top/$outputs.z")));
+        assert_eq!(
+            g.outcome(&g.query(a, Some(pin("top/$outputs.y")))),
+            "Inconclusive · Trace blocked"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn recursive_batch_keeps_healthy_sheets() {
+    use std::fmt::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("chip.sv");
+    let mut rtl = String::from("module chip(input a,output [511:0] y);\n");
+    for i in 0..512 {
+        writeln!(rtl, "unit{i} u{i}(.I(a),.O(y[{i}]));").unwrap();
+    }
+    rtl.push_str("endmodule\n");
+    for i in 0..512 {
+        let body = match i % 32 {
+            0 => "input I,output [ O);assign O=I;",
+            1 => "input I,output O);assign O=;",
+            2 => "input I,output O);assign O=unknown_name;",
+            3 => "input I,output reg O);always @(posedge I) O<=1;always @(negedge I) O<=0;",
+            _ => "input I,output O);assign O=~I;",
+        };
+        writeln!(rtl, "module unit{i}({body}endmodule").unwrap();
+    }
+    std::fs::write(&f, &rtl).unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("chip").unwrap();
+    let saved = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let summary = ImportSummary::new(&saved);
+    assert_eq!(summary.failed, 64, "{:?}", w.first());
+    assert_eq!(summary.complete_sheets, 448);
+    assert_eq!(summary.partial_sheets, 17);
+    assert_eq!(std::fs::read_to_string(f).unwrap(), rtl);
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn review_copy_keeps_blocked_paths_without_private_rtl() {
+    for (case, src) in [
+        (
+            "multi",
+            "module top(input a,b,output y,z);reg secret_count;
+            always @(posedge a) secret_count<=b;
+            always @(posedge b) secret_count<=a;
+            assign y=secret_count;assign z=a;endmodule",
+        ),
+        (
+            "inferred",
+            "module top(input a,b,output y,z);bad u(.I(a),.O(y));assign z=a;endmodule
+            module bad(input I,output [ O);assign O=I;endmodule",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("private_source.sv");
+        std::fs::write(&f, src).unwrap();
+        let (source, _) = TopImport::open(&f).unwrap().design("top").unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        crate::audit::save(&source, dst.path()).unwrap();
+        let data = std::fs::read_to_string(dst.path().join("project.json")).unwrap();
+        for token in [
+            "secret_count",
+            "SIW_failed",
+            "private_source.sv",
+            "import_diagnostics",
+            "rtl_span",
+        ] {
+            assert!(!data.contains(token), "{case}: {token}");
+        }
+        let saved = crate::project_files::load(dst.path()).unwrap();
+        let mut legacy = saved.clone();
+        for d in legacy.definitions.values_mut() {
+            d.review_boundary = None;
+        }
+        let legacy = Project::decode(&legacy.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(ImportSummary::new(&legacy).failed, 1);
+        assert_eq!(crate::trace::Graph::build(&legacy).failed.len(), 1);
+        for copy in [&saved, &crate::audit::project(&saved).unwrap()] {
+            let g = crate::trace::Graph::build(copy);
+            let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+            let a = pin("top/$inputs.a");
+            assert_eq!(
+                g.outcome(&g.query(a, Some(pin("top/$outputs.y")))),
+                "Inconclusive · Trace blocked"
+            );
+            assert_eq!(
+                g.outcome(&g.query(a, Some(pin("top/$outputs.z")))),
+                "Path found"
+            );
+            let summary = ImportSummary::new(copy);
+            assert_eq!((summary.status, summary.failed), ("Partial", 1));
+            let issues = crate::diagnostics::design(copy).analysis;
+            assert!(issues.iter().any(|m| m.code == "analysis_failed"
+                && m.message.contains("Inferred pins") == (case == "inferred")));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn review_copy_keeps_shared_pads_and_opaque_boundaries() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("top.sv");
+    std::fs::write(
+        &f,
+        "module top(input d,output y,z,q);wire w;io a(w,d,y);io b(w,d,z);assign q=w;endmodule
+        (* blackbox *) module io(inout p,input d,output y);endmodule",
+    )
+    .unwrap();
+    let (src, _) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let limited = crate::audit::project_with_limits(
+        &src,
+        crate::trace_settings::Limits {
+            inputs: 1,
+            outputs: 1,
+        },
+    )
+    .unwrap();
+    let limited = Project::decode(&limited.snapshot_bytes().unwrap()).unwrap();
+    let summary = ImportSummary::new(&limited);
+    assert_eq!((summary.trace_blocked, summary.failed), (2, 0));
+    assert_eq!(
+        crate::trace::Graph::with_limits(&limited, Default::default())
+            .stopped
+            .len(),
+        2
+    );
+    let copy = crate::audit::project(&src).unwrap();
+    let saved = Project::decode(&copy.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&saved);
+    assert_eq!(g.shared_io.len(), 2);
+    assert_eq!(ImportSummary::new(&saved).black_boxes, 2);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let b = pin("top/b.p");
+    assert!(g.query(pin("top/a.p"), Some(b)).pins.contains(&b));
+    assert!(!g
+        .query(pin("top/$inputs.d"), None)
+        .pins
+        .contains(&pin("top/$outputs.q")));
 }

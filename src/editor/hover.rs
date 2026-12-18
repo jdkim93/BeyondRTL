@@ -54,6 +54,7 @@ pub(super) fn port(
         width: 1,
         output,
         rtl_gap: None,
+        review_io: None,
         review_incomplete: false,
         rtl_pruned: false,
         rtl_range: None,
