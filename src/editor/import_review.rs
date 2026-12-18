@@ -158,6 +158,10 @@ impl Editor {
         } else if self.begin_review(project) {
             self.import_review.source = source;
             self.import_messages = warnings;
+            let summary = crate::rtl::ImportSummary::new(&self.project);
+            if summary.trace_blocked > 0 {
+                self.message = format!("Imported with restrictions · {summary}");
+            }
         }
     }
     pub(super) fn leave_rtl_review(&mut self) -> bool {
@@ -193,6 +197,7 @@ impl Editor {
         let source = self.comparison_target();
         self.changes = rtl_changes::compare(&source.project, incoming, &self.import_review.source);
         self.import_review.list.focus = None;
+        self.import_review.list.summary = crate::rtl::ImportSummary::new(incoming);
         self.log
             .info("MERGE", format!("{} changes", self.changes.len()));
         for change in &self.changes {

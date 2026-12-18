@@ -27,23 +27,41 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let ty = entry.file_type().map_err(|e| e.to_string())?;
-        if ty.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
-            collect(&entry.path(), files)?;
-        } else if ty.is_file() {
-            files.push(entry.path());
-            if files.len() % 64 == 0 {
-                super::progress::stage(format!(
-                    "Scanning RTL folder · {} files found",
-                    files.len()
-                ))?;
+#[derive(Default)]
+struct Discovery {
+    folders: usize,
+    rtl: usize,
+}
+impl Discovery {
+    fn report(&self, dir: &Path) -> Result<(), String> {
+        super::progress::stage(format!(
+            "{} folders · {} RTL files found\n{}",
+            self.folders, self.rtl, dir.display()
+        ))
+    }
+
+    fn collect(&mut self, dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+        self.folders += 1;
+        self.report(dir)?;
+        for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let ty = entry.file_type().map_err(|e| e.to_string())?;
+            if ty.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') {
+                self.collect(&entry.path(), files)?;
+                self.report(dir)?;
+            } else if ty.is_file() {
+                let path = entry.path();
+                if matches!(extension(&path).as_str(), "sv" | "v" | "vh" | "svh") {
+                    self.rtl += 1;
+                }
+                files.push(path);
+                if files.len() % 16 == 0 {
+                    self.report(dir)?;
+                }
             }
         }
+        self.report(dir)
     }
-    Ok(())
 }
 
 fn script_path(path: &Path) -> Result<String, String> {
@@ -117,8 +135,8 @@ impl TopImport {
         let work = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut files = Vec::new();
         super::progress::stage("Scanning RTL folder")?;
-        collect(&root, &mut files)?;
-        super::progress::stage(format!("Reading top file · {} files found", files.len()))?;
+        let mut scan = Discovery::default();
+        scan.collect(&root, &mut files)?;
         let mut entry = Self {
             slang: super::slang::Slang::installed(),
             top: path.to_owned(),
@@ -337,4 +355,28 @@ impl TopImport {
             reads.push_str(&self.read_command(file)?);
         }
     }
+}
+
+#[test]
+fn source_discovery_counts_folders_and_only_hdl_files() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    for name in ["top.v", "sub/lib.SV", "sub/defs.vh", "note.txt"] {
+        std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    let root = dir.path().to_owned();
+    let j = super::progress::Job::spawn(move || {
+        let mut files = Vec::new();
+        Discovery::default().collect(&root, &mut files)?;
+        Ok(files.len())
+    });
+    while !j.is_finished() {
+        std::thread::yield_now();
+    }
+    assert!(
+        j.status().starts_with("2 folders · 3 RTL files found"),
+        "{}",
+        j.status()
+    );
+    assert_eq!(j.join().unwrap().unwrap(), 4);
 }

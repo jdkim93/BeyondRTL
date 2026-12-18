@@ -399,7 +399,8 @@ impl Editor {
                     self.log.info(
                         "RTL",
                         format!(
-                            "Import complete · {} warnings · {:.2}s",
+                            "Import complete · {} · {} messages · {:.2}s",
+                            crate::rtl::ImportSummary::new(&project),
                             warnings.len(),
                             self.log.elapsed()
                         ),
@@ -446,12 +447,13 @@ impl Editor {
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.set_min_width(365.);
-                    let (current, percent) = job.overall();
-                    ui.add(
-                        ProgressBar::new(percent as f32 / 100.)
-                            .text(format!("Overall · {percent}%")),
-                    );
+                    ui.set_width(435.);
+                    let (current, _) = job.overall();
+                    let phases = crate::rtl::progress::PHASES;
+                    ui.strong(format!("Stage {} / {}   ·   {}", current + 1, phases.len(), phases[current]));
+                    ui.add(ProgressBar::new(current as f32 / phases.len() as f32)
+                        .text(format!("{} stages complete", current)));
+                    ui.separator();
                     for (i, name) in crate::rtl::progress::PHASES.iter().enumerate() {
                         let label = format!("{}. {name}", i + 1);
                         if i == current {
@@ -465,7 +467,7 @@ impl Editor {
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(job.status());
+                        ui.add(Label::new(job.status()).wrap());
                     });
                     if ui.button("Cancel").clicked() {
                         job.cancel();

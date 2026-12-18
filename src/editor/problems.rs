@@ -406,7 +406,23 @@ impl Editor {
                 });
                 ui.separator();
                 match tab {
-                    Tab::Follow => self.inbox_content(ui),
+                    Tab::Follow => {
+                        let p = &mut self.problems;
+                        let blocked = p.rows.iter().filter(|r| r.trace == "Blocked").count();
+                        if blocked > 0 {
+                            if ui
+                                .button(format!("Review blocked Trace paths ({blocked})"))
+                                .clicked()
+                            {
+                                p.open = Some(Tab::List);
+                                p.local = false;
+                                p.level = None;
+                                p.filter = "Blocked".into();
+                            }
+                            ui.separator();
+                        }
+                        self.inbox_content(ui);
+                    }
                     Tab::Output => {
                         self.problems.read_log(self.root().log.path());
                         ui.small("Session log · latest 128 KiB");

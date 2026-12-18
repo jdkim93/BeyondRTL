@@ -28,6 +28,7 @@ fn compile(file: &File, root: Option<&File>, a: &Args) -> Result<(Project, Value
     };
     let (p, warnings) = input.design(&top)?;
     out["top"] = json!(top);
+    out["import_summary"] = json!(crate::rtl::ImportSummary::new(&p));
     a.page(&mut out, "warnings", warnings);
     Ok((p, out))
 }
@@ -52,6 +53,7 @@ pub(super) fn analyze(file: &File, a: &Args) -> Result<Value, String> {
             .map_err(|e| format!("Cannot create {name}: {e}"))?;
         out["output"] = json!(name);
     }
+    a.page(&mut out, "analysis", crate::diagnostics::findings(&p));
     a.page(&mut out,"sheets",std::iter::once(&p).chain(p.modules.values()).map(|s|json!({"name":s.name,"instances":s.instances.len(),"logic_blocks":s.logic_blocks.len(),"signal_groups":s.groups.len(),"wires":s.connections.len()})));
     Ok(out)
 }

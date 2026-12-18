@@ -23,10 +23,17 @@ def signal_lanes(expr):
             return [v for part in parts for v in part]
     elif kind in ('RangeSelect','ElementSelect'):
         base = expr.value
-        if not base.type.hasFixedRange or base.kind.name != 'NamedValue':
+        if not base.type.hasFixedRange:
             return None
         bounds = base.type.fixedRange
-        if bounds.width != base.type.bitWidth:
+        packed = base.type.isIntegral
+        if not packed and (not base.type.isUnpackedArray or kind != 'ElementSelect'):
+            return None
+        # Slang counts packed bits from the right and unpacked elements
+        # from the left. Each outer index spans a whole inner element.
+        stride, rem = divmod(base.type.bitstreamWidth, bounds.width)
+        width = expr.type.bitstreamWidth
+        if rem or not stride or not width or width % stride:
             return None
         if kind == 'ElementSelect':
             right = _constant(expr.selector)
@@ -36,12 +43,20 @@ def signal_lanes(expr):
             start = _constant(expr.left)
             if start is None:
                 return None
-            low = start if expr.selectionKind.name == 'IndexedUp' else start-expr.type.bitWidth+1
-            right = low if bounds.isDescending else low+expr.type.bitWidth-1
-        if right is not None and bounds.containsPoint(right):
-            offset = bounds.translateIndex(right)
-            if 0 <= offset and offset + expr.type.bitWidth <= bounds.width:
-                return [(base.symbol.hierarchicalPath, offset, expr.type.bitWidth)]
+            count = width // stride
+            low = start if expr.selectionKind.name == 'IndexedUp' else start-count+1
+            right = low if bounds.isDescending else low+count-1
+        if right is None or not bounds.containsPoint(right):
+            return None
+        index = bounds.translateIndex(right) if packed else abs(right - bounds.left)
+        offset = index * stride
+        if base.kind.name == 'NamedValue' and base.symbol.kind.name in ('Net','Variable'):
+            lanes = [(base.symbol.hierarchicalPath, 0, base.type.bitstreamWidth)]
+        else:
+            lanes = signal_lanes(base)
+        if lanes and len(lanes) == 1 and offset + width <= lanes[0][2]:
+            name, start, _ = lanes[0]
+            return [(name, start + offset, width)]
     return None
 
 

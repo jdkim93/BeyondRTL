@@ -681,7 +681,7 @@ fn qualified_package_type_across_files() {
 
 #[test]
 #[ignore = "requires pyslang"]
-fn ambiguous_cells_stop_trace_but_driver_conflicts_still_fail() {
+fn ambiguous_cells_and_driver_conflicts_stop_trace() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("source.sv");
     for body in [
@@ -703,12 +703,17 @@ fn ambiguous_cells_stop_trace_but_driver_conflicts_still_fail() {
         "module top(input [3:0] a,output [3:0] y);assign y=a; assign y[1:0]=a[3:2];endmodule",
     )
     .unwrap();
-    assert!(TopImport::open(&file)
-        .unwrap()
-        .compile("top")
-        .err()
-        .unwrap()
-        .contains("overlapping drivers"));
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("overlapping drivers")), "{w:?}");
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap_or_else(|| panic!("{s} {:?}",g.labels));
+    assert_eq!(g.failed.len(), 1);
+    for (slice, connected) in [("1:0",false),("3:2",true)] {
+        let a = pin(&format!("top/$inputs.a[{slice}]"));
+        let y = pin(&format!("top/$outputs.y[{slice}]"));
+        assert_eq!(g.query(a, None).pins.contains(&y), connected);
+    }
 }
 
 #[test]
@@ -853,6 +858,22 @@ fn check_mixed_cases(data: &str) {
         std::fs::write(&file, c.src).unwrap();
         let result = TopImport::open(&file).and_then(|top| top.compile("top"));
         if let Some(reason) = c.review {
+            if reason == "overlapping drivers" {
+                let net = result.unwrap_or_else(|e| panic!("{}: {e}",c.name));
+                let mut messages = net.warnings.clone();
+                let p = net.outline("top", &mut messages).unwrap();
+                let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+                let g = crate::trace::Graph::build(&p);
+                assert!(messages.iter().any(|m|m.contains(&reason)), "{} {messages:?}",c.name);
+                assert_eq!(g.failed.len(),1,"{}",c.name);
+                let target = g.labels.iter().position(|v| v == "top/$outputs.y").unwrap();
+                for &id in &g.interface_pins {
+                    if g.pins[id].output {
+                        assert!(!g.query(id,None).pins.contains(&target), "{}", c.name);
+                    }
+                }
+                continue;
+            }
             if !result.err().is_some_and(|e| e.contains(&reason)) {
                 failures.push(format!("{}: expected review for {reason}", c.name));
             }
@@ -2372,12 +2393,11 @@ fn shared_inout_preserves_direct_links_without_internal_trace() {
         }
     }
     std::fs::write(&file,"module top(input a,b); wire [1:0] w;io x(w[0]);io y(w[0]);assign w[1]=a;assign w[1]=b;endmodule module io(inout p);endmodule").unwrap();
-    assert!(TopImport::open(&file)
-        .unwrap()
-        .design("top")
-        .err()
-        .unwrap()
-        .contains("overlapping drivers"));
+    let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|m| m.contains("overlapping drivers") && m.contains("1..1")), "{w:?}");
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1);
+    assert!(!g.shared_io.is_empty());
 }
 
 #[test]
@@ -2523,4 +2543,106 @@ fn diagnostics_partial_and_initial() {
     .unwrap();
     let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
     assert_eq!(crate::trace::Graph::build(&p).failed.len(), 1, "{w:?}");
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn shared_inout_array_lanes() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    for (decl, bit) in [
+        ("wire [1:0][3:0] w", "w[1][2]"),
+        ("wire [0:1][3:0] w", "w[0][2]"),
+        ("wire [3:0] w[2]", "w[1][2]"),
+        ("wire w[2]", "w[0]"),
+        ("wire [3:0] w[3:2]", "w[3][0]"),
+    ] {
+        let rtl = format!("module top(output y); {decl}; io x({bit}),z({bit}),t({bit}); assign y={bit}; endmodule module io(inout wire p);endmodule");
+        std::fs::write(&f, &rtl).unwrap();
+        let (p, w) = TopImport::open(&f)
+            .unwrap()
+            .design("top")
+            .unwrap_or_else(|e| panic!("{rtl}: {e}"));
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        let g = crate::trace::Graph::build(&p);
+        assert!(g.failed.is_empty(), "{rtl} {w:?}");
+        let pin = |s: &str| {
+            g.labels
+                .iter()
+                .position(|v| v == s)
+                .unwrap_or_else(|| panic!("{s} {:?}", g.labels))
+        };
+        let pins = g.query(pin("top/x.p"), None).pins;
+        for target in ["top/z.p", "top/t.p", "top/$outputs.y"] {
+            assert!(pins.contains(&pin(target)), "{rtl} {w:?}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn overlap_outputs_preserve_unaffected_logic() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    let rtl = "module top(input a,b,output y,z); io x(a,y),q(b,y);assign z=a;endmodule module io(input i,output o);assign o=i;endmodule";
+    std::fs::write(&f, rtl).unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), rtl);
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1, "{w:?}");
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let pins = g.query(pin("top/$inputs.a"), None).pins;
+    assert!(pins.contains(&pin("top/$outputs.z")));
+    assert!(!pins.contains(&pin("top/$outputs.y")));
+    assert!(crate::diagnostics::design(&p)
+        .analysis
+        .iter()
+        .any(|x| x.code == "analysis_failed" && x.message.contains("overlapping drivers")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn overlap_unisolatable_top_keeps_only_verified_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    let rtl = "module top(input a,b,output y); for(genvar i=0;i<2;i++) begin:G assign y=i?a:b;end endmodule";
+    std::fs::write(&f, rtl).unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    assert!(w.iter().any(|s| s.contains("entire top")), "{w:?}");
+    let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 1);
+    let pin = |s: &str| {
+        g.labels
+            .iter()
+            .position(|v| v == s)
+            .unwrap_or_else(|| panic!("{:?}", g.labels))
+    };
+    assert!(!g
+        .query(pin("top/$inputs.a"), None)
+        .pins
+        .contains(&pin("top/$outputs.y")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn overlap_same_file_and_tristate_pads() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("top.sv");
+    let rtl = "module top(input a,b,output y,z);wire w;io x(w),q(w);
+        assign w=a?1'b0:1'bz;assign w=b?1'b1:1'bz;assign z=a;
+        bad u(a,b,y);endmodule
+        module bad(input a,b,output y); assign y=a;assign y=b;endmodule
+        module io(inout p);endmodule";
+    std::fs::write(&f, rtl).unwrap();
+    let (p, w) = TopImport::open(&f).unwrap().design("top").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    assert_eq!(g.failed.len(), 2, "{w:?}");
+    assert!(!g.shared_io.is_empty());
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    assert!(g
+        .query(pin("top/$inputs.a"), None)
+        .pins
+        .contains(&pin("top/$outputs.z")));
 }

@@ -6,19 +6,27 @@ import re
 import shutil
 
 
-def progress(label, done, total):
-    if os.environ.get("SIW_PROGRESS") and (done % 16 == 0 or done == total):
+_retry = Path("isolate-error.txt").is_file()
+
+
+def progress(label, done, total, detail=""):
+    if os.environ.get("SIW_PROGRESS") and (done % 16 == 0 or done == total or total <= 16):
         try:
             start, end = {
-                "Staging RTL files": (0, 85), "Reading compilation units": (0, 10),
+                "Staging RTL files": (0, 85), "Loading dependencies": (0, 10), "Reading top declarations": (85, 100),
                 "Checking hierarchy": (10, 15), "Indexing sources": (15, 40),
                 "Slang analysis": (45, 60), "Checking cell boundaries": (60, 65),
                 "Expanding compilation units": (65, 75), "Resolving port connections": (80, 90),
                 "Preparing digital units": (90, 100)
             }.get(label, (0, 0))
             pct = start + (end-start)*done//max(total, 1)
-            Path("progress.txt").write_text(
-                f"{pct}|{label} · {done} / {total} · {total-done} remaining", encoding="utf8")
+            if total > 1 or label in ("Loading dependencies", "Indexing sources", "Checking instance drivers"):
+                label += f" · {done} / {total} · {total-done} remaining"
+            if _retry:
+                detail = "Recovery 1 / 1 · " + detail
+            if detail:
+                label = detail.rstrip(" ·") + "\n" + label
+            Path("progress.txt").write_text(f"{pct}|{label}", encoding="utf8")
         except OSError:
             pass
 

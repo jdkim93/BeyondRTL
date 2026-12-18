@@ -9,6 +9,7 @@ pub(super) struct List {
     kept: bool,
     query: String,
     diagnostics: bool,
+    pub(super) summary: crate::rtl::ImportSummary,
 }
 
 #[derive(Default, PartialEq, Debug)]
@@ -246,6 +247,9 @@ impl List {
                 ui.add(Label::new(RichText::new(format!("{}   /   {top}",path.display())).weak()).truncate());
             }
             ui.separator();
+            if self.summary.trace_blocked > 0 {
+                ui.colored_label(ui.visuals().warn_fg_color,format!("Imported with restrictions · {}",self.summary));
+            }
             if self.diagnostics{
                 ScrollArea::vertical().id_salt("import-details").max_height(98.).show(ui,|ui|{
                     for item in &rtl.import_diagnostics{ui.label(item);}

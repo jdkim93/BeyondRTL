@@ -252,7 +252,7 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
         bidir = defaultdict(list)
         for s in members:
             if s.kind.name == "Port" and s.direction.name == "InOut" and s.internalSymbol:
-                bidir[s.internalSymbol.hierarchicalPath].append((0, s.type.bitWidth))
+                bidir[s.internalSymbol.hierarchicalPath].append((0, s.type.bitstreamWidth))
             if s.kind.name == "Instance":
                 for link in s.portConnections:
                     if link.port.kind.name == "Port" and link.port.direction.name == "InOut" and link.expression:
@@ -353,7 +353,19 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
             direction = next(iter(directions)) if len(directions)==1 else "unknown"
             types[ty][key].add((direction,width))
 
-    root.visit(inspect)
+    # Count elaborated instances without expanding any extra hierarchy.
+    from staging import progress
+    instances = []
+
+    def collect(node):
+        if node.kind.name == "Instance":
+            instances.append(node)
+
+    root.visit(collect)
+    progress("Checking instance drivers", 0, len(instances))
+    for i, instance in enumerate(instances, 1):
+        inspect(instance)
+        progress("Checking instance drivers", i, len(instances))
     if conflicts:
         conflicts[0].all = conflicts
         raise conflicts[0]

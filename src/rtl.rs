@@ -185,3 +185,48 @@ impl Netlist {
         Ok(project)
     }
 }
+
+/// Count each imported sheet once, matching the CLI sheets collection.
+/// A shared module definition is not expanded into every hierarchy path.
+#[derive(Default, serde::Serialize)]
+pub struct ImportSummary {
+    pub sheets: usize,
+    pub black_boxes: usize,
+    pub trace_blocked: usize,
+    pub failed: usize,
+}
+impl ImportSummary {
+    pub fn new(project: &Project) -> Self {
+        let limits = crate::trace_settings::Limits::load();
+        let mut summary = Self::default();
+        for sheet in std::iter::once(project).chain(project.modules.values()) {
+            summary.sheets += 1;
+            for instance in sheet.instances.values() {
+                let d = &sheet.definitions[&instance.definition];
+                let Some(ty) = d.rtl_type.as_deref() else {
+                    continue;
+                };
+                if d.kind != crate::model::Kind::Module
+                    || ty.starts_with("SIW_analog_")
+                    || project.modules.contains_key(ty)
+                    || sheet.modules.contains_key(ty)
+                {
+                    continue;
+                }
+                summary.black_boxes += 1;
+                summary.trace_blocked += usize::from(limits.stop(d));
+                summary.failed += usize::from(d.trace_blocked);
+            }
+        }
+        summary
+    }
+}
+impl std::fmt::Display for ImportSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} sheets · {} black boxes · {} Trace blocked · {} unresolved",
+            self.sheets, self.black_boxes, self.trace_blocked, self.failed
+        )
+    }
+}

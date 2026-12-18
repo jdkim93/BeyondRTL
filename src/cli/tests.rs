@@ -262,3 +262,26 @@ fn blocked_is_not_a_negative_trace_result() {
     assert!(r["reachable"].is_null());
     assert_eq!(r["blocked"][0], "top/broken");
 }
+
+#[test]
+#[ignore = "requires installed RTL tools"]
+fn import_reports_blocked_trace_after_reload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let rtl = tmp.path().join("top.sv");
+    let out = tmp.path().join("saved.json");
+    std::fs::write(
+        &rtl,
+        "module top(input a,b, output q);assign q=a;assign q=b;endmodule",
+    )
+    .unwrap();
+    let imported = call("analyze", &rtl, &["--output", out.to_str().unwrap()]).unwrap();
+    assert_eq!(imported["import_summary"]["trace_blocked"], 1);
+    assert_eq!(imported["import_summary"]["failed"], 1);
+    let saved = call("issues", &out, &[]).unwrap();
+    assert_eq!(imported["analysis"], saved["analysis"]);
+    assert!(saved["analysis"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["code"] == "analysis_failed" && r["trace"] == "Blocked"));
+}

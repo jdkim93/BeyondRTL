@@ -129,7 +129,15 @@ pub fn warn(source: &str, warning: &str) {
             } else {
                 source
             };
-            s.log.write("WARN", area, warning);
+            let level = if warning.starts_with("Black box ")
+                && warning.contains("Internal Trace disabled")
+                && !warning.contains("disabled by port limits")
+            {
+                "ERROR"
+            } else {
+                "WARN"
+            };
+            s.log.write(level, area, warning);
         }
     });
 }
@@ -220,7 +228,13 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
             } else if is_yosys && dir.join("analyze.py").exists() {
                 let done = markers.iter().take_while(|f| dir.join(f).exists()).count();
                 advance(2, done as f32 / 4.);
-                let _ = count("Yosys steps", done, 4);
+                let work = [
+                    "Reading hierarchy",
+                    "Capturing original logic",
+                    "Optimizing and checking",
+                    "Exporting netlist",
+                ];
+                let _ = stage(format!("Yosys step {} / 4 · {}", done + 1, work[done]));
             }
         }
         thread::sleep(Duration::from_millis(100));

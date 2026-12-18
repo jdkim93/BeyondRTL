@@ -464,7 +464,7 @@ pub struct Finding {
 }
 
 // Analysis failures do not invalidate a structurally sound saved project.
-fn findings(root: &Project) -> Vec<Finding> {
+pub(crate) fn findings(root: &Project) -> Vec<Finding> {
     use Severity::*;
     let limits = crate::trace_settings::Limits::load();
     let mut messages: BTreeMap<&str, Vec<&str>> = BTreeMap::new();

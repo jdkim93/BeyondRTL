@@ -108,19 +108,76 @@ def lower_supplies(text, warnings):
     return raw.decode()
 
 
-def isolate_top_writers(tree, file, selected, conflicts, settings, warnings, stopped):
-    """Keep other top-level logic intact only for standalone, single-target writers.
-    No guessed input/output widths, part writes, macros or procedural side effects.
-    """
+def split_net(d, raw, buf, edits, cells, stopped, warnings):
+    """Keep each actual producer. Cut only the intervals with several producers."""
+    import re
+    from boundaries import identifier, port, stub
+    signal = d.signal
+    bounds = signal.type.fixedRange
+    if bounds.width != signal.type.bitWidth:
+        raise d
+    base = identifier(signal.name)
+    prefix = "SIW_failed_" + base
+    if prefix.encode() in raw:
+        raise d
+    sources, cuts = [], set()
+    for i, driver in enumerate(d.drivers):
+        loc = driver.sourceRange
+        a, b = loc.start.offset, loc.end.offset
+        kind = driver.containingSymbol.kind.name
+        if (kind not in ("ContinuousAssign", "Instance") or
+                (kind == "Instance" and not driver.isUnidirectionalPort) or
+                loc.start.buffer != buf or loc.end.buffer != buf or (a, b) in edits):
+            raise d
+        lo, hi = driver.bounds
+        hi += 1
+        if not 0 <= lo < hi <= bounds.width:
+            raise d
+        # A generated, implicit, dynamic or compound lvalue cannot be
+        # redirected by replacing a single literal source span.
+        target = raw[a:b].decode()
+        if not re.fullmatch(re.escape(base) + r"(?:\s*\[\s*\d+\s*(?::\s*\d+\s*)?\])?", target):
+            raise d
+        wire = f"{prefix}_driver{i}"
+        edits[a,b] = wire.encode()
+        sources.append((lo, hi, wire))
+        cuts.update((lo, hi))
+    body = []
+    wires = [f"wire [{hi-lo-1}:0] {w};" for lo, hi, w in sources]
+    cuts = sorted(cuts)
+    def index(n):
+        return bounds.right + (n if bounds.isDescending else -n)
+    for lo, hi in zip(cuts, cuts[1:]):
+        args = [f"{w}[{hi-a-1}:{lo-a}]" for a,b,w in sources if a <= lo and hi <= b]
+        if not args:
+            continue
+        dst = base if bounds.width == 1 else f"{base}[{index(hi-1)}:{index(lo)}]"
+        if len(args) == 1:
+            body.append(f"assign {dst} = {args[0]};")
+            continue
+        ty = f"{prefix}_bits{hi-1}_{lo}"
+        ports = [port("input", f"D{i}", hi-lo) for i in range(len(args))]
+        cells.append(stub(ty, ports + [port("output", "Y", hi-lo)]))
+        body.append(f"{ty} {ty}_cut({', '.join(args + [dst])});")
+        stopped.add(ty)
+        warnings.add(f"Black box {ty}: {d.code}. Internal Trace disabled")
+    return " ".join(wires), " ".join(body)
+
+
+def isolate_top_writers(tree, file, selected, conflicts, settings, warnings, stopped, edits):
+    """Split direct net drivers or isolate whole single-target procedures."""
     from boundaries import identifier, port, stub
     sm = tree.sourceManager
     buf = tree.root.sourceRange.start.buffer
     raw = bytearray(sm.getSourceText(buf).removesuffix("\0").encode())
-    edits, cells = {}, []
+    cells, declarations = [], []
     for d in conflicts:
         signal = d.signal
         if signal.hierarchicalPath != selected + "." + signal.name or not signal.type.isIntegral:
             raise d
+        if all(x.containingSymbol.kind.name in ("ContinuousAssign", "Instance") for x in d.drivers):
+            declarations.append(split_net(d, raw, buf, edits, cells, stopped, warnings))
+            continue
         if any(x.bounds != (0, signal.type.bitWidth - 1) for x in d.drivers):
             raise d
         inputs, spans = {}, set()
@@ -169,6 +226,18 @@ def isolate_top_writers(tree, file, selected, conflicts, settings, warnings, sto
         edits[min(spans)] = f"{ty} {inst}({args});".encode()
         stopped.add(ty)
         warnings.add(f"Black box {ty}: {d.code}. Internal Trace disabled")
+    if declarations:
+        root = tree.root
+        nodes = root.members if root.kind.name == "CompilationUnit" else [root]
+        top = next(n for n in nodes if n.kind.name == "ModuleDeclaration" and n.header.name.valueText == selected)
+        start = top.header.sourceRange.end
+        if start.buffer != buf:
+            raise conflicts[0]
+        # Declare wires before use, but drive the original net after its declaration.
+        wires, logic = zip(*declarations)
+        edits[start.offset,start.offset] = (" "+" ".join(wires)).encode()
+        end = top.endmodule.location.offset
+        edits[end,end] = (" "+" ".join(logic)+" ").encode()
     for (a, b), replacement in sorted(edits.items(), reverse=True):
         raw[a:b] = replacement + b"\n" * raw[a:b].count(b"\n")
     text = raw.decode() + "\n" + "\n".join(cells)
@@ -177,7 +246,7 @@ def isolate_top_writers(tree, file, selected, conflicts, settings, warnings, sto
     return repaired
 
 
-def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None, stopped=None):
+def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None, stopped=None, edits=None):
     errors = semantic if semantic is not None else [d for d in tree.diagnostics if d.isError()]
     if not errors:
         return tree
@@ -225,23 +294,69 @@ def isolate_body_errors(tree, file, selected, settings, warnings, semantic=None,
             if isinstance(errors[0], DriverConflict):
                 raise errors[0]
             check(sm, errors)
+        if edits is not None:
+            edits[a,b] = b" "
+            edits[pos,pos] = b"(* blackbox *) "
+            continue
         for j in range(a,b):
             if raw[j] not in (10,13):
                 raw[j] = 32
         raw[pos:pos] = b"(* blackbox *) "
+    if edits is not None:
+        return tree
     suffix = ".semantic.siw" if semantic is not None else ".siw"
     repaired = sv.syntax.SyntaxTree.fromText(raw.decode(), sm, file.name, str(file) + suffix, settings)
     check(sm, [d for d in repaired.diagnostics if d.isError()])
     return repaired
 
 
-def resolve(files, top, name, locations=None, port_types=None, defines=(), includes=(), holes=None, stopped=None):
+def blocked_top(root, name, conflict, warnings, stopped, port_types):
+    """Last resort: preserve the verified external interface, with no internal paths."""
+    from boundaries import identifier, port, stub
+    tops = list(root.topInstances)
+    if len(tops) != 1 or tops[0].definition.name != name:
+        raise conflict
+    ports, args = [], []
+    directions = {"In": "input", "Out": "output", "InOut": "inout"}
+    real = {}
+    for p in tops[0].body.portList:
+        if (p.kind.name != "Port" or p.direction.name not in directions or
+                not p.name or p.name in args):
+            raise conflict
+        width = p.type.bitWidth
+        if p.type.isFloating and p.direction.name in ("In", "Out"):
+            # Same indivisible token representation as real_ports.interface.
+            real[p.name] = p.type.canonicalType.floatKind.name.lower()
+            width = 1
+        elif not p.type.isIntegral:
+            raise conflict
+        ports.append(port(directions[p.direction.name], p.name, width))
+        args.append(identifier(p.name))
+    if not ports:
+        raise conflict
+    ty = "SIW_failed_top_" + identifier(name)
+    if real and port_types is not None:
+        port_types[name] = port_types[ty] = real
+    instance = "blocked_top"
+    while instance in args:
+        instance += "_"
+    stopped.add(ty)
+    reasons = " / ".join(d.code for d in conflict.all)
+    warnings.add(f"Black box {ty}: entire top {name} isolated. {reasons}. Internal Trace disabled")
+    return [stub(ty, ports), f"module {name}({', '.join(ports)}); "
+            f"{ty} {instance}({', '.join(args)}); endmodule"]
+
+
+def resolve(files, top, name, locations=None, port_types=None, defines=(), includes=(),
+            holes=None, stopped=None, dependency_cache=None):
     headers = sorted({str(f.parent) for f in files if f.suffix.lower() in (".vh", ".svh", ".v", ".sv")})
     pre = sv.parsing.PreprocessorOptions()
     pre.additionalIncludePaths = list(dict.fromkeys([*includes, *headers]))
     pre.predefines = list(defines)
     options = sv.ast.CompilationOptions()
     options.defaultTimeScale = sv.TimeScale.fromString(DEFAULT_SCALE)
+    if stopped is None:
+        stopped = set()
     if name:
         options.topModules = {name}
     settings = sv.Bag([pre, options])
@@ -249,15 +364,33 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
     inactive_errors = {}
     sources = [top]
     index = None
+    # Only the single Yosys isolation retry in this private import directory
+    # can reuse a completed dependency search. Rebuild semantics for repairs.
+    if dependency_cache is not None and dependency_cache.is_file():
+        known = json.loads(dependency_cache.read_text(encoding="utf8"))
+        if known["top"] == name:
+            sources = [Path(p) for p in known["sources"]]
+            warnings.update(known["skipped"])
+            index = {}
+    # Syntax is immutable within this request. Re-elaborate the growing
+    # dependency closure, but never parse the same active files every pass.
+    manager = sv.SourceManager()
+    trees = []
+    active = set(sources)
+    cached = {}
+    round_no = 0
     while True:
-        manager = sv.SourceManager()
-        trees = []
-        progress("Reading compilation units", 0, len(sources))
-        for i, file in enumerate(sources, 1):
-            trees.append(sv.syntax.SyntaxTree.fromFile(str(file), manager, settings))
-            progress("Reading compilation units", i, len(sources))
-        trees = [isolate_body_errors(t, f, name, settings, warnings, stopped=stopped)
-                 for t, f in zip(trees, sources)]
+        round_no += 1
+        batch = sources[len(trees):]
+        label = "Loading dependencies" if name else "Reading top declarations"
+        detail = f"Dependency pass {round_no} · Active files: {len(sources)}" if name else ""
+        progress(label, 0, len(batch), detail)
+        for i, file in enumerate(batch, 1):
+            tree = cached.pop(file, None)
+            if tree is None:
+                tree = sv.syntax.SyntaxTree.fromFile(str(file), manager, settings)
+            trees.append(isolate_body_errors(tree, file, name, settings, warnings, stopped=stopped))
+            progress(label, i, len(batch), detail)
         choices = sorted(n for k, n in definitions(trees[0]) if k == "ModuleDeclaration")
         if not choices:
             raise ValueError(f"No module declared in {top}")
@@ -266,7 +399,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         comp = sv.ast.Compilation(settings)
         for tree in trees:
             comp.addSyntaxTree(tree)
-        progress("Checking hierarchy", 0, 1)
+        progress("Checking hierarchy", 0, 1, detail)
         errors = [d for d in comp.getAllDiagnostics() if d.isError()]
         packages = {str(d.args[0]) for d in errors if str(d.code) in
                     ("DiagCode(UnknownPackage)", "DiagCode(UnknownClassOrPackage)")}
@@ -275,26 +408,31 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         if missing and index is None:
             index = {}
             candidates = [f for f in files if f.suffix.lower() in (".sv", ".v") and f != top]
-            progress("Indexing sources", 0, len(candidates))
+            progress("Indexing sources", 0, len(candidates), detail)
             for i, f in enumerate(candidates, 1):
                 candidate = sv.syntax.SyntaxTree.fromFile(str(f), manager, settings)
+                # Retain only requested candidates, not the whole library.
                 for d in candidate.diagnostics:
                     if d.isError():
                         inactive_errors[f] = f"Skipped inactive RTL {f}:{manager.getLineNumber(d.location)} {d.code}"
                         break
                 for _, key in definitions(candidate):
+                    if key in missing:
+                        cached[f] = candidate
                     index.setdefault(key, set()).add(f)
-                progress("Indexing sources", i, len(candidates))
+                progress("Indexing sources", i, len(candidates), detail)
         before = len(sources)
         for key in sorted(missing):
             candidates = index.get(key, set())
             if len(candidates) > 1:
                 raise ValueError(f"Ambiguous module {key}: {sorted(map(str, candidates))}")
             for f in candidates:
-                if f not in sources:
+                if f not in active:
+                    active.add(f)
                     sources.append(f)
         if len(sources) == before:
             break
+    progress("Checking hierarchy", 1, 1, f"{round_no} passes · {len(trees)} active files")
     # Only isolate errors known to be local to a child body. Never consume
     # unresolved packages, ambiguous definitions, or failed port binding.
     local = [d for d in errors if str(d.code) == "DiagCode(UndeclaredIdentifier)"]
@@ -306,12 +444,16 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         comp = sv.ast.Compilation(settings)
         for tree in trees:
             comp.addSyntaxTree(tree)
-        progress("Checking hierarchy", 0, 1)
+        progress("Rechecking repaired hierarchy", 0, 1)
         errors = [d for d in comp.getAllDiagnostics() if d.isError()]
         missing = {str(d.args[0]) for d in errors if str(d.code) == "DiagCode(UnknownModule)"}
     check(manager, [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"])
-    warnings.update(v for f,v in inactive_errors.items() if f not in sources)
-    progress("Slang analysis",0,1)
+    skipped = [v for f,v in inactive_errors.items() if f not in active]
+    warnings.update(skipped)
+    if dependency_cache is not None and not dependency_cache.exists():
+        dependency_cache.write_text(json.dumps(dict(top=name, sources=list(map(str, sources)),
+                                                    skipped=skipped)), encoding="utf8")
+    progress("Slang analysis", 0, 1, f"Hierarchy resolved · {len(trees)} files · Passes: {round_no}")
     analysis = sv.analysis.AnalysisManager()
     analysis.analyze(comp)
     progress("Slang analysis", 1, 1)
@@ -323,6 +465,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
     try:
         stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
     except DriverConflict as conflict:
+        progress("Isolating driver conflicts", 0, 1)
         def writer_location(loc):
             path = Path(manager.getFullPath(loc.buffer)).resolve()
             try:
@@ -334,33 +477,45 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         for d in conflict.all:
             lines = [writer_location(loc) for loc in d.locations]
             d.code += " at " + ", ".join(sorted(set(lines)))
-        remaining = list(conflict.all)
-        for i, (tree, file) in enumerate(zip(trees, sources)):
-            own = [d for d in remaining if d.location.buffer == tree.root.sourceRange.start.buffer]
-            if own:
-                direct = [d for d in own if d.signal.hierarchicalPath == name + "." + d.signal.name]
-                if direct:
-                    if len(direct) != len(own):
-                        raise conflict
-                    trees[i] = isolate_top_writers(tree, file, name, direct, settings, warnings, stopped)
-                else:
-                    trees[i] = isolate_body_errors(tree, file, name, settings, warnings, own, stopped)
-                remaining = [d for d in remaining if d not in own]
-        if remaining:
-            raise remaining[0]
-        comp = sv.ast.Compilation(settings)
-        for tree in trees:
-            comp.addSyntaxTree(tree)
-        errors = [d for d in comp.getAllDiagnostics() if d.isError()]
-        check(manager, [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"])
-        missing = {str(d.args[0]) for d in errors}
-        analysis = sv.analysis.AnalysisManager()
-        analysis.analyze(comp)
-        merges, pending, disabled, slots = {}, set(), set(), []
-        stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
+        original = comp
+        prior = warnings.copy()
+        previous = stopped.copy()
+        try:
+            remaining = list(conflict.all)
+            for i, (tree, file) in enumerate(zip(trees, sources)):
+                own = [d for d in remaining if d.location.buffer == tree.root.sourceRange.start.buffer]
+                if own:
+                    direct = [d for d in own if d.signal.hierarchicalPath == name + "." + d.signal.name]
+                    if direct:
+                        edits = {}
+                        children = [d for d in own if d not in direct]
+                        if children:
+                            isolate_body_errors(tree, file, name, settings, warnings, children, stopped, edits)
+                        trees[i] = isolate_top_writers(tree, file, name, direct, settings, warnings, stopped, edits)
+                    else:
+                        trees[i] = isolate_body_errors(tree, file, name, settings, warnings, own, stopped)
+                    remaining = [d for d in remaining if d not in own]
+            if remaining:
+                raise remaining[0]
+            progress("Verifying repaired hierarchy", 0, 1)
+            comp = sv.ast.Compilation(settings)
+            for tree in trees:
+                comp.addSyntaxTree(tree)
+            errors = [d for d in comp.getAllDiagnostics() if d.isError()]
+            check(manager, [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"])
+            missing = {str(d.args[0]) for d in errors}
+            analysis = sv.analysis.AnalysisManager()
+            analysis.analyze(comp)
+            merges, pending, disabled, slots = {}, set(), set(), []
+            stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
+        except DriverConflict:
+            # Do not retain partial repairs when a source span cannot be split.
+            fallback = blocked_top(original.getRoot(), name, conflict, prior, previous, port_types)
+            stopped.clear()
+            stopped.update(previous)
+            return choices, fallback, sorted(prior)
     warnings.update(pending)
-    if stopped is not None:
-        stopped.update(disabled)
+    stopped.update(disabled)
     if holes is not None:
         holes.extend(slots)
     if missing - {s.split("module ")[1].split("(")[0].split()[0] for s in stubs}:
@@ -382,6 +537,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         printer.setIncludeSkipped(False)
         printer.print(tree.root)
         texts.append(lower_supplies(keep_timescales(printer.str(), scales), warnings))
+    progress("Expanding compilation units", len(trees), len(trees))
     temporal = set()
     texts = [clean_simulation(t, warnings, temporal=temporal) for t in texts] + stubs
     prepared = partition(texts, name, warnings, port_types, merges, temporal)
@@ -520,7 +676,8 @@ def main():
     stopped = set()
     choices, texts, warnings = resolve(
         files, top, sys.argv[1] if len(sys.argv) > 1 else None, locations, port_types,
-        request.get("defines", []), [str(path) for path in includes], holes, stopped)
+        request.get("defines", []), [str(path) for path in includes], holes, stopped,
+        Path("dependencies.json") if len(sys.argv) > 1 else None)
     from annotations import collect
     from regions import prepare
     import wiring
@@ -542,6 +699,7 @@ def main():
     for i, text in enumerate(texts):
         progress("Preparing digital units",i,len(texts))
         Path(f"unit{i}.sv").write_bytes(text.encode("utf8"))
+    progress("Preparing digital units", len(texts), len(texts))
     print(json.dumps(dict(stopped=sorted(stopped), tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
 
 
