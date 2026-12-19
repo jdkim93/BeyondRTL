@@ -552,7 +552,8 @@ pub(crate) fn findings(root: &Project) -> Vec<Finding> {
                     .get(d.name.as_str())
                     .or_else(|| messages.get(ty))
                     .map(|v| v.join("\n"))
-                    .unwrap_or_else(|| format!("Black box {}: unresolved interface", d.name));
+                    .unwrap_or_else(|| format!("Black box {}: unresolved interface", d.name))
+                    .replace(". Isolation escalated: ", "\nIsolation escalated: ");
                 push(Error, "analysis_failed", reason, "Blocked", None);
             } else if ty.starts_with("SIW_analog_conservative_")
                 || ty.starts_with("SIW_analog_blackbox_")

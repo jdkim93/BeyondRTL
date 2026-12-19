@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 import re
 import pyslang as sv
-from recovery import directives, Unsafe
+from recovery import cut_text, Unsafe
 
 
 class ModuleFailure(ValueError):
@@ -58,7 +58,34 @@ def contains(sm, start, end, pos):
     return start.buffer == pos.buffer == end.buffer and start.offset <= pos.offset < end.offset
 
 
-def reparse(tree, main, file, settings, edits, suffix, removed=(), extra=""):
+def expanded_tokens(node):
+    tokens = []
+    def collect(x):
+        if isinstance(x, sv.parsing.Token):
+            tokens.append(x.rawText)
+    node.visit(collect)
+    return tuple(tokens)
+
+
+def check_includes(tree, buf, changes):
+    # Retain macro-only headers in place. Replaying an include that also emits
+    # hardware would reintroduce logic into a supposedly empty boundary.
+    ranges = [(a, b) for (a, b), data in changes.items() if b"`include" in data]
+    if not ranges:
+        return
+    children = defaultdict(list)
+    for inc in tree.getIncludeDirectives():
+        if inc.buffer:
+            pos = inc.syntax.sourceRange.start
+            children[pos.buffer].append((pos.offset, inc.buffer.id))
+    pending = [child for offset, child in children[buf] if any(a <= offset < b for a, b in ranges)]
+    while pending:
+        child = pending.pop()
+        cut_text(source_bytes(tree.sourceManager, child), header=True)
+        pending.extend(nested for _, nested in children[child])
+
+
+def reparse(tree, main, file, settings, edits, suffix, removed=(), extra="", changed=()):
     """Apply byte ranges in their own buffers, splicing only edited includes."""
     sm = tree.sourceManager
     includes = {i.buffer.id: i.syntax.sourceRange for i in tree.getIncludeDirectives() if i.buffer}
@@ -103,6 +130,13 @@ def reparse(tree, main, file, settings, edits, suffix, removed=(), extra=""):
     actual = Counter(n.header.name.valueText for n in modules(repaired))
     if expected - actual or (not extra and expected != actual):
         raise Unsafe("repair lost a module declaration")
+    if any(b"`" in data for ranges in edits.values() for data in ranges.values()):
+        def unaffected(t):
+            return [expanded_tokens(n.header if n.header.name.valueText in changed else n)
+                    for n in modules(t) if n.header.name.valueText in expected
+                    and n.header.name.valueText not in removed]
+        if unaffected(tree) != unaffected(repaired):
+            raise Unsafe("Preprocessor side effect: expanded interface or sibling changed")
     return repaired, source.id
 
 
@@ -118,9 +152,9 @@ def module_edits(raw, node, drop=False, sm=None):
             raise Unsafe("cross-file body")
         a, b = left.offset, right.offset
     if (start.buffer != stop.buffer or node.endmodule.isMissing or not 0 <= a <= b <= len(raw)
-            or directives(raw[a:b]) or raw[node.endmodule.location.offset:node.endmodule.location.offset+9] != b"endmodule"):
-        raise Unsafe("unverified module extent")
-    changes = {(a, b): re.sub(rb"[^\r\n]", b" ", raw[a:b])}
+            or raw[node.endmodule.location.offset:node.endmodule.location.offset+9] != b"endmodule"):
+        raise Unsafe("Invalid module extent")
+    changes = {(a, b): cut_text(raw[a:b])}
     if not drop:
         changes[start.offset, start.offset] = b"(* blackbox *) "
     return changes
@@ -137,6 +171,15 @@ class Plan:
         self.index = None
         self.inactive = {}
         self.steps = 0
+        self.escalated = set()
+
+    def record(self, name, reason):
+        prior = self.notes.get(name, "")
+        if not prior:
+            self.notes[name] = reason
+        elif reason not in prior:
+            self.notes[name] = f"{prior}. Isolation escalated: {reason}"
+        return self.notes[name]
 
     def advance(self, issues):
         pending = list(issues)
@@ -150,20 +193,23 @@ class Plan:
             if name == self.top:
                 level = 1
             elif level > 2:
+                self.escalated.add(name)
+                cause = self.record(name, reason)
                 for parent in self.parents[name] or {self.top}:
-                    pending.append((parent, self.level.get(parent, 0) + 1, reason))
+                    pending.append((parent, self.level.get(parent, 0) + 1,
+                                    f"{cause}. Isolation escalated: {name} -> {parent}"))
                 continue
             if level <= self.level.get(name, 0):
                 continue
             self.level[name] = level
-            self.notes[name] = reason
+            self.record(name, reason)
             changed = True
         if not changed:
             raise Unsafe("no new RTL boundary")
         self.steps += 1
         if self.steps >= 64:
             self.level[self.top] = 1
-            self.notes[self.top] = "Recovery pass limit reached"
+            self.record(self.top, "Recovery pass limit reached")
         raise Retry()
 
     def escalate(self, name, reason):
@@ -195,7 +241,7 @@ class Plan:
                 if isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation":
                     self.parents[x.type.valueText].add(name)
             n.visit(link)
-            if name in self.level:
+            if name in self.level and name not in self.escalated:
                 changes.append((n, name))
         if not changes:
             return tree, buf
@@ -204,19 +250,21 @@ class Plan:
             try:
                 owner = sm.getFullyExpandedLoc(n.sourceRange.start).buffer
                 raw = source_bytes(sm, owner)
-                if (self.level[name] == 2 and n.endmodule.isMissing and standalone(tree, n)
-                        and not directives(raw)):
+                if self.level[name] == 2 and n.endmodule.isMissing and standalone(tree, n):
                     # A truncated standalone child has no reliable end offset.
-                    edits[owner][0, len(raw)] = b""
+                    local = {(0, len(raw)): cut_text(raw)}
                 else:
-                    edits[owner].update(module_edits(raw, n, self.level[name] == 2, sm))
+                    local = module_edits(raw, n, self.level[name] == 2, sm)
+                check_includes(tree, owner, local)
+                edits[owner].update(local)
                 if self.level[name] == 2:
                     removed.append(name)
             except Unsafe as e:
                 if name == self.top:
                     raise
                 self.escalate(name, str(e))
-        return reparse(tree, buf, file, settings, edits, ".repair", removed)
+        return reparse(tree, buf, file, settings, edits, ".repair", removed,
+                       changed={name for _, name in changes})
 
     def diagnostics(self, trees, sources, errors):
         issues = {}
@@ -264,7 +312,7 @@ class Plan:
 
     def report(self, warnings, stopped):
         for name, level in self.level.items():
-            if name == self.top:
+            if name == self.top or name in self.escalated:
                 continue
             stopped.add(name)
             method = "inferred pins from parent" if level == 2 else "declared ports"

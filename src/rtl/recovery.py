@@ -9,8 +9,92 @@ class Unsafe(ValueError):
     """Cannot prove a local boundary."""
 
 
-def directives(text):
-    return re.search(rb"`(define|undef|undefineall|include|ifn?def|elsif|else|endif|pragma|timescale|default_nettype|resetall|line|celldefine|endcelldefine|begin_keywords|end_keywords)\b", text)
+def lex(text):
+    # Slang handles comments, escaped identifiers and quoted strings. Keep the
+    # allocator and manager alive until the last token has been consumed.
+    sm, alloc, errors = sv.SourceManager(), sv.BumpAllocator(), sv.Diagnostics()
+    buf = sm.assignText(bytes(text).decode())
+    lexer = sv.parsing.Lexer(buf, alloc, errors, sm)
+    while True:
+        token = lexer.lex()
+        if token.kind.name == "EndOfFile":
+            break
+        yield token.kind.name, token.rawText, token.location.offset, token.range.end.offset
+
+
+def cut_text(text, header=False):
+    """Erase logic without changing the surrounding compilation unit's state."""
+    blank = re.sub(rb"[^\r\n]", b" ", text)
+    if not header and b"`" not in text:
+        return blank
+    tokens = iter(lex(text))
+    stack, keep = [], []
+    stateful = False
+    skip_to = 0
+    for kind, spelling, start, end in tokens:
+        if start < skip_to:
+            continue
+        if kind != "Directive":
+            if header:
+                raise Unsafe("Preprocessor side effect: include contains RTL")
+            continue
+        op = spelling[1:]
+        if op in ("ifdef", "ifndef"):
+            stack.append(False)
+        elif op in ("elsif", "else", "endif"):
+            if not stack:
+                raise Unsafe("Cross-boundary directive: " + spelling)
+            if op == "endif":
+                stack.pop()
+            elif stack[-1]:
+                raise Unsafe("Unbalanced conditional: branch after `else")
+            elif op == "else":
+                stack[-1] = True
+        elif op in ("define", "undef", "undefineall", "include", "timescale",
+                    "default_nettype", "resetall", "celldefine", "endcelldefine"):
+            stateful = True
+        elif op in ("pragma", "line", "begin_keywords", "end_keywords"):
+            raise Unsafe("Preprocessor side effect: " + spelling)
+        elif header:
+            raise Unsafe("Preprocessor side effect: unverified include")
+        else:
+            continue  # ordinary macro use
+
+        if op in ("ifdef", "ifndef", "elsif", "undef", "include", "default_nettype"):
+            arg = next(tokens, None)
+            if op == "include":
+                valid = arg and arg[0] == "StringLiteral"
+            else:
+                valid = arg and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9$]*", arg[1])
+            if not valid:
+                raise Unsafe("Preprocessor side effect: unsupported " + spelling)
+            end = arg[3]
+        elif op == "timescale":
+            for expected in ("TimeLiteral", "Slash", "TimeLiteral"):
+                arg = next(tokens, None)
+                if not arg or arg[0] != expected:
+                    raise Unsafe("Preprocessor side effect: unsupported `timescale")
+                end = arg[3]
+        elif op == "define":
+            # A define owns the entire logical line, including continuations.
+            while True:
+                nl = text.find(b"\n", end)
+                if nl < 0:
+                    end = len(text)
+                    break
+                end = nl + 1
+                if not text[start:nl].rstrip(b"\r").endswith(b"\\"):
+                    break
+            skip_to = end
+        keep.append((start, end))
+    if stack:
+        raise Unsafe("Unbalanced conditional: missing `endif or cross-boundary directive")
+    if not stateful:
+        return blank
+    result = bytearray(blank)
+    for start, end in keep:
+        result[start:end] = text[start:end]
+    return bytes(result)
 
 
 def span(node, buf, raw):
@@ -18,9 +102,6 @@ def span(node, buf, raw):
     a, b = r.start.offset, r.end.offset
     if r.start.buffer != buf or r.end.buffer != buf or not 0 <= a < b <= len(raw):
         raise Unsafe("nonlocal source range")
-    # Macro references are fine. Removing directives could change later RTL.
-    if directives(raw[a:b]):
-        raise Unsafe("preprocessor directive in source range")
     return a, b
 
 
@@ -254,6 +335,6 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
                 inst = boundary(base, inputs, outputs, raw, cells, stopped, warnings, reason)
                 edits[end, end] = edits.get((end, end), b"") + inst
         for (a, b), data in sorted(edits.items(), reverse=True):
-            raw[a:b] = data + b"\n" * raw[a:b].count(b"\n")
+            raw[a:b] = data + cut_text(raw[a:b])
         result[unit] = raw.decode() + "\n" + "\n".join(cells)
     return result

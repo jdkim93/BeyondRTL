@@ -3053,6 +3053,55 @@ fn recursive_batch_keeps_healthy_sheets() {
 
 #[test]
 #[ignore = "requires Slang and Yosys"]
+fn conditional_gpio_keeps_hierarchy_and_review_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path().join("chip.sv");
+    let guard = "`ifdef POWER_AWARE\nwire spare;\n`endif\n";
+    std::fs::write(
+        &top,
+        format!("module chip(inout wire AY,PAD,input en,output ok);
+            iotop u_io(AY,PAD,en); assign ok=en;
+            {guard}endmodule"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("iotop.sv"),
+        format!("module iotop(inout wire AY,PAD,input en);
+            gpio u_GPIO0(AY,PAD,en);
+            {guard}endmodule"),
+    )
+    .unwrap();
+    let pad = dir.path().join("gpio.v");
+    let body = "module gpio(inout wire AY,PAD,input en);
+        tranif1 (AY,PAD,en);
+        nmos (AY,1'bx,~en);";
+    std::fs::write(&pad, format!("{body}\n{guard}endmodule")).unwrap();
+    let (project, warnings) = TopImport::open(&top).unwrap().design("chip").unwrap();
+    assert!(project.modules.contains_key("iotop"), "{warnings:?}");
+    let findings = crate::diagnostics::design(&project).analysis;
+    assert!(findings.iter().any(|m| m.code == "analysis_failed"
+        && m.instance_path.ends_with("u_GPIO0")
+        && m.message.contains("overlapping drivers")));
+    let dst = tempfile::tempdir().unwrap();
+    crate::audit::save(&project, dst.path()).unwrap();
+    let saved = crate::project_files::load(dst.path()).unwrap();
+    for p in [&project, &saved] {
+        let summary = ImportSummary::new(p);
+        assert_eq!((summary.status, summary.failed), ("Partial", 1));
+        let g = crate::trace::Graph::build(p);
+        let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+        assert_eq!(
+            g.outcome(&g.query(pin("chip/$inputs.en"), Some(pin("chip/$outputs.ok")))),
+            "Path found"
+        );
+        assert_eq!(g.failed.len(), 1);
+    }
+    let json = std::fs::read_to_string(dst.path().join("project.json")).unwrap();
+    assert!(!json.contains("gpio.v") && !json.contains("overlapping drivers"));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
 fn leading_include_preserves_independent_trace() {
     for (header, body) in [
         (

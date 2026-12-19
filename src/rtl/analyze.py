@@ -5,7 +5,7 @@ import sys
 import pyslang as sv
 from boundaries import missing_stubs, DriverConflict
 from staging import progress
-from isolation import (ModuleFailure, Plan, Retry, contains, modules, mask_units,
+from isolation import (ModuleFailure, Plan, Retry, check_includes, contains, modules, mask_units,
                        partial_top, reparse, source_bytes)
 from analog import DEFAULT_SCALE, partition
 
@@ -168,7 +168,7 @@ def split_net(d, raw, buf, edits, cells, stopped, warnings, module):
 
 
 def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped):
-    from recovery import components, isolate_group, Unsafe
+    from recovery import components, cut_text, isolate_group, Unsafe
     sm = tree.sourceManager
     cells, edits, owners = [], {}, {}
     for d in conflicts:
@@ -207,15 +207,20 @@ def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, s
                     procedures.append(d)
             for group, writers in components(procedures):
                 isolate_group(group, writers, module, buf, raw, local, boxes, blocked, notes)
+            for (a, b), replacement in local.items():
+                edits.setdefault(buf, {})[a, b] = replacement + cut_text(raw[a:b])
+            check_includes(tree, buf, edits[buf])
+        except Unsafe as error:
+            issues[0].code += f". Isolation escalated: {error}"
+            raise issues[0] from error
         except ValueError:
             raise issues[0]
-        for (a, b), replacement in local.items():
-            edits.setdefault(buf, {})[a, b] = replacement + b"\n" * raw[a:b].count(b"\n")
         cells.extend(boxes)
         warnings.update(notes)
         stopped.update(blocked)
     repaired, _ = reparse(tree, main, file, settings, edits, ".isolated.siw",
-                          extra="\n" + "\n".join(cells))
+                          extra="\n" + "\n".join(cells),
+                          changed={m.header.name.valueText for m in owners})
     check(sm, [d for d in repaired.diagnostics if d.isError()])
     return repaired
 
@@ -269,16 +274,17 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
         except ValueError as exc:
             if isinstance(exc, ModuleFailure) and exc.owner and exc.owner not in plan.level:
                 plan.level[exc.owner] = 1
-                plan.notes[exc.owner] = str(exc)
+                plan.record(exc.owner, str(exc))
                 continue
             if not name or not plan.settings:
                 raise
             if name not in plan.level:
                 plan.level[name] = 1
-                plan.notes[name] = str(exc)[:400]
+                plan.record(name, str(exc)[:400])
                 continue
             disabled, types, slots, loc = set(), {}, [], {}
-            result = partial_top(top, name, exc, disabled, plan.settings)
+            reason = plan.record(name, str(exc)[:400])
+            result = partial_top(top, name, ValueError(reason), disabled, plan.settings)
         if locations is not None:
             locations.update(loc)
         if port_types is not None:
@@ -478,7 +484,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         if level == 2 and any(msg.startswith(f"Black box {ty}:") and
                               ("wildcard pins" in msg or "mixed positional" in msg)
                               for msg in pending):
-            plan.escalate(ty, f"{plan.notes[ty]}. Cannot enumerate pins for {ty}")
+            plan.escalate(ty, f"Cannot enumerate pins for {ty}")
     warnings.update(pending)
     stopped.update(disabled)
     if holes is not None:
@@ -710,7 +716,7 @@ def main():
                 if f"SIW_failed_top_{name}" in stopped:
                     raise
                 plan.level[name] = 1
-                plan.notes[name] = f"{reason} ({error})"
+                plan.record(name, f"{reason} ({error})")
                 action = None
                 continue
             snapshot.write_text(json.dumps(dict(texts=texts, choices=choices, locations=locations,
@@ -732,7 +738,7 @@ def main():
             if name in plan.level:
                 raise
             plan.level[name] = 1
-            plan.notes[name] = str(error).splitlines()[0]
+            plan.record(name, str(error).splitlines()[0])
             action = None
             continue
         break
