@@ -276,7 +276,8 @@ def mask_units(texts, names):
     result, found = [], set()
     for text in texts:
         raw = bytearray(text.encode())
-        for n in reversed(modules(sv.syntax.SyntaxTree.fromText(text))):
+        tree = sv.syntax.SyntaxTree.fromText(text)
+        for n in reversed(modules(tree)):
             name = n.header.name.valueText
             if name in names:
                 if name in found:
@@ -295,7 +296,8 @@ def candidates(texts, selected):
     edges = defaultdict(set)
     eligible = set()
     for text in texts:
-        for n in modules(sv.syntax.SyntaxTree.fromText(text)):
+        tree = sv.syntax.SyntaxTree.fromText(text)
+        for n in modules(tree):
             name = n.header.name.valueText
             if name.startswith(("SIW_", "siw_region_")) or "blackbox" in str(n.header):
                 continue
@@ -332,7 +334,8 @@ if __name__ == "__main__":
     else:
         try:
             trial = mask_units(units, request["mask"])
-        except Unsafe:
+        except Unsafe as exc:
+            print(f"Cannot isolate {request['mask']}: {exc}", file=sys.stderr)
             sys.exit(2)
         for i, text in enumerate(trial):
             Path(f"probe{i}.sv").write_bytes(text.encode())
