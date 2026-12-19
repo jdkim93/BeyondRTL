@@ -3053,6 +3053,43 @@ fn recursive_batch_keeps_healthy_sheets() {
 
 #[test]
 #[ignore = "requires Slang and Yosys"]
+fn leading_include_preserves_independent_trace() {
+    for (header, body) in [
+        (
+            "package defs; endpackage",
+            "always_comb y=a; always_comb y=b;",
+        ),
+        (
+            "                              module bad(input a,output y); assign y = ; endmodule",
+            "bad u(a,y);",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("top.sv");
+        std::fs::write(dir.path().join("defs.svh"), header).unwrap();
+        let rtl = format!(
+            "`include \"defs.svh\"\nmodule top(input a,b,output logic y,output ok); assign ok=a; {body} endmodule"
+        );
+        std::fs::write(&file, rtl).unwrap();
+        let (project, _) = TopImport::open(&file).unwrap().design("top").unwrap();
+        let graph = crate::trace::Graph::build(&project);
+        let pin = |s: &str| graph.labels.iter().position(|v| v == s).unwrap();
+        let input = pin("top/$inputs.a");
+        for (output, outcome) in [
+            ("top/$outputs.ok", "Path found"),
+            ("top/$outputs.y", "Inconclusive · Trace blocked"),
+        ] {
+            assert_eq!(
+                graph.outcome(&graph.query(input, Some(pin(output)))),
+                outcome,
+                "{body}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
 fn review_copy_keeps_blocked_paths_without_private_rtl() {
     for (case, src) in [
         (

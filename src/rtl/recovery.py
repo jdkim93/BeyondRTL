@@ -180,7 +180,9 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
     opts.topModules = {top}
     opts.defaultTimeScale = sv.TimeScale.fromString("1ns/1ps")
     comp = sv.ast.Compilation(sv.Bag([opts]))
-    trees = [sv.syntax.SyntaxTree.fromText(text) for text in texts]
+    manager = sv.SourceManager()
+    buffers = [manager.assignText(text) for text in texts]
+    trees = [sv.syntax.SyntaxTree.fromBuffer(buf, manager) for buf in buffers]
     for tree in trees:
         comp.addSyntaxTree(tree)
     if any(d.isError() for d in comp.getAllDiagnostics()):
@@ -192,8 +194,7 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
     comp.getRoot().visit(collect)
     result = texts.copy()
     for unit, errors in failures.items():
-        tree = trees[unit]
-        buf = tree.root.sourceRange.start.buffer
+        buf = buffers[unit].id
         raw = bytearray(texts[unit].encode())
         edits, cells, groups = {}, [], defaultdict(list)
         for name, point, reason in errors:

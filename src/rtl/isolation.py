@@ -1,5 +1,5 @@
 """Monotone recovery plan for one selected top. Edits apply to private copies only."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 import json
 import re
@@ -48,8 +48,68 @@ def body_span(n):
     return start, n.endmodule.location
 
 
-def edit(raw, node, drop=False):
+def source_bytes(sm, buf):
+    return sm.getSourceText(buf).removesuffix("\0").encode()
+
+
+def contains(sm, start, end, pos):
+    start = sm.getFullyExpandedLoc(start)
+    end = sm.getFullyExpandedLoc(end)
+    return start.buffer == pos.buffer == end.buffer and start.offset <= pos.offset < end.offset
+
+
+def reparse(tree, main, file, settings, edits, suffix, removed=(), extra=""):
+    """Apply byte ranges in their own buffers, splicing only edited includes."""
+    sm = tree.sourceManager
+    includes = {i.buffer.id: i.syntax.sourceRange for i in tree.getIncludeDirectives() if i.buffer}
+    # A header can be included more than once. Follow each edited occurrence
+    # up to its own directive, leaving unrelated includes to the preprocessor.
+    children = defaultdict(list)
+    linked = set()
+    for buf in edits:
+        while buf != main:
+            if buf not in includes:
+                raise Unsafe("unmapped source buffer")
+            if buf in linked:
+                break
+            linked.add(buf)
+            r = includes[buf]
+            if r.start.buffer != r.end.buffer or sm.isMacroLoc(r.start):
+                raise Unsafe("nonlocal include directive")
+            children[r.start.buffer].append(buf)
+            buf = r.start.buffer
+
+    def render_buffer(buf):
+        raw = bytearray(source_bytes(sm, buf))
+        changes = list(edits.get(buf, {}).items())
+        for child in children[buf]:
+            r = includes[child]
+            changes.append(((r.start.offset, r.end.offset), render_buffer(child)))
+        previous = len(raw)
+        for (a, b), replacement in sorted(changes, reverse=True):
+            if not 0 <= a <= b <= previous:
+                raise Unsafe("overlapping or invalid source edits")
+            raw[a:b] = replacement
+            previous = a
+        # Moving relative includes or file-sensitive macros can change their meaning.
+        if buf != main and re.search(rb"`(?:include|__FILE__|__LINE__)\b", raw):
+            raise Unsafe("location-dependent include")
+        return raw
+
+    source = sm.assignText(str(file) + suffix, render_buffer(main).decode() + extra)
+    repaired = sv.syntax.SyntaxTree.fromBuffer(source, sm, settings)
+    expected = Counter(n.header.name.valueText for n in modules(tree))
+    expected.subtract(removed)
+    actual = Counter(n.header.name.valueText for n in modules(repaired))
+    if expected - actual or (not extra and expected != actual):
+        raise Unsafe("repair lost a module declaration")
+    return repaired, source.id
+
+
+def module_edits(raw, node, drop=False, sm=None):
     start, stop = node.sourceRange.start, node.sourceRange.end
+    if sm is not None:
+        start = sm.getFullyExpandedLoc(start)
     if drop:
         a, b = start.offset, stop.offset
     else:
@@ -57,12 +117,13 @@ def edit(raw, node, drop=False):
         if left.buffer != start.buffer or right.buffer != start.buffer:
             raise Unsafe("cross-file body")
         a, b = left.offset, right.offset
-    if (start.buffer != stop.buffer or node.endmodule.isMissing or b > len(raw)
+    if (start.buffer != stop.buffer or node.endmodule.isMissing or not 0 <= a <= b <= len(raw)
             or directives(raw[a:b]) or raw[node.endmodule.location.offset:node.endmodule.location.offset+9] != b"endmodule"):
         raise Unsafe("unverified module extent")
-    raw[a:b] = re.sub(rb"[^\r\n]", b" ", raw[a:b])
+    changes = {(a, b): re.sub(rb"[^\r\n]", b" ", raw[a:b])}
     if not drop:
-        raw[start.offset:start.offset] = b"(* blackbox *) "
+        changes[start.offset, start.offset] = b"(* blackbox *) "
+    return changes
 
 
 class Plan:
@@ -123,12 +184,11 @@ class Plan:
                 token = token.rpartition(".")[0]
         self.escalate(self.top, message[:400])
 
-    def render(self, tree, file, settings):
+    def render(self, tree, buf, file, settings):
         sm = tree.sourceManager
-        buf = tree.root.sourceRange.start.buffer
         changes = []
         if not self.level:
-            return tree
+            return tree, buf
         for n in modules(tree):
             name = n.header.name.valueText
             def link(x):
@@ -138,23 +198,25 @@ class Plan:
             if name in self.level:
                 changes.append((n, name))
         if not changes:
-            return tree
-        raw = bytearray(sm.getSourceText(buf).removesuffix("\0").encode())
+            return tree, buf
+        edits, removed = defaultdict(dict), []
         for n, name in reversed(changes):
             try:
-                if n.sourceRange.start.buffer != buf:
-                    raise Unsafe("included module")
+                owner = sm.getFullyExpandedLoc(n.sourceRange.start).buffer
+                raw = source_bytes(sm, owner)
                 if (self.level[name] == 2 and n.endmodule.isMissing and standalone(tree, n)
                         and not directives(raw)):
                     # A truncated standalone child has no reliable end offset.
-                    raw = bytearray()
+                    edits[owner][0, len(raw)] = b""
                 else:
-                    edit(raw, n, self.level[name] == 2)
+                    edits[owner].update(module_edits(raw, n, self.level[name] == 2, sm))
+                if self.level[name] == 2:
+                    removed.append(name)
             except Unsafe as e:
                 if name == self.top:
                     raise
                 self.escalate(name, str(e))
-        return sv.syntax.SyntaxTree.fromText(raw.decode(), sm, file.name, str(file) + ".repair", settings)
+        return reparse(tree, buf, file, settings, edits, ".repair", removed)
 
     def diagnostics(self, trees, sources, errors):
         issues = {}
@@ -162,12 +224,13 @@ class Plan:
             for tree, file in zip(trees, sources):
                 sm = tree.sourceManager
                 pos = sm.getFullyExpandedLoc(d.location)
-                if pos.buffer != tree.root.sourceRange.start.buffer:
-                    continue
                 for n in modules(tree):
-                    if not (n.sourceRange.start.offset <= pos.offset < n.sourceRange.end.offset or
-                            (n.endmodule.isMissing and standalone(tree, n))):
+                    if not (contains(sm, n.sourceRange.start, n.sourceRange.end, pos) or
+                            (n.endmodule.isMissing and standalone(tree, n)
+                             and sm.getFullyExpandedLoc(n.sourceRange.start).buffer == pos.buffer)):
                         continue
+                    path = sm.getFullPath(pos.buffer) if sm.isIncludedFileLoc(pos) else file
+                    where = f"{path}:{sm.getLineNumber(pos)}"
                     name = n.header.name.valueText
                     if str(d.code) in ("DiagCode(PortDoesNotExist)", "DiagCode(TooManyPortConnections)"):
                         # A named binding error is reported at the parent call site.
@@ -175,25 +238,25 @@ class Plan:
                         callees = []
                         def binding(x):
                             if (isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation"
-                                    and x.sourceRange.start.offset <= pos.offset < x.sourceRange.end.offset):
+                                    and contains(sm, x.sourceRange.start, x.sourceRange.end, pos)):
                                 callees.append(x.type.valueText)
                         n.visit(binding)
                         if len(callees) == 1 and callees[0] != self.top:
-                            issues[callees[0]] = (2, f"{file}:{sm.getLineNumber(pos)} {d.code}")
+                            issues[callees[0]] = (2, f"{where} {d.code}")
                             continue
                     if n.endmodule.isMissing:
                         if standalone(tree, n) and name != self.top:
-                            issues[name] = (2, f"{file}:{sm.getLineNumber(pos)} truncated module")
+                            issues[name] = (2, f"{where} truncated module")
                         continue
                     try:
                         start, end = body_span(n)
-                        inside = start.offset <= pos.offset < end.offset
+                        inside = contains(sm, start, end, pos)
                     except Unsafe:
                         inside = False
                     if name == self.top and not inside:
                         continue
                     level = max(self.level.get(name, 0) + 1, 1 if inside else 2)
-                    reason = f"{file}:{sm.getLineNumber(pos)} {d.code}"
+                    reason = f"{where} {d.code}"
                     if level > issues.get(name, (0, ""))[0]:
                         issues[name] = (level, reason)
         if issues:
@@ -218,7 +281,8 @@ def mask_units(texts, names):
             if name in names:
                 if name in found:
                     raise Unsafe("duplicate definition")
-                edit(raw, n)
+                for (a, b), replacement in sorted(module_edits(raw, n).items(), reverse=True):
+                    raw[a:b] = replacement
                 found.add(name)
         result.append(raw.decode())
     if found != set(names):

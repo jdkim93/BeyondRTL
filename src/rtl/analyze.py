@@ -5,7 +5,8 @@ import sys
 import pyslang as sv
 from boundaries import missing_stubs, DriverConflict
 from staging import progress
-from isolation import ModuleFailure, Plan, Retry, modules, mask_units, partial_top
+from isolation import (ModuleFailure, Plan, Retry, contains, modules, mask_units,
+                       partial_top, reparse, source_bytes)
 from analog import DEFAULT_SCALE, partition
 
 
@@ -166,22 +167,19 @@ def split_net(d, raw, buf, edits, cells, stopped, warnings, module):
     return " ".join(wires), " ".join(body)
 
 
-def isolate_writers(tree, file, selected, conflicts, settings, warnings, stopped):
+def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped):
     from recovery import components, isolate_group, Unsafe
     sm = tree.sourceManager
-    buf = tree.root.sourceRange.start.buffer
-    raw = bytearray(sm.getSourceText(buf).removesuffix("\0").encode())
     cells, edits, owners = [], {}, {}
-    root = tree.root
-    nodes = root.members if root.kind.name == "CompilationUnit" else [root]
-    modules = [n for n in nodes if n.kind.name == "ModuleDeclaration"]
     for d in conflicts:
-        matches = [n for n in modules if n.sourceRange.start.buffer == buf and
-                   n.sourceRange.start.offset <= d.location.offset < n.endmodule.location.offset]
+        pos = sm.getFullyExpandedLoc(d.location)
+        matches = [n for n in modules(tree) if contains(sm, n.sourceRange.start, n.endmodule.location, pos)]
         if len(matches) != 1:
             raise d
         owners.setdefault(matches[0], []).append(d)
     for module, issues in owners.items():
+        buf = module.endmodule.location.buffer
+        raw = source_bytes(sm, buf)
         name = module.header.name.valueText
         local, boxes, notes, blocked = {}, [], set(), stopped.copy()
         try:
@@ -211,18 +209,13 @@ def isolate_writers(tree, file, selected, conflicts, settings, warnings, stopped
                 isolate_group(group, writers, module, buf, raw, local, boxes, blocked, notes)
         except ValueError:
             raise issues[0]
-        edits.update(local)
+        for (a, b), replacement in local.items():
+            edits.setdefault(buf, {})[a, b] = replacement + b"\n" * raw[a:b].count(b"\n")
         cells.extend(boxes)
         warnings.update(notes)
         stopped.update(blocked)
-    previous = len(raw)
-    for (a, b), replacement in sorted(edits.items(), reverse=True):
-        if b > previous:
-            raise conflicts[0]
-        previous = a
-        raw[a:b] = replacement + b"\n" * raw[a:b].count(b"\n")
-    text = raw.decode() + "\n" + "\n".join(cells)
-    repaired = sv.syntax.SyntaxTree.fromText(text, sm, file.name, str(file) + ".isolated.siw", settings)
+    repaired, _ = reparse(tree, main, file, settings, edits, ".isolated.siw",
+                          extra="\n" + "\n".join(cells))
     check(sm, [d for d in repaired.diagnostics if d.isError()])
     return repaired
 
@@ -325,7 +318,12 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     # Syntax is immutable within this request. Re-elaborate the growing
     # dependency closure, but never parse the same active files every pass.
     manager = sv.SourceManager()
+    def parse(file):
+        source = manager.readSource(file)
+        return sv.syntax.SyntaxTree.fromBuffer(source, manager, settings), source.id
+
     trees = []
+    buffers = []
     active = set(sources)
     cached = {}
     round_no = 0
@@ -336,9 +334,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         detail = f"Dependency pass {round_no} · Active files: {len(sources)}" if name else ""
         progress(label, 0, len(batch), detail)
         for i, file in enumerate(batch, 1):
-            tree = cached.pop(file, None)
-            if tree is None:
-                tree = sv.syntax.SyntaxTree.fromFile(str(file), manager, settings)
+            tree, buf = cached.pop(file, None) or parse(file)
             if not name:
                 choices = sorted(n.header.name.valueText for n in modules(tree)
                                  if not (n.endmodule.isMissing and n.header.semi.isMissing) and n.header.name.valueText)
@@ -346,8 +342,9 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     check(manager, [d for d in tree.diagnostics if d.isError()])
                     raise ValueError(f"No module declared in {top}")
                 return choices, [], []
-            tree = plan.render(tree, file, settings)
+            tree, buf = plan.render(tree, buf, file, settings)
             trees.append(tree)
+            buffers.append(buf)
             progress(label, i, len(batch), detail)
         choices = sorted(n for k, n in definitions(trees[0]) if k == "ModuleDeclaration")
         if not choices:
@@ -370,15 +367,17 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             candidates = [f for f in files if f.suffix.lower() in (".sv", ".v") and f != top]
             progress("Indexing sources", 0, len(candidates), detail)
             for i, f in enumerate(candidates, 1):
-                candidate = sv.syntax.SyntaxTree.fromFile(str(f), manager, settings)
+                candidate, candidate_buf = parse(f)
                 # Retain only requested candidates, not the whole library.
                 for d in candidate.diagnostics:
                     if d.isError():
-                        inactive_errors[f] = f"Skipped inactive RTL {f}:{manager.getLineNumber(d.location)} {d.code}"
+                        loc = manager.getFullyExpandedLoc(d.location)
+                        path = manager.getFullPath(loc.buffer) if manager.isIncludedFileLoc(loc) else f
+                        inactive_errors[f] = f"Skipped inactive RTL {path}:{manager.getLineNumber(loc)} {d.code}"
                         break
                 for _, key in definitions(candidate):
                     if key in missing:
-                        cached[f] = candidate
+                        cached[f] = candidate, candidate_buf
                     index.setdefault(key, set()).add(f)
                 progress("Indexing sources", i, len(candidates), detail)
         before = len(sources)
@@ -425,6 +424,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     except DriverConflict as conflict:
         progress("Isolating driver conflicts", 0, 1)
         def writer_location(loc):
+            loc = manager.getFullyExpandedLoc(loc)
             path = Path(manager.getFullPath(loc.buffer)).resolve()
             try:
                 source = path.relative_to(top.parent.resolve()).as_posix()
@@ -440,10 +440,11 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         previous = stopped.copy()
         try:
             remaining = list(conflict.all)
-            for i, (tree, file) in enumerate(zip(trees, sources)):
-                own = [d for d in remaining if d.location.buffer == tree.root.sourceRange.start.buffer]
+            for i, (tree, file, buf) in enumerate(zip(trees, sources, buffers)):
+                owned = {buf} | {x.buffer.id for x in tree.getIncludeDirectives() if x.buffer}
+                own = [d for d in remaining if manager.getFullyExpandedLoc(d.location).buffer in owned]
                 if own:
-                    trees[i] = isolate_writers(tree, file, name, own, settings, warnings, stopped)
+                    trees[i] = isolate_writers(tree, buf, file, name, own, settings, warnings, stopped)
                     remaining = [d for d in remaining if d not in own]
             if remaining:
                 raise remaining[0]
