@@ -123,6 +123,21 @@ cargo test --locked rtl::tests -- --include-ignored --test-threads=1
 
 두 번째 명령은 설치된 Slang과 Yosys를 사용한다. 전체 외부 테스트에는 RDL 도구도 필요하다. OpenC906의 기존 넷리스트 대조에는 SIW_C906_JSON을 지정한다. 원본 재합성 검사에는 SIW_C906_RTL에 247개 소스를 순서대로 include하는 all.sv의 절대 경로를 지정한다. tests/fixtures/slang에는 중첩 Generate, 계층 참조, 인터페이스 배열, modport, 구조체, 실수 함수 및 반복문 예제가 있다.
 
+## RTL 가져오기 진행률과 성능 측정
+
+v0.14.3은 소스 탐색, 의존성 확인, Slang 분석, RTL 준비, 연결 분석, Yosys 분석, 도면 구성, 로직 그룹화, 최종 검증을 구분한다. 백분율은 단계별 가중치와 처리 건수로 계산한 추정치다. 오류 복구 중에는 현재 수행 중인 단계를 다시 표시하고 백분율은 이전 최댓값을 유지한다. 경과 시간에는 Top 선택을 기다린 시간이 포함되지 않는다.
+
+한 번의 가져오기에서 원본 구문 트리와 파일을 발견한 순서를 기억한다. 격리가 바뀌면 영향을 받는 첫 번째 파일 묶음까지 재사용하고, 그 아래에서 여전히 필요한 파일을 다시 판별한다. 독립적인 하위 모듈 충돌은 한꺼번에 격리한다. 부모와 자식이 함께 영향을 받으면 자식부터 처리한다. Yosys 재시도에는 작업 폴더에 저장한 RTL 준비 결과를 사용한다. 새 가져오기에서는 이전 작업의 캐시를 사용하지 않는다.
+
+Slang을 설치한 Python 환경에서 다음 명령으로 확인한다.
+
+```powershell
+python -B -m unittest discover -s tests -p "test_rtl*.py"
+python -B tests/benchmark_rtl_import.py --c906 C:/fixtures/c906/all.sv
+```
+
+벤치마크는 Top을 선택한 뒤 Python 어댑터가 분석 결과와 Yosys 입력을 만드는 시간을 세 번 측정한다. 소스 탐색과 Yosys 실행 시간은 제외한다. `--c906`을 생략하면 GPIO 충돌 1개와 12개를 각각 측정한다. 이전 버전의 `src/rtl` 폴더를 `--engine`으로 지정하면 같은 설계에서 소요 시간, 위치 매핑 수, 분석 보고서와 생성 RTL의 SHA-256을 비교할 수 있다.
+
 ## OpenC906 원본 재검증
 
 `cargo test --locked --offline c906_original_rtl -- --ignored --nocapture`로 실행한다. SIW_C906_RTL을 지정하지 않으면 이 테스트는 즉시 반환한다. 실제 실행 로그에서 Synthesis, Projected, Verified, Reloaded project, Graph, Trace 단계를 확인한다.

@@ -21,7 +21,7 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        super::progress::advance(2, 0.);
+        super::progress::advance(super::progress::YOSYS, 0.);
         super::progress::stage("Analyzing digital logic · Yosys")?;
         match super::progress::output(cmd.current_dir(work.path()).args([
             "-Q",

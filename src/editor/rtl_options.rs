@@ -199,6 +199,7 @@ impl Editor {
             );
             self.remember_import_path(&path);
             self.message = "Reading top RTL file…".into();
+            self.discovery_elapsed = std::time::Duration::ZERO;
             self.import_job = Some(crate::rtl::progress::Job::logged(
                 self.log.clone(),
                 false,

@@ -6,27 +6,53 @@ import re
 import shutil
 
 
-_retry = Path("isolate-error.txt").is_file()
+_attempt = 0
+_reason = ""
+
+
+def recovery(reason, attempt=None):
+    global _attempt, _reason
+    _attempt = attempt if attempt is not None else _attempt + 1
+    _reason = " ".join(reason.split())[:140]
+
+
+# Phase name and fraction within that phase. Rust owns overall weighting.
+_steps = {
+    "Staging RTL files": ("discovery", 0, 85),
+    "Reading top declarations": ("discovery", 85, 100),
+    "Loading dependencies": ("dependencies", 0, 20),
+    "Indexing sources": ("dependencies", 20, 75),
+    "Checking hierarchy": ("dependencies", 75, 100),
+    "Slang analysis": ("slang", 0, 25),
+    "Checking cell boundaries": ("slang", 25, 40),
+    "Checking instance drivers": ("slang", 40, 85),
+    "Isolating driver conflicts": ("slang", 85, 90),
+    "Verifying repaired hierarchy": ("slang", 90, 100),
+    "Restoring analyzed RTL": ("preparation", 0, 10),
+    "Expanding compilation units": ("preparation", 0, 15),
+    "Checking simulation constructs": ("preparation", 15, 32),
+    "Separating analog and digital logic": ("preparation", 32, 60),
+    "Preparing digital logic": ("preparation", 60, 70),
+    "Mapping source locations": ("preparation", 70, 92),
+    "Saving recovery snapshot": ("preparation", 92, 96),
+    "Preparing logic regions": ("preparation", 96, 100),
+    "Resolving port connections": ("connectivity", 0, 90),
+    "Preparing digital units": ("connectivity", 90, 100),
+}
 
 
 def progress(label, done, total, detail=""):
     if os.environ.get("SIW_PROGRESS") and (done % 16 == 0 or done == total or total <= 16):
         try:
-            start, end = {
-                "Staging RTL files": (0, 85), "Loading dependencies": (0, 10), "Reading top declarations": (85, 100),
-                "Checking hierarchy": (10, 15), "Indexing sources": (15, 40),
-                "Slang analysis": (45, 60), "Checking cell boundaries": (60, 65),
-                "Expanding compilation units": (65, 75), "Resolving port connections": (80, 90),
-                "Preparing digital units": (90, 100)
-            }.get(label, (0, 0))
+            phase, start, end = _steps[label]
             pct = start + (end-start)*done//max(total, 1)
             if total > 1 or label in ("Loading dependencies", "Indexing sources", "Checking instance drivers"):
                 label += f" · {done} / {total} · {total-done} remaining"
-            if _retry:
-                detail = "Recovery 1 / 1 · " + detail
+            if _attempt:
+                detail = f"Recovery {_attempt} · {_reason}\n{detail}".rstrip()
             if detail:
                 label = detail.rstrip(" ·") + "\n" + label
-            Path("progress.txt").write_text(f"{pct}|{label}", encoding="utf8")
+            Path("progress.txt").write_text(f"{phase}|{pct}|{label}", encoding="utf8")
         except OSError:
             pass
 

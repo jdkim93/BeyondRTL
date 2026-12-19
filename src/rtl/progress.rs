@@ -8,26 +8,35 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
-pub const PHASES: [&str; 6] = [
+pub const PHASES: [&str; 9] = [
     "Source discovery",
+    "Dependency resolution",
     "Slang analysis",
+    "RTL preparation",
+    "Connectivity analysis",
     "Yosys analysis",
     "Design construction",
     "Logic grouping",
     "Final validation",
 ];
-const START: [u8; 7] = [0, 5, 30, 65, 80, 97, 100];
+pub const YOSYS: usize = 5;
+pub const DESIGN: usize = 6;
+pub const GROUPING: usize = 7;
+pub const VALIDATION: usize = 8;
+const START: [u8; 10] = [0, 5, 12, 18, 26, 30, 65, 80, 97, 100];
 #[derive(Default)]
 struct State {
     log: crate::session_log::Log,
     overall: Mutex<(usize, u8)>,
     stop: AtomicBool,
     stage: Mutex<String>,
+    yosys_recovery: Mutex<String>,
 }
 thread_local! {static ACTIVE:RefCell<Option<Arc<State>>>=const{RefCell::new(None)};}
 pub struct Job<T> {
+    started: Instant,
     state: Arc<State>,
     handle: Option<thread::JoinHandle<Result<T, String>>>,
 }
@@ -53,6 +62,7 @@ impl<T: Send + 'static> Job<T> {
             f()
         });
         Self {
+            started: Instant::now(),
             state,
             handle: Some(handle),
         }
@@ -63,11 +73,21 @@ impl<T: Send + 'static> Job<T> {
     pub fn overall(&self) -> (usize, u8) {
         *self.state.overall.lock().unwrap()
     }
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
     pub fn status(&self) -> String {
         if self.state.stop.load(Ordering::Acquire) {
             return "Cancelling".into();
         }
-        self.state.stage.lock().unwrap().clone()
+        let detail = self.state.stage.lock().unwrap().clone();
+        if self.overall().0 == YOSYS {
+            let recovery = self.state.yosys_recovery.lock().unwrap();
+            if !recovery.is_empty() {
+                return format!("{recovery}\n{detail}");
+            }
+        }
+        detail
     }
     pub fn is_finished(&self) -> bool {
         self.handle.as_ref().unwrap().is_finished()
@@ -98,13 +118,12 @@ pub fn advance(phase: usize, fraction: f32) {
     ACTIVE.with(|a| {
         if let Some(s) = a.borrow().as_ref() {
             let mut current = s.overall.lock().unwrap();
-            if phase < current.0 {
-                return;
-            }
-            if phase > current.0 {
+            // Recovery can revisit an earlier stage. Keep the high-water
+            // percentage, but show the stage actually running.
+            if phase != current.0 {
                 let area = match phase {
-                    1 => "SLANG",
-                    2 => "YOSYS",
+                    1..=4 => "SLANG",
+                    YOSYS => "YOSYS",
                     _ => "RTL",
                 };
                 s.log.info(
@@ -141,6 +160,15 @@ pub fn warn(source: &str, warning: &str) {
         }
     });
 }
+pub fn yosys_recovery(attempt: usize, error: &str) {
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            let reason: String = error.chars().take(140).collect();
+            let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+            *s.yosys_recovery.lock().unwrap() = format!("Yosys recovery {attempt} · {reason}");
+        }
+    });
+}
 pub fn stage(label: impl Into<String>) -> Result<(), String> {
     if cancelled() {
         return Err("RTL import cancelled".into());
@@ -157,6 +185,22 @@ pub fn count(label: &str, done: usize, total: usize) -> Result<(), String> {
         "{label} · {done} / {total} · {} remaining",
         total.saturating_sub(done)
     ))
+}
+fn adapter_status(msg: &str) {
+    let mut fields = msg.splitn(3, '|');
+    let phase = match fields.next() {
+        Some("discovery") => 0,
+        Some("dependencies") => 1,
+        Some("slang") => 2,
+        Some("preparation") => 3,
+        Some("connectivity") => 4,
+        _ => return,
+    };
+    let percent = fields.next().and_then(|v| v.parse::<u8>().ok());
+    if let (Some(k), Some(detail)) = (percent, fields.next()) {
+        advance(phase, k as f32 / 100.);
+        let _ = stage(detail);
+    }
 }
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
     if ACTIVE.with(|a| a.borrow().is_none()) {
@@ -214,20 +258,11 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
         if let Some(dir) = &folder {
             if is_slang {
                 if let Ok(msg) = std::fs::read_to_string(dir.join("progress.txt")) {
-                    if !msg.trim().is_empty() {
-                        if let Some((percent, detail)) = msg.split_once('|') {
-                            if let Ok(k) = percent.parse::<u8>() {
-                                let first =
-                                    cmd.get_args().last().is_some_and(|x| x == "analyze.py");
-                                advance(usize::from(!first), k as f32 / 100.);
-                            }
-                            let _ = stage(detail);
-                        }
-                    }
+                    adapter_status(&msg);
                 }
             } else if is_yosys && dir.join("analyze.py").exists() {
                 let done = markers.iter().take_while(|f| dir.join(f).exists()).count();
-                advance(2, done as f32 / 4.);
+                advance(YOSYS, done as f32 / 4.);
                 let work = [
                     "Reading hierarchy",
                     "Capturing original logic",
@@ -294,16 +329,32 @@ fn worker_counts_without_elapsed_time() {
 }
 
 #[test]
-fn repeated_substeps_never_move_back() {
+fn recovery_shows_active_stage_and_keeps_overall_progress() {
     let j = Job::spawn(|| {
-        advance(1, 0.6);
-        advance(1, 0.1);
-        advance(0, 1.);
+        adapter_status("dependencies|20|Loading dependencies");
+        adapter_status("slang|40|Checking drivers");
+        advance(YOSYS, 0.5);
+        adapter_status("preparation|5|Recovery 2 · source | error");
         Ok(())
     });
     while !j.is_finished() {
         thread::yield_now()
     }
-    assert_eq!(j.overall(), (1, 20));
+    assert_eq!(j.overall(), (3, 47));
+    assert_eq!(j.status(), "Recovery 2 · source | error");
+    j.join().unwrap().unwrap();
+}
+
+#[test]
+fn yosys_recovery_survives_marker_updates() {
+    let j = Job::spawn(|| {
+        advance(YOSYS, 0.);
+        yosys_recovery(3, "failed\ncheck");
+        stage("Reading hierarchy")
+    });
+    while !j.is_finished() {
+        thread::yield_now()
+    }
+    assert_eq!(j.status(), "Yosys recovery 3 · failed check\nReading hierarchy");
     j.join().unwrap().unwrap();
 }

@@ -155,12 +155,12 @@ impl Netlist {
             }
         }
         let total = visited.len();
-        progress::advance(3, 0.);
+        progress::advance(progress::DESIGN, 0.);
         progress::count("Diagrams", 0, total)?;
         let mut project = self.single_project(key)?;
         visited.remove(key);
         for ty in visited {
-            progress::advance(3, (1 + project.modules.len()) as f32 / total as f32);
+            progress::advance(progress::DESIGN, (1 + project.modules.len()) as f32 / total as f32);
             progress::count("Diagrams", 1 + project.modules.len(), total)?;
             project
                 .modules

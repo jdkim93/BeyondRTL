@@ -1,10 +1,11 @@
 """Resolve active compilation units with Slang, never execute source text."""
 import json
+import re
 from pathlib import Path
 import sys
 import pyslang as sv
 from boundaries import missing_stubs, DriverConflict
-from staging import progress
+from staging import progress, recovery
 from isolation import (ModuleFailure, Plan, Retry, check_includes, contains, modules, mask_units,
                        partial_top, reparse, source_bytes)
 from analog import DEFAULT_SCALE, partition
@@ -23,34 +24,36 @@ def definitions(tree):
             yield node.kind.name, node.header.name.valueText
 
 
-def source_locations(tree, printed, root, unit):
+def original_path(path):
+    return re.sub(r"(?:\.isolated\.siw|\.repair)+$", "", path)
+
+
+def source_locations(tree, normalized, root, unit):
     """Pair syntactic blocks in source order. Ambiguous lines stay unmapped."""
     kinds = {"AlwaysBlock", "AlwaysCombBlock", "AlwaysFFBlock", "AlwaysLatchBlock",
              "ContinuousAssign", "HierarchicalInstance"}
 
     def blocks(t):
         result = []
-        def collect(n):
-            if isinstance(n, sv.syntax.SyntaxNode) and n.kind.name in kinds:
-                result.append(n)
-        t.root.visit(collect)
+        t.root.visit(lookup_table={getattr(sv.syntax.SyntaxKind, k): result.append for k in kinds})
         return result
 
-    normalized = sv.syntax.SyntaxTree.fromText(printed)
     before, after = blocks(tree), blocks(normalized)
     if [x.kind for x in before] != [x.kind for x in after]:
         return {}
     sm = tree.sourceManager
-    seen = {}
+    seen, paths = {}, {}
     for original, expanded in zip(before, after):
         loc = sm.getFullyExpandedLoc(original.sourceRange.start)
-        path = Path(sm.getFullPath(loc.buffer))
-        if not path.is_relative_to(root):
+        if loc.buffer not in paths:
+            path = Path(sm.getFullPath(loc.buffer))
+            paths[loc.buffer] = original_path(path.relative_to(root).as_posix()) if path.is_relative_to(root) else None
+        path = paths[loc.buffer]
+        if path is None:
             continue
         line = normalized.sourceManager.getLineNumber(expanded.sourceRange.start)
         key = f"unit{unit}.sv:{line}"
-        value = f"{path.relative_to(root).as_posix()}:{sm.getLineNumber(loc)}"
-        value = value.replace(".isolated.siw:", ":").replace(".repair:", ":")
+        value = f"{path}:{sm.getLineNumber(loc)}"
         seen[key] = value if key not in seen else None
     return {k: v for k, v in seen.items() if v}
 
@@ -167,7 +170,7 @@ def split_net(d, raw, buf, edits, cells, stopped, warnings, module):
     return " ".join(wires), " ".join(body)
 
 
-def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped):
+def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped, failed):
     from recovery import components, cut_text, isolate_group, Unsafe
     sm = tree.sourceManager
     cells, edits, owners = [], {}, {}
@@ -210,14 +213,17 @@ def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, s
             for (a, b), replacement in local.items():
                 edits.setdefault(buf, {})[a, b] = replacement + cut_text(raw[a:b])
             check_includes(tree, buf, edits[buf])
-        except Unsafe as error:
-            issues[0].code += f". Isolation escalated: {error}"
-            raise issues[0] from error
-        except ValueError:
-            raise issues[0]
+        except ValueError as error:
+            reason = issues[0].code
+            if isinstance(error, Unsafe):
+                reason += f". Isolation escalated: {error}"
+            failed.setdefault(name, reason)
+            continue
         cells.extend(boxes)
         warnings.update(notes)
         stopped.update(blocked)
+    if failed:
+        return tree
     repaired, _ = reparse(tree, main, file, settings, edits, ".isolated.siw",
                           extra="\n" + "\n".join(cells),
                           changed={m.header.name.valueText for m in owners})
@@ -260,16 +266,45 @@ def blocked_top(root, name, conflict, warnings, stopped, port_types):
             f"{ty} {instance}({', '.join(args)}); endmodule"]
 
 
+class Dependencies:
+    """Original syntax and ordered discovery batches for one top and define set."""
+    def __init__(self):
+        self.manager = sv.SourceManager()
+        self.active = {}
+        self.candidates = {}
+        self.batches = []
+        self.cuts = {}
+        self.passes = 0
+
+    def parse(self, file, settings):
+        source = self.manager.readSource(file)
+        return sv.syntax.SyntaxTree.fromBuffer(source, self.manager, settings), source.id
+
+    def resume(self, top, plan):
+        cuts = {n: level for n, level in plan.level.items() if n not in plan.escalated}
+        changed = {n for n in self.cuts.keys() | cuts.keys() if self.cuts.get(n) != cuts.get(n)}
+        self.cuts = cuts
+        # A cut can invalidate children, never the earlier batch that requested
+        # its definition. Recompute the suffix instead of retaining stale leaves.
+        sources = []
+        for i, (batch, names) in enumerate(self.batches):
+            sources.extend(batch)
+            if changed.intersection(names):
+                del self.batches[i+1:]
+                break
+        return sources or [top]
+
+
 def resolve(files, top, name, locations=None, port_types=None, defines=(), includes=(),
-            holes=None, stopped=None, dependency_cache=None, plan=None):
+            holes=None, stopped=None, plan=None, deps=None):
     plan = plan or Plan(name)
+    deps = deps or Dependencies()
     while True:
         loc, types, slots, disabled = {}, {}, [], set()
         try:
             result = resolve_pass(files, top, name, loc, types, defines, includes,
-                                  slots, disabled, dependency_cache, plan)
+                                  slots, disabled, deps, plan)
         except Retry:
-            progress("Rechecking repaired hierarchy", 0, 1, f"Pass {plan.steps}")
             continue
         except ValueError as exc:
             if isinstance(exc, ModuleFailure) and exc.owner and exc.owner not in plan.level:
@@ -297,7 +332,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
 
 
 def resolve_pass(files, top, name, locations, port_types, defines, includes,
-                 holes, stopped, dependency_cache, plan):
+                 holes, stopped, deps, plan):
     headers = sorted({str(f.parent) for f in files if f.suffix.lower() in (".vh", ".svh", ".v", ".sv")})
     pre = sv.parsing.PreprocessorOptions()
     pre.additionalIncludePaths = list(dict.fromkeys([*includes, *headers]))
@@ -312,35 +347,28 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     warnings = set()
     plan.report(warnings, stopped)
     inactive_errors = plan.inactive
-    sources = [top]
+    sources = deps.resume(top, plan)
+    if deps.passes:
+        recovery(next(reversed(plan.notes.values()), "Rechecking hierarchy"))
     index = plan.index
-    # A completed dependency search can be reused across isolation passes.
-    if dependency_cache is not None and dependency_cache.is_file():
-        known = json.loads(dependency_cache.read_text(encoding="utf8"))
-        if known["top"] == name and not plan.level:
-            sources = [Path(p) for p in known["sources"]]
-            warnings.update(known["skipped"])
-            index = {}
-    # Syntax is immutable within this request. Re-elaborate the growing
-    # dependency closure, but never parse the same active files every pass.
-    manager = sv.SourceManager()
-    def parse(file):
-        source = manager.readSource(file)
-        return sv.syntax.SyntaxTree.fromBuffer(source, manager, settings), source.id
-
+    manager = deps.manager
     trees = []
     buffers = []
     active = set(sources)
-    cached = {}
-    round_no = 0
     while True:
-        round_no += 1
+        deps.passes += 1
         batch = sources[len(trees):]
+        new_batch = bool(trees) or not deps.batches
+        names = set()
         label = "Loading dependencies" if name else "Reading top declarations"
-        detail = f"Dependency pass {round_no} · Active files: {len(sources)}" if name else ""
+        detail = f"Dependency pass {deps.passes} · Active files: {len(sources)}" if name else ""
         progress(label, 0, len(batch), detail)
         for i, file in enumerate(batch, 1):
-            tree, buf = cached.pop(file, None) or parse(file)
+            if file not in deps.active:
+                deps.active[file] = deps.candidates.pop(file, None) or deps.parse(file, settings)
+            tree, buf = deps.active[file]
+            if new_batch:
+                names.update(key for _, key in definitions(tree))
             if not name:
                 choices = sorted(n.header.name.valueText for n in modules(tree)
                                  if not (n.endmodule.isMissing and n.header.semi.isMissing) and n.header.name.valueText)
@@ -352,6 +380,8 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             trees.append(tree)
             buffers.append(buf)
             progress(label, i, len(batch), detail)
+        if new_batch:
+            deps.batches.append((batch, names))
         choices = sorted(n for k, n in definitions(trees[0]) if k == "ModuleDeclaration")
         if not choices:
             raise ValueError(f"No module declared in {top}")
@@ -373,8 +403,10 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             candidates = [f for f in files if f.suffix.lower() in (".sv", ".v") and f != top]
             progress("Indexing sources", 0, len(candidates), detail)
             for i, f in enumerate(candidates, 1):
-                candidate, candidate_buf = parse(f)
-                # Retain only requested candidates, not the whole library.
+                candidate, candidate_buf = deps.parse(f, settings)
+                # Bound speculative retention for large inactive libraries.
+                if len(deps.candidates) < 256:
+                    deps.candidates[f] = candidate, candidate_buf
                 for d in candidate.diagnostics:
                     if d.isError():
                         loc = manager.getFullyExpandedLoc(d.location)
@@ -383,7 +415,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                         break
                 for _, key in definitions(candidate):
                     if key in missing:
-                        cached[f] = candidate, candidate_buf
+                        deps.candidates[f] = candidate, candidate_buf
                     index.setdefault(key, set()).add(f)
                 progress("Indexing sources", i, len(candidates), detail)
         before = len(sources)
@@ -402,7 +434,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     sources.append(f)
         if len(sources) == before:
             break
-    progress("Checking hierarchy", 1, 1, f"{round_no} passes · {len(trees)} active files")
+    progress("Checking hierarchy", 1, 1, f"{deps.passes} passes · {len(trees)} active files")
     failures = [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"]
     if failures:
         plan.diagnostics(trees, sources, failures)
@@ -413,10 +445,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         return choices, fallback, sorted(warnings)
     skipped = [v for f,v in inactive_errors.items() if f not in active]
     warnings.update(skipped)
-    if dependency_cache is not None and not dependency_cache.exists():
-        dependency_cache.write_text(json.dumps(dict(top=name, sources=list(map(str, sources)),
-                                                    skipped=skipped)), encoding="utf8")
-    progress("Slang analysis", 0, 1, f"Hierarchy resolved · {len(trees)} files · Passes: {round_no}")
+    progress("Slang analysis", 0, 1, f"Hierarchy resolved · {len(trees)} files · Passes: {deps.passes}")
     analysis = sv.analysis.AnalysisManager()
     analysis.analyze(comp)
     progress("Slang analysis", 1, 1)
@@ -436,7 +465,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                 source = path.relative_to(top.parent.resolve()).as_posix()
             except ValueError:
                 source = path.name
-            return f"{source.removesuffix('.repair')}:{manager.getLineNumber(loc)}"
+            return f"{original_path(source)}:{manager.getLineNumber(loc)}"
 
         for d in conflict.all:
             lines = [writer_location(loc) for loc in d.locations]
@@ -446,14 +475,29 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         previous = stopped.copy()
         try:
             remaining = list(conflict.all)
+            failed = {}
             for i, (tree, file, buf) in enumerate(zip(trees, sources, buffers)):
                 owned = {buf} | {x.buffer.id for x in tree.getIncludeDirectives() if x.buffer}
                 own = [d for d in remaining if manager.getFullyExpandedLoc(d.location).buffer in owned]
                 if own:
-                    trees[i] = isolate_writers(tree, buf, file, name, own, settings, warnings, stopped)
+                    trees[i] = isolate_writers(tree, buf, file, name, own, settings, warnings, stopped, failed)
                     remaining = [d for d in remaining if d not in own]
             if remaining:
                 raise remaining[0]
+            if failed:
+                # Cut independent leaves together. A parent conflict can vanish
+                # after its child is isolated, so defer affected ancestors.
+                plan.remember(original.getRoot())
+                parents = set()
+                for path, ty in plan.paths.items():
+                    if ty in failed:
+                        while "." in path:
+                            path = path.rsplit(".", 1)[0]
+                            parents.add(plan.paths.get(path))
+                leaves = failed.keys() - parents - {name}
+                if leaves:
+                    plan.advance([(ty, plan.level.get(ty, 0) + 1, failed[ty]) for ty in sorted(leaves)])
+                raise ValueError("Top-level writer cannot be isolated")
             progress("Verifying repaired hierarchy", 0, 1)
             comp = sv.ast.Compilation(settings)
             for tree in trees:
@@ -510,24 +554,38 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         texts.append(lower_supplies(keep_timescales(printer.str(), scales), warnings))
     progress("Expanding compilation units", len(trees), len(trees))
     temporal = set()
-    texts = [clean_simulation(t, warnings, temporal=temporal) for t in texts] + stubs
+    normalized = []
+    for i, text in enumerate(texts):
+        progress("Checking simulation constructs", i, len(texts))
+        tree = sv.syntax.SyntaxTree.fromText(text)
+        cleaned = clean_simulation(text, warnings, temporal=temporal, tree=tree)
+        normalized.append(tree if cleaned == text else None)
+        texts[i] = cleaned
+    texts.extend(stubs)
+    progress("Separating analog and digital logic", 0, 1)
     try:
         prepared = partition(texts, name, warnings, port_types, merges, temporal)
     except ValueError as exc:
         plan.remember(comp.getRoot())
         plan.failure(exc)
     # Only the remaining digital assignments may discard simulation delays.
-    digital = [clean_simulation(t, warnings, final=True) if "#" in t or "initial" in t else t
-               for t in prepared]
+    digital = []
+    for i, text in enumerate(prepared):
+        progress("Preparing digital logic", i, len(prepared))
+        tree = normalized[i] if prepared is texts and i < len(normalized) else None
+        digital.append(clean_simulation(text, warnings, final=True, tree=tree)
+                       if "#" in text or "initial" in text else text)
     if locations is not None and prepared is texts:
         for i, tree in enumerate(trees):
-            locations.update(source_locations(tree, texts[i], top.parent, i))
+            progress("Mapping source locations", i, len(trees))
+            expanded = normalized[i] or sv.syntax.SyntaxTree.fromText(texts[i])
+            locations.update(source_locations(tree, expanded, top.parent, i))
     return choices, digital, sorted(warnings)
 
 
 
-def clean_simulation(text, warnings, final=False, temporal=None):
-    tree = sv.syntax.SyntaxTree.fromText(text)
+def clean_simulation(text, warnings, final=False, temporal=None, tree=None):
+    tree = tree or sv.syntax.SyntaxTree.fromText(text)
     edits = []
 
     allowed = {"$display", "$monitor", "$shm_open", "$shm_probe", "$dumpfile", "$dumpvars"}
@@ -598,7 +656,15 @@ def clean_simulation(text, warnings, final=False, temporal=None):
         if final and calls:
             raise ModuleFailure(node, "Review initial block with mixed actions before import")
 
-    tree.root.visit(visit)
+    kinds = ["InitialBlock", "ConcurrentAssertionMember", "DelayControl"]
+    if not final:
+        kinds.append("InvocationExpression")
+    if temporal is not None:
+        kinds.extend(["Delay3", "WaitStatement", "ForeverStatement", "TimingControlExpression",
+                      "TimingControlStatement"])
+    tree.root.visit(lookup_table={getattr(sv.syntax.SyntaxKind, k): visit for k in kinds})
+    if not edits:
+        return text
     raw = bytearray(text.encode("utf8"))
     for start, end in edits:
         for i in range(start, end):
@@ -682,12 +748,16 @@ def main():
     top, files, includes, _ = stage(request)
     name = sys.argv[1] if len(sys.argv) > 1 else None
     plan = Plan(name)
+    deps = Dependencies()
     retry, snapshot = Path("retry.json"), Path("repaired.json")
     action = json.loads(retry.read_text(encoding="utf8")) if name and retry.exists() else None
+    if action:
+        recovery(action["error"], action["attempt"])
     prefix = os.path.join(str(top.parent), "")
     while True:
         locations, port_types, holes, stopped = {}, {}, [], set()
         if action and snapshot.is_file():
+            progress("Restoring analyzed RTL", 0, 1)
             # Reuse the last successful pre-region units so subsequent Yosys
             # positions refer to exactly the same code, including prior cuts.
             state = json.loads(snapshot.read_text(encoding="utf8"))
@@ -698,7 +768,7 @@ def main():
             choices, texts, notes = resolve(
                 files, top, name, locations, port_types, request.get("defines", []),
                 [str(path) for path in includes], holes, stopped,
-                Path("dependencies.json") if name else None, plan)
+                plan, deps)
             warnings = {message.replace(prefix, "") for message in notes}
         if action:
             reason = action["error"][:400]
@@ -719,16 +789,20 @@ def main():
                 plan.record(name, f"{reason} ({error})")
                 action = None
                 continue
+        if name:
+            progress("Saving recovery snapshot", 0, 1)
             snapshot.write_text(json.dumps(dict(texts=texts, choices=choices, locations=locations,
                 holes=holes, port_types=port_types, stopped=sorted(stopped), warnings=sorted(warnings))),
                 encoding="utf8")
+            progress("Preparing logic regions", 0, 1)
         tags = collect(texts, warnings)
         try:
             texts, regions = prepare(texts, name, tags, warnings)
         except ValueError as error:
             warnings.add(f"Logic grouping unavailable: {str(error).splitlines()[0]}. Preserved ungrouped RTL")
             regions = {}
-        progress("Resolving port connections",0,1)
+        if name:
+            progress("Resolving port connections",0,1)
         try:
             structure = wiring.collect(texts, name, regions, plan)
         except Retry:
@@ -745,7 +819,8 @@ def main():
     for i, text in enumerate(texts):
         progress("Preparing digital units",i,len(texts))
         Path(f"unit{i}.sv").write_bytes(text.encode("utf8"))
-    progress("Preparing digital units", len(texts), len(texts))
+    if name:
+        progress("Preparing digital units", len(texts), len(texts))
     print(json.dumps(dict(stopped=sorted(stopped), tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
 
 

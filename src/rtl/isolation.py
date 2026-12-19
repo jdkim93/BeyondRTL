@@ -123,7 +123,12 @@ def reparse(tree, main, file, settings, edits, suffix, removed=(), extra="", cha
             raise Unsafe("location-dependent include")
         return raw
 
-    source = sm.assignText(str(file) + suffix, render_buffer(main).decode() + extra)
+    # A request can repair the same file more than once. Slang requires a
+    # distinct virtual path for every private version in one source manager.
+    path = str(file) + suffix
+    while sm.isCached(path):
+        path += suffix
+    source = sm.assignText(path, render_buffer(main).decode() + extra)
     repaired = sv.syntax.SyntaxTree.fromBuffer(source, sm, settings)
     expected = Counter(n.header.name.valueText for n in modules(tree))
     expected.subtract(removed)
@@ -172,6 +177,7 @@ class Plan:
         self.inactive = {}
         self.steps = 0
         self.escalated = set()
+        self.linked = set()
 
     def record(self, name, reason):
         prior = self.notes.get(name, "")
@@ -240,9 +246,11 @@ class Plan:
             def link(x):
                 if isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation":
                     self.parents[x.type.valueText].add(name)
-            n.visit(link)
+            if file not in self.linked:
+                n.visit(lookup_table={sv.syntax.SyntaxKind.HierarchyInstantiation: link})
             if name in self.level and name not in self.escalated:
                 changes.append((n, name))
+        self.linked.add(file)
         if not changes:
             return tree, buf
         edits, removed = defaultdict(dict), []

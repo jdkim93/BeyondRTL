@@ -163,6 +163,7 @@ pub struct Editor {
 
     review_source: Option<Box<Editor>>,
     import_job: Option<crate::rtl::progress::Job<RtlImportStep>>,
+    discovery_elapsed: std::time::Duration,
     import_messages: Vec<String>,
     rtl_top: Option<crate::rtl::TopImport>,
     pub(crate) launch_defines: Vec<String>,
@@ -283,6 +284,7 @@ impl Editor {
 
             review_source: None,
             import_job: None,
+            discovery_elapsed: std::time::Duration::ZERO,
             import_messages:vec![],
             rtl_top: None,
             launch_defines: Vec::new(),
@@ -383,8 +385,11 @@ impl Editor {
             .is_some_and(|j| j.is_finished())
         {
             self.return_to_root();
-            match self.import_job.take().unwrap().join() {
+            let job = self.import_job.take().unwrap();
+            let elapsed = job.elapsed();
+            match job.join() {
                 Ok(Ok(RtlImportStep::Choose(input))) => {
+                    self.discovery_elapsed = elapsed;
                     if let [name] = input.choices.as_slice() {
                         let name = name.clone();
                         self.import_top(input, name);
@@ -448,11 +453,12 @@ impl Editor {
                 .resizable(false)
                 .show(ctx, |ui| {
                     ui.set_width(435.);
-                    let (current, _) = job.overall();
+                    let (current, percent) = job.overall();
+                    let elapsed = (self.root().discovery_elapsed + job.elapsed()).as_secs();
                     let phases = crate::rtl::progress::PHASES;
                     ui.strong(format!("Stage {} / {}   ·   {}", current + 1, phases.len(), phases[current]));
-                    ui.add(ProgressBar::new(current as f32 / phases.len() as f32)
-                        .text(format!("{} stages complete", current)));
+                    ui.add(ProgressBar::new(percent as f32 / 100.)
+                        .text(format!("Estimated {percent}%   ·   Elapsed {}:{:02}", elapsed / 60, elapsed % 60)));
                     ui.separator();
                     for (i, name) in crate::rtl::progress::PHASES.iter().enumerate() {
                         let label = format!("{}. {name}", i + 1);

@@ -114,6 +114,7 @@ impl Slang {
                         && (error.starts_with("RTL elaboration failed:")
                             || error.starts_with("RTL check failed:")) =>
                 {
+                    super::progress::yosys_recovery(pass + 1, &error);
                     super::progress::stage("Checking failed RTL boundaries")?;
                     let located = error.contains("unit") && error.contains(".sv:");
                     let mut mask = vec![];
@@ -122,7 +123,9 @@ impl Slang {
                         mask = self.probe_hierarchy(work, name, count)?;
                         terminal = mask.is_empty() || !tried.insert(format!("probe {mask:?}"));
                     }
-                    let action = serde_json::json!({"error":error,"mask":mask,"top":terminal});
+                    let action = serde_json::json!({
+                        "error": error, "mask": mask, "top": terminal, "attempt": pass + 1
+                    });
                     fs::write(work.path().join("retry.json"), action.to_string())
                         .map_err(|e| e.to_string())?;
                     previous = Some(error);
