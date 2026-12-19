@@ -11,8 +11,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "rtl"))
 import analyze
+import pyslang as sv
+from analog import partition
 import staging
-from isolation import Plan
+from isolation import Plan, partial_top
 
 
 class PassTests(unittest.TestCase):
@@ -32,6 +34,59 @@ class PassTests(unittest.TestCase):
             file.write_bytes(text.encode())
             paths.append(file)
         return paths
+
+    def test_atop_sim(self):
+        source = """module top(
+`ifdef ATOP_SIM
+            input real AINS [24],
+`endif
+            input logic en, output logic flag);
+`ifdef ATOP_SIM
+            atop u_atop(AINS, en, flag);
+`else
+            assign flag=en;
+`endif
+            endmodule
+            module atop(input real a[24], input logic en, output logic y);
+            assign y=en && a[17]>0.0; endmodule"""
+        files = self.files(top=source)
+        for enabled in (True, False):
+            types, stopped = {}, set()
+            _, units, _ = analyze.resolve(files, files[0], "top", port_types=types,
+                                          defines=["ATOP_SIM"] if enabled else [],
+                                          stopped=stopped)
+            self.assertFalse(stopped)
+            self.assertEqual("AINS" in types.get("top", {}), enabled)
+            self.assertEqual("u_atop" in "\n".join(units), enabled)
+            if enabled:
+                self.assertEqual(types["atop"]["a"], {"element": "real"})
+                self.assertIn("a[17]", "\n".join(units))
+        self.assertEqual(files[0].read_bytes(), source.encode())
+
+    def test_real_array_fallback(self):
+        source = "module chip(input real AINS[24], output shortreal b[5:3]); endmodule"
+        comp = sv.ast.Compilation()
+        comp.addSyntaxTree(sv.syntax.SyntaxTree.fromText(source))
+        types, partial = {}, {}
+        units = analyze.blocked_top(comp.getRoot(), "chip", ValueError("test"), set(), set(), types)
+        file = self.files(chip=source)[0]
+        _, recovered, _ = partial_top(file, "chip", ValueError("test"), set(), sv.Bag(), partial)
+        self.assertEqual(types, partial)
+        self.assertEqual(types["chip"], {"AINS": {"element": "real"}, "b": {"element": "shortreal"}})
+        for text in units + recovered:
+            self.assertIn("[0:23] AINS", text)
+            self.assertIn("[5:3] b", text)
+
+    def test_real_array_dynamic_read(self):
+        units = partition(["module chip(input real a[2], b[3:4], input logic sel, output real y);"
+                           "assign y=a[sel]+b[3]; endmodule"], "chip", set())
+        self.assertIn("(a[0], a[1], b[3], sel, y)", units[0])
+        self.assertNotIn("b[4]", units[0])
+
+    def test_real_array_unsupported_bounds(self):
+        for dim in ("[]", "[4097]"):
+            with self.assertRaisesRegex(ValueError, "real array bounds"):
+                partition([f"module chip(input real a{dim}); endmodule"], "chip", set())
 
     def test_batch_leaf_conflicts_and_reuse_each_source(self):
         pad = ("(inout AY,PAD,input en); tranif1(AY,PAD,en); "

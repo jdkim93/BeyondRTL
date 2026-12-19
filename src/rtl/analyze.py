@@ -249,6 +249,14 @@ def blocked_top(root, name, conflict, warnings, stopped, port_types):
             # Same indivisible token representation as real_ports.interface.
             real[p.name] = p.type.canonicalType.floatKind.name.lower()
             width = 1
+        elif (p.type.isUnpackedArray and p.type.arrayElementType.isFloating
+              and p.type.isFixedSize and p.type.fixedRange.width <= 4096
+              and p.direction.name in ("In", "Out")):
+            bounds = p.type.fixedRange
+            real[p.name] = {"element": p.type.arrayElementType.canonicalType.floatKind.name.lower()}
+            args.append(identifier(p.name))
+            ports.append(f"{directions[p.direction.name]} wire [{bounds.left}:{bounds.right}] {p.name}")
+            continue
         elif not p.type.isIntegral:
             raise conflict
         ports.append(port(directions[p.direction.name], p.name, width))
@@ -319,7 +327,7 @@ def resolve(files, top, name, locations=None, port_types=None, defines=(), inclu
                 continue
             disabled, types, slots, loc = set(), {}, [], {}
             reason = plan.record(name, str(exc)[:400])
-            result = partial_top(top, name, ValueError(reason), disabled, plan.settings)
+            result = partial_top(top, name, ValueError(reason), disabled, plan.settings, types)
         if locations is not None:
             locations.update(loc)
         if port_types is not None:

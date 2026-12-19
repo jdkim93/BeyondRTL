@@ -14,8 +14,27 @@ pub(super) fn project(
     // Slices, concatenations, and replicated constants therefore keep their exact wiring.
     let mut endpoints: BTreeMap<&Bit, Vec<Terminal>> = BTreeMap::new();
     let mut split_before = std::collections::BTreeSet::new();
+    let is_array = |owner: &str, name: &str| {
+        matches!(
+            netlist
+                .real_ports
+                .get(netlist.title(owner))
+                .and_then(|ports| ports.get(name)),
+            Some(super::RealPort::Array { .. })
+        )
+    };
     for (bi, b) in blocks.iter().enumerate() {
         for (pi, p) in b.pins.iter().enumerate() {
+            if is_array(
+                if b.original.is_some() {
+                    &b.ty
+                } else {
+                    module_key
+                },
+                &p.name,
+            ) {
+                split_before.extend(p.bits.iter().skip(1));
+            }
             // Keep removed-only lanes separate from genuinely unused neighbors
             // on both sides of a hierarchical connection.
             if let Some(child) = netlist
@@ -100,6 +119,7 @@ pub(super) fn project(
             } else {
                 module_key
             };
+            let real_array = is_array(owner, &p.name);
             let decl = netlist
                 .modules
                 .get(owner)
@@ -122,6 +142,7 @@ pub(super) fn project(
                 let io = super::inout::base(&p.name).filter(|_| common && b.original.is_some());
                 let mut hi = lo + 1;
                 while hi < p.bits.len()
+                    && !real_array
                     && !shared.omit.contains(&(bi, pi, hi))
                     && common == shared.nets.contains(&p.bits[hi])
                     && !missing.contains_key(&p.bits[lo])
@@ -130,9 +151,9 @@ pub(super) fn project(
                     hi += 1;
                 }
                 let (left, right) = (index(hi - 1)?, index(lo)?);
-                ranges.push(decl.map(|_| [left, right]));
+                ranges.push((real_array || decl.is_some()).then_some([left, right]));
                 let name = io.unwrap_or(&p.name);
-                let label = if hi - lo == p.bits.len() {
+                let label = if !real_array && hi - lo == p.bits.len() {
                     name.to_owned()
                 } else if hi == lo + 1 {
                     format!("{}[{right}]", name)
@@ -205,7 +226,11 @@ pub(super) fn project(
             {
                 p.rtl_gap = gap;
                 p.rtl_range = range;
-                p.real_type = types.and_then(|ports| ports.get(&origin.0)).copied();
+                p.real_type = types
+                    .and_then(|ports| ports.get(&origin.0))
+                    .map(|ty| match *ty {
+                        super::RealPort::Scalar(t) | super::RealPort::Array { element: t } => t,
+                    });
                 p.rtl_span = Some(origin);
                 p.name = label.clone();
                 p.width = *width;

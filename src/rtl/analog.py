@@ -149,10 +149,12 @@ def model(instance, qualities=None, exposed=None, merges=None, roles=None):
                 reals.add(s.name)
                 objects.add(s.name)
                 continue
-            if s.name in exposed:
-                widths[s.name] = 1
-                continue
             keys = real_parts(s.type, s.name)
+            if s.name in exposed:
+                widths.update(dict.fromkeys(keys, 1))
+                if not s.type.isFloating:
+                    parts[s.name] = keys
+                continue
             if keys:
                 if s.kind.name == "Port":
                     raise ValueError(f"Review real interface {s.hierarchicalPath}")
@@ -241,7 +243,7 @@ def model(instance, qualities=None, exposed=None, merges=None, roles=None):
             elif key in widths:
                 if not widths[key]:
                     raise ValueError(f"Review non-integral mixed dependency {key}")
-                inputs[identifier(key)] = widths[key]
+                inputs[key if key in exposed else identifier(key)] = widths[key]
             else:
                 raise ValueError(f"Unresolved mixed dependency {key}")
         if qualities is not None:
@@ -279,6 +281,11 @@ def opaque_leaf(instance, qualities, reason, merges=None):
     for s in body:
         k = s.kind.name
         if k == "Port":
+            if (s.direction.name in ("In", "Out") and s.type.isUnpackedArray
+                    and s.type.arrayElementType.isFloating):
+                pins = inputs if s.direction.name == "In" else outputs
+                pins.extend((key, 1) for key in sorted(real_parts(s.type, identifier(s.name))))
+                continue
             if s.name in (merges or {}) and s.initializer:
                 init = s.internalSymbol.syntax.initializer.sourceRange
                 removed.append((init.start.offset, init.end.offset))
@@ -363,13 +370,18 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
         for target, (level, reason) in qualities.items():
             if reason:
                 warnings.add(f"Analog {level} {x.hierarchicalPath}.{target}: {reason}")
+        # A selected element is always one token, even when the enclosing
+        # array changes bounds between parameter specializations.
+        bounds = tuple(sorted((s.name, s.type.fixedRange.left, s.type.fixedRange.right)
+                              for s in x.body if s.kind.name in ("Net", "Variable")
+                              and s.name in signals and s.type.isUnpackedArray))
         outputs = [(t, w, ins, qualities[t][0], signals, roles.get(t, {})) for t, w, ins in outputs]
         known, variants = plans.setdefault(key, (removed, []))
         if removed != known:
             raise ValueError(f"Review parameter-dependent real boundary at {x.hierarchicalPath}")
 
-        if outputs not in variants:
-            variants.append(outputs)
+        if (bounds, outputs) not in variants:
+            variants.append((bounds, outputs))
 
     root.visit(inspect)
     if merges:
@@ -379,13 +391,20 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
     for end, (removed, variants) in plans.items():
         edits.extend((a, b, "") for a, b in removed)
         signatures = set()
-        for outputs in variants:
-            signature = tuple(sorted((signal, width) for target, w, inputs, _, _, _ in outputs
-                                     for signal, width in [*inputs, (target, w)]))
+        for bounds, outputs in variants:
+            if not outputs:
+                continue
+            arrays = {key for key, _, _ in bounds}
+            signature = {f"$bits({signal}) == {width}" for target, w, inputs, _, _, _ in outputs
+                         for signal, width in [*inputs, (target, w)]
+                         if signal.split("[")[0] not in arrays}
+            signature.update(f"$left({key}) == {left} && $right({key}) == {right}"
+                             for key, left, right in bounds)
+            signature = tuple(sorted(signature))
             if signature in signatures:
                 raise ValueError("Ambiguous mixed boundary specialization")
             signatures.add(signature)
-            condition = " && ".join(f"$bits({key}) == {w}" for key, w in signature)
+            condition = " && ".join(signature)
             for target, width, inputs, level, signals, labels in outputs:
                 tag = level + "_" if level else ""
                 ty = f"SIW_analog_{tag}{len(stubs)}"

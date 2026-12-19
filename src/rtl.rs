@@ -86,6 +86,13 @@ struct Tags {
     signals: BTreeMap<String, String>,
     connections: BTreeMap<String, BTreeMap<String, String>>,
 }
+#[derive(Deserialize, Clone, Copy)]
+#[serde(untagged)]
+enum RealPort {
+    Scalar(crate::model::RealType),
+    Array { element: crate::model::RealType },
+}
+
 #[derive(Deserialize)]
 pub struct Netlist {
     #[serde(skip)]
@@ -95,7 +102,7 @@ pub struct Netlist {
     #[serde(skip)]
     regions: BTreeMap<String, String>,
     #[serde(skip)]
-    real_ports: BTreeMap<String, BTreeMap<String, crate::model::RealType>>,
+    real_ports: BTreeMap<String, BTreeMap<String, RealPort>>,
     #[serde(skip)]
     pub warnings: Vec<String>,
     modules: BTreeMap<String, Module>,

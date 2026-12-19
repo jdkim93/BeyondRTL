@@ -14,10 +14,8 @@ struct Analysis {
     regions: std::collections::BTreeMap<String, String>,
     tags: std::collections::BTreeMap<String, super::Tags>,
     holes: Vec<(String, String)>,
-    port_types: std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<String, crate::model::RealType>,
-    >,
+    port_types:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, super::RealPort>>,
     choices: Vec<String>,
     sources: usize,
     warnings: Vec<String>,

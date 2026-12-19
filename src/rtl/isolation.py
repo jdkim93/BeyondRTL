@@ -398,7 +398,7 @@ if __name__ == "__main__":
         print("[]")
 
 
-def partial_top(file, name, reason, stopped, settings):
+def partial_top(file, name, reason, stopped, settings, port_types=None):
     """Keep independently verifiable explicit ANSI ports if the header is damaged."""
     from boundaries import identifier, port, stub
     manager = sv.SourceManager()
@@ -408,12 +408,32 @@ def partial_top(file, name, reason, stopped, settings):
         raise reason
     n = found[0]
     declarations = {}
+    real = {}
     ports = n.header.ports
     if ports and ports.kind.name == "AnsiPortList":
         for slot in ports.ports:
             if slot.kind.name != "ImplicitAnsiPort":
                 continue
             # Never import Slang's error types or guess missing widths/directions.
+            floating = re.fullmatch(
+                r"\s*(input|output)\s+(?:(?:wire|var)\s+)?(real|shortreal|realtime)\s+"
+                r"([A-Za-z_]\w*)\s*(?:\[\s*(-?\d+)\s*(?::\s*(-?\d+)\s*)?\])?\s*",
+                str(slot), re.ASCII)
+            if floating:
+                direction, dtype, key, left, right = floating.groups()
+                shape = ""
+                if left is not None:
+                    if right is None:
+                        if int(left) < 1:
+                            continue
+                        left, right = 0, int(left) - 1
+                    if abs(int(left) - int(right)) >= 4096:
+                        continue
+                    shape = f"[{left}:{right}] "
+                real[key] = {"element": dtype} if shape else dtype
+                declarations[key] = (f"{direction} wire {shape}{key}"
+                                     if key not in declarations else None)
+                continue
             match = re.fullmatch(r"\s*(input|output|inout)\s+(?:(?:wire|reg|logic|signed|unsigned)\s+)*"
                                  r"(?:\[\s*(\d+)\s*:\s*(\d+)\s*\]\s*)?([A-Za-z_]\w*)\s*",
                                  str(slot), re.ASCII)
@@ -426,6 +446,8 @@ def partial_top(file, name, reason, stopped, settings):
     args = [k for k, v in declarations.items() if v]
     pins = [declarations[k] for k in args]
     ty = "SIW_failed_top_" + identifier(name)
+    if real and port_types is not None:
+        port_types[name] = port_types[ty] = {k: real[k] for k in args if k in real}
     inst = "blocked_top"
     while inst in args:
         inst += "_"

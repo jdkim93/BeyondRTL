@@ -830,6 +830,97 @@ fn mixed_real_hierarchy() {
     }
 }
 
+fn check_real_array_trace(p: &Project) {
+    let g = crate::trace::Graph::build(p);
+    let pin = |name: &str| {
+        g.interface_pins
+            .iter()
+            .copied()
+            .find(|&i| g.pins[i].block.len() == 1 && g.pins[i].name == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    for i in 0..24 {
+        let name = format!("AINS[{i}]");
+        let reached = g.query(pin(&name), None);
+        assert_eq!(reached.pins.contains(&pin("flag")), i == 21, "{name}");
+        assert_eq!(reached.pins.contains(&pin("other")), i == 2, "{name}");
+        let port = p
+            .definitions
+            .values()
+            .flat_map(|d| &d.ports)
+            .find(|q| q.name == name)
+            .unwrap();
+        assert_eq!(port.width, 1);
+        assert_eq!(port.type_label(), "real");
+    }
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn real_array_hierarchy() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chip.sv");
+    std::fs::write(
+        &file,
+        "module chip(input real AINS [24], output logic flag, output logic other);
+  child #(.N(24)) u_atop(.a(AINS), .y(flag));
+  scalar u_scalar(AINS[2], other);
+endmodule
+module child #(parameter N=1)(input real a[N-1:0], output logic y);
+  assign y=a[2]>0.0;
+endmodule
+module scalar(input real v, output logic y); assign y=v<0.0; endmodule",
+    )
+    .unwrap();
+    let n = TopImport::open(&file).unwrap().compile("chip").unwrap();
+    assert!(n.stopped.is_empty(), "{:?}", n.warnings);
+    let p = n.project("chip").unwrap();
+    check_real_array_trace(&p);
+    let saved = Project::decode(&serde_json::to_vec(&p).unwrap()).unwrap();
+    check_real_array_trace(&saved);
+    let dst = tempfile::tempdir().unwrap();
+    crate::audit::save(&p, dst.path()).unwrap();
+    check_real_array_trace(&crate::project_files::load(dst.path()).unwrap());
+}
+
+#[test]
+#[ignore = "requires pyslang and Yosys read_slang"]
+fn real_array_specializations() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chip.sv");
+    std::fs::write(
+        &file,
+        "module chip(input shortreal x[4:6], input shortreal z[1],
+        output shortreal y[4:6], output shortreal q[1]);
+        shortreal link[4:6]; child #(3) u(x,link); assign y=link; child #(1) v(z,q); endmodule
+        module child #(parameter N=1)(input shortreal a[N], output shortreal b[N]);
+        assign b[0]=a[N-1]; endmodule",
+    )
+    .unwrap();
+    let n = TopImport::open(&file).unwrap().compile("chip").unwrap();
+    assert!(n.stopped.is_empty(), "{:?}", n.warnings);
+    let p = n.project("chip").unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |name: &str| {
+        g.interface_pins
+            .iter()
+            .copied()
+            .find(|&i| g.pins[i].block.len() == 1 && g.pins[i].name == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    for (src, dst) in [("x[6]", "y[4]"), ("z[0]", "q[0]")] {
+        let port = p
+            .definitions
+            .values()
+            .flat_map(|d| &d.ports)
+            .find(|q| q.name == dst)
+            .unwrap();
+        assert_eq!(port.type_label(), "shortreal");
+        assert!(g.query(pin(src), None).pins.contains(&pin(dst)), "{src}");
+        assert!(!g.query(pin("x[4]"), None).pins.contains(&pin(dst)));
+    }
+}
+
 #[test]
 #[ignore = "requires pyslang and Yosys read_slang"]
 fn mixed_extended_boundaries() {
