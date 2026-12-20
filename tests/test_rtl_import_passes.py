@@ -119,6 +119,35 @@ class PassTests(unittest.TestCase):
         self.assertNotIn("module leaf", "\n".join(units))
         self.assertEqual(deps.passes, 4)
 
+    def test_file_scope_error_does_not_mask_top(self):
+        text = "typedef logic T;\nmodule top(input T a);endmodule"
+        Path("unit0.sv").write_text(text)
+        stopped = set()
+        with self.assertRaisesRegex(RuntimeError, "chip.sv:9"):
+            analyze.isolate_synthesis_error([text], "top", "unit0.sv:1:3: error: duplicate T",
+                                            {"unit0.sv:1": "chip.sv:9"}, stopped, set())
+        self.assertFalse(stopped)
+
+    def test_connectivity_retry_keeps_dependency_cache(self):
+        import wiring
+        files = self.files(top="module top(input a,output y);leaf u(a,y);endmodule",
+                           leaf="module leaf(input a,output y);assign y=a;endmodule")
+        Path("request.json").write_text(json.dumps(dict(top=str(files[0]), files=list(map(str, files)))))
+        deps = analyze.Dependencies()
+        collect = wiring.collect
+        def retry_once(texts, name, regions, plan):
+            if not plan.steps:
+                plan.advance([("leaf", 1, "test connectivity recovery")])
+            return collect(texts, name, regions, plan)
+        with patch.object(analyze, "Dependencies", return_value=deps), \
+                patch.object(deps, "parse", wraps=deps.parse) as parse, \
+                patch.object(wiring, "collect", side_effect=retry_once) as attempts, \
+                patch.object(sys, "argv", ["analyze.py", "top"]), contextlib.redirect_stdout(io.StringIO()) as out:
+            analyze.main()
+        self.assertEqual(attempts.call_count, 2)
+        self.assertEqual(parse.call_count, 2)
+        self.assertEqual(json.loads(out.getvalue())["stopped"], ["leaf"])
+
     def test_first_yosys_retry_reuses_snapshot_and_source_lines(self):
         files = self.files(top="module top(input a,output y);\nleaf u(a,y);\nendmodule",
                            leaf="module leaf(input a,output y);\nassign y=a;\nendmodule")

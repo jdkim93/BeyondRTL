@@ -425,6 +425,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     if key in missing:
                         deps.candidates[f] = candidate, candidate_buf
                     index.setdefault(key, set()).add(f)
+                del candidate, candidate_buf
                 progress("Indexing sources", i, len(candidates), detail)
         before = len(sources)
         for key in sorted(missing):
@@ -442,6 +443,8 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     sources.append(f)
         if len(sources) == before:
             break
+        # Keep the parsed units, not the obsolete elaborated hierarchy.
+        del errors, comp
     progress("Checking hierarchy", 1, 1, f"{deps.passes} passes · {len(trees)} active files")
     failures = [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"]
     if failures:
@@ -465,6 +468,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     try:
         stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
     except DriverConflict as conflict:
+        del analysis
         progress("Isolating driver conflicts", 0, 1)
         def writer_location(loc):
             loc = manager.getFullyExpandedLoc(loc)
@@ -529,9 +533,11 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             stopped.clear()
             stopped.update(previous)
             return choices, fallback, sorted(prior)
+        del original
     except ValueError as exc:
         plan.remember(comp.getRoot())
         plan.failure(exc)
+    del analysis
     for ty, level in plan.level.items():
         if level == 2 and any(msg.startswith(f"Black box {ty}:") and
                               ("wildcard pins" in msg or "mixed positional" in msg)
@@ -545,7 +551,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         check(manager, errors)
     texts = []
     # A separately compiled package must precede the consumer in the
-    # single-unit copy. Dependency discovery starts at the consumer.
+    # Yosys file list. Dependency discovery starts at the consumer.
     libraries = [t for t in trees if any(k == "PackageDeclaration" for k, _ in definitions(t))]
     trees = list(reversed(libraries)) + [t for t in trees if t not in libraries]
     scales = {(s.syntax.kind.name, s.name): str(s.timeScale).replace(" ", "")
@@ -570,13 +576,15 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         normalized.append(tree if cleaned == text else None)
         texts[i] = cleaned
     texts.extend(stubs)
+    mixed = bool(merges or temporal or any(map(needs_partition, texts)))
+    if mixed:
+        normalized.clear()
+        plan.remember(comp.getRoot())
+    del comp, errors, tree, printer
     progress("Separating analog and digital logic", 0, 1)
     try:
-        if merges or temporal or any(map(needs_partition, texts)):
-            normalized.clear()
-        prepared = partition(texts, name, warnings, port_types, merges, temporal)
+        prepared = partition(texts, name, warnings, port_types, merges, temporal) if mixed else texts
     except ValueError as exc:
-        plan.remember(comp.getRoot())
         plan.failure(exc)
     # Only the remaining digital assignments may discard simulation delays.
     digital = []
@@ -705,6 +713,11 @@ def isolate_synthesis_error(texts, selected, report, locations, stopped, warning
         nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
         owners = [n for n in nodes if n.kind.name == "ModuleDeclaration" and
                   sm.getLineNumber(n.header.sourceRange.end) <= int(line) <= sm.getLineNumber(n.endmodule.location)]
+        if not owners and not any(n.kind.name == "ModuleDeclaration" and
+                                  sm.getLineNumber(n.sourceRange.start) <= int(line) <=
+                                  sm.getLineNumber(n.sourceRange.end) for n in nodes):
+            where = locations.get(f"{name}:{line}", f"{name}:{line}")
+            raise RuntimeError(f"Compilation unit error at {where}: {reason}")
         if len(owners) != 1:
             raise ValueError("Cannot locate a unique failing body")
         ty = owners[0].header.name.valueText
@@ -799,6 +812,7 @@ def main():
                 plan.level[name] = 1
                 plan.record(name, f"{reason} ({error})")
                 action = None
+                del texts
                 continue
         if name:
             progress("Saving recovery snapshot", 0, 1)
@@ -818,6 +832,7 @@ def main():
         try:
             structure = wiring.collect(texts, name, regions, plan)
         except Retry:
+            del texts, regions, tags
             action = None
             continue
         except ValueError as error:
@@ -826,8 +841,11 @@ def main():
             plan.level[name] = 1
             plan.record(name, str(error).splitlines()[0])
             action = None
+            del texts, regions, tags
             continue
         break
+    # Only now can connectivity no longer send us back to dependency resolution.
+    del deps, plan
     for i, text in enumerate(texts):
         progress("Preparing digital units",i,len(texts))
         Path(f"unit{i}.sv").write_bytes(text.encode("utf8"))
@@ -839,5 +857,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         sys.exit(str(error))

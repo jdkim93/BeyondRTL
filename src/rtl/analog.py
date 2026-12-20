@@ -326,21 +326,11 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
         port_types = {}
     if temporal is not None and not temporal and not merges and not any(map(needs_partition, texts)):
         return texts
-    # Reparse the expanded copy. Its byte offsets are independent of includes and macros.
-    source = "\n".join(texts)
-    tree = sv.syntax.SyntaxTree.fromText(source)
-    options = sv.ast.CompilationOptions()
-    options.defaultTimeScale = sv.TimeScale.fromString(DEFAULT_SCALE)
-    options.topModules = {name}
-    options.flags |= sv.ast.CompilationFlags.DisableInstanceCaching
-    compilation = sv.ast.Compilation(sv.Bag([options]))
-    compilation.addSyntaxTree(tree)
+    from units import compile_units
+    compilation, indices, _trees = compile_units(texts, name)
     root = compilation.getRoot()
-    errors = [d for d in compilation.getAllDiagnostics() if d.isError()]
-    if errors:
-        raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     plans = {}
-    replacements = set()
+    replacements = defaultdict(set)
 
     def inspect(x):
         if x.kind.name != "Instance":
@@ -348,7 +338,9 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
         syntax = x.body.syntax
         if not syntax:
             return
-        key = syntax.endmodule.location.offset
+        loc = syntax.endmodule.location
+        unit = indices[loc.buffer.id]
+        key = (unit, loc.offset)
         qualities = {}
         roles = {}
         try:
@@ -359,7 +351,7 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
                 return
             if ports and port_types.setdefault(x.definition.name, ports) != ports:
                 raise ValueError("Conflicting real port specializations")
-            replacements.update(changes)
+            replacements[unit].update(changes)
             try:
                 removed, outputs = model(x, qualities, signals, writers, roles)
             except OpaqueModel as reason:
@@ -384,12 +376,14 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
             variants.append((bounds, outputs))
 
     root.visit(inspect)
+    del root, compilation, _trees
     if merges:
         raise ValueError(f"Unresolved analog writers in {sorted(merges)}")
-    edits = list(replacements)
+    edits = defaultdict(list, {k: list(v) for k, v in replacements.items() if v})
     stubs = []
-    for end, (removed, variants) in plans.items():
-        edits.extend((a, b, "") for a, b in removed)
+    for (unit, end), (removed, variants) in plans.items():
+        if removed:
+            edits[unit].extend((a, b, "") for a, b in removed)
         signatures = set()
         for bounds, outputs in variants:
             if not outputs:
@@ -408,7 +402,7 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
             for target, width, inputs, level, signals, labels in outputs:
                 tag = level + "_" if level else ""
                 ty = f"SIW_analog_{tag}{len(stubs)}"
-                if ty in source:
+                if any(ty in text for text in texts):
                     raise ValueError(f"Boundary name collision: {ty}")
                 names = [f"{labels.get(n, 'in')}{i}" for i, (n, _) in enumerate(inputs)]
                 ports = [port("input", names[i], w) for i, (_, w) in enumerate(inputs)]
@@ -423,31 +417,20 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
                 cell = f"{ty} u_{ty}({args});"
                 if len(variants) > 1:
                     cell = f"if ({condition}) begin : gen_{ty} {cell} end"
-                edits.append((end, end, f"\n{cell}\n"))
+                edits[unit].append((end, end, f"\n{cell}\n"))
     if not edits:
         return texts
     warnings.add("Real-valued paths use signal dependencies, without numerical simulation")
-    # Slang offsets are UTF-8 bytes in the single compilation unit. Apply
-    # edits once per affected source, retaining all other strings by reference.
-    pending = sorted(edits, reverse=True)
-    result = []
-    base = 0
-    for text in texts:
-        raw = text.encode("utf8")
-        limit = base + len(raw)
-        if pending and pending[-1][0] <= limit:
-            buf, cursor = bytearray(), base
-            while pending and pending[-1][0] <= limit:
-                start, end, new = pending.pop()
-                if not cursor <= start <= end <= limit:
-                    raise ValueError("Overlapping or cross-file analog change")
-                buf.extend(raw[cursor-base:start-base])
-                buf.extend(new.encode("utf8"))
-                cursor = end
-            buf.extend(raw[cursor-base:])
-            text = buf.decode("utf8")
-        result.append(text)
-        base = limit + 1
-    if pending:
-        raise ValueError("Invalid analog source offset")
+    result = list(texts)
+    for unit, changes in edits.items():
+        raw = texts[unit].encode("utf8")
+        buf, cursor = bytearray(), 0
+        for start, end, new in sorted(changes):
+            if not cursor <= start <= end <= len(raw):
+                raise ValueError("Overlapping or cross-file analog change")
+            buf.extend(raw[cursor:start])
+            buf.extend(new.encode("utf8"))
+            cursor = end
+        buf.extend(raw[cursor:])
+        result[unit] = buf.decode("utf8")
     return result + stubs

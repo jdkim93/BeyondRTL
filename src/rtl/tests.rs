@@ -856,6 +856,68 @@ fn check_real_array_trace(p: &Project) {
 }
 
 #[test]
+#[ignore = "requires Slang and Yosys"]
+fn compilation_units_keep_header_and_private_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chip.sv");
+    std::fs::write(
+        dir.path().join("types.svh"),
+        r#"`ifndef PAD_TYPES
+`define PAD_TYPES
+typedef struct packed {logic a; logic b;} s_pad2tm;
+typedef struct packed {logic x; logic y;} s_tm2pad;
+`endif
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &file,
+        r#"`include "types.svh"
+typedef logic [7:0] data_t;
+module chip(input data_t data, input real a, output logic y, output logic z);
+io u(data[1:0],y);
+assign z=a>0.0;
+endmodule"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("io.sv"),
+        r#"`include "types.svh"
+typedef logic [1:0] data_t;
+module io(input data_t data, output logic y);
+s_pad2tm t;
+assign t=data;
+(* siw_block="select_pad" *) assign y=t.a;
+endmodule"#,
+    )
+    .unwrap();
+    let n = TopImport::open(&file).unwrap().compile("chip").unwrap();
+    assert!(n.stopped.is_empty(), "{:?}", n.warnings);
+    assert_eq!(n.modules["chip"].ports["data"].bits.len(), 8);
+    assert_eq!(n.modules["io"].ports["data"].bits.len(), 2);
+    assert!(
+        n.regions.values().any(|v| v == "select_pad"),
+        "{:?}",
+        n.warnings
+    );
+    let p = n.outline("chip", &mut Vec::new()).unwrap();
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| {
+        g.interface_pins
+            .iter()
+            .copied()
+            .find(|&i| g.pins[i].block.len() == 1 && g.pins[i].name == s)
+            .unwrap()
+    };
+    let r = g.query(pin("a"), None);
+    assert!(r.pins.contains(&pin("z")) && !r.pins.contains(&pin("y")));
+    let digital = g.query(pin("data[1:0]"), None);
+    assert!(digital.pins.contains(&pin("y")) && !digital.pins.contains(&pin("z")));
+    let unused = g.query(pin("data[7:2]"), None);
+    assert!(!unused.pins.contains(&pin("y")) && !unused.pins.contains(&pin("z")));
+}
+
+#[test]
 #[ignore = "requires pyslang and Yosys read_slang"]
 fn real_array_hierarchy() {
     let dir = tempfile::tempdir().unwrap();

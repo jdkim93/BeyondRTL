@@ -73,6 +73,15 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
     run(work.path(), script)
 }
 pub(super) fn run(dir: &std::path::Path, script: &str) -> Result<Netlist, String> {
+    let warnings = export(dir, script)?;
+    super::progress::stage("Reading optimized hierarchy")?;
+    let mut netlist = Netlist::read(&dir.join("design.json"))?;
+    netlist.warnings.extend(warnings);
+    Ok(netlist)
+}
+
+// Partition restoration reads design.json once the parent ports are known.
+pub(super) fn export(dir: &std::path::Path, script: &str) -> Result<Vec<String>, String> {
     std::fs::write(dir.join("import.ys"), script).map_err(|e| e.to_string())?;
     let pinned = crate::app_paths::tool_override("YOSYS");
     let explicit = pinned.is_some();
@@ -143,28 +152,29 @@ pub(super) fn run(dir: &std::path::Path, script: &str) -> Result<Netlist, String
         super::progress::stage("Analyzing digital logic · Yosys")?;
         match super::progress::output(cmd.current_dir(dir).args(["-Q", "-q", "-s", "import.ys"])) {
             Ok(out) if out.status.success() => {
-                if script.contains("tee -o checks.log") {
-                    let log = std::fs::read_to_string(dir.join("checks.log"))
-                        .map_err(|e| e.to_string())?;
+                for file in script
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("tee -o ")?.strip_suffix(" check"))
+                {
+                    let log = std::fs::read_to_string(dir.join(file)).map_err(|e| e.to_string())?;
                     for line in log.lines().filter(|s| s.starts_with("Warning:")) {
                         if !line.ends_with("is used but has no driver.") {
                             return Err(format!("RTL check failed: {line}"));
                         }
                     }
                 }
-                super::progress::stage("Reading optimized hierarchy")?;
-                let mut netlist = Netlist::read(&dir.join("design.json"))?;
+                let mut warnings = vec![];
                 let stderr = String::from_utf8_lossy(&out.stderr);
-                netlist.warnings.extend(
+                warnings.extend(
                     stderr
                         .lines()
                         .filter(|s| s.contains("Warning:"))
                         .map(str::to_owned),
                 );
-                for warning in &netlist.warnings {
+                for warning in &warnings {
                     super::progress::warn("YOSYS", warning);
                 }
-                return Ok(netlist);
+                return Ok(warnings);
             }
             Ok(out) => {
                 let mut error = String::from_utf8_lossy(&out.stderr).trim().to_owned();

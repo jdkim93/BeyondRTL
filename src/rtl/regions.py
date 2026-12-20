@@ -237,19 +237,9 @@ def prepare(units, top, tags, warnings):
     marked = {offset: name for info in tags.values() for offset, name in info.pop('blocks')}
     if not marked:
         return units, {}
-    source = '\n'.join(units)
-    raw = source.encode()
-    tree = sv.syntax.SyntaxTree.fromText(source)
-    options = sv.ast.CompilationOptions()
-    options.defaultTimeScale = sv.TimeScale.fromString("1ns/1ps")
-    options.topModules = {top}
-    options.flags |= sv.ast.CompilationFlags.DisableInstanceCaching
-    comp = sv.ast.Compilation(sv.Bag([options]))
-    comp.addSyntaxTree(tree)
+    from units import compile_units
+    comp, indices, _trees = compile_units(units, top)
     root = comp.getRoot()
-    errors = [d for d in comp.getAllDiagnostics() if d.isError()]
-    if errors:
-        raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     plans = {}
     skipped = set()
     seen = set()
@@ -259,13 +249,14 @@ def prepare(units, top, tags, warnings):
             return
         syntax = node.syntax.parent if node.kind.name == 'ContinuousAssign' else node.syntax
         start, end = _span(syntax)
-        name = marked.get(start)
+        unit = indices[syntax.sourceRange.start.buffer.id]
+        name = marked.get((unit, start))
         if name is None:
             return
-        seen.add(start)
+        seen.add((unit, start))
         parent = syntax.parent
         scope = _span(parent) if parent.kind.name in ('ModuleDeclaration','GenerateBlock','GenerateRegion') else (start,end)
-        region = plans.setdefault((scope,name), Region(name))
+        region = plans.setdefault((unit,scope,name), Region(name))
         region.statements.add((start,end))
         try:
             region.visit_statement(node)
@@ -273,38 +264,37 @@ def prepare(units, top, tags, warnings):
                 if item.kind.name=='TypeAlias':
                     region.types.add(item.name)
         except ValueError as error:
-            skipped.add((scope,name))
+            skipped.add((unit,scope,name))
             warnings.add(f"siw_block {name}: {error}. Preserved ungrouped RTL")
 
     root.visit(inspect)
     for start in marked.keys()-seen:
         warnings.add(f"siw_block {marked[start]} is inactive or unavailable after elaboration")
-    edits, modules, owners = {}, [], {}
+    edits, modules, owners = {}, {}, {}
     prefix = 'siw_region_'
-    while prefix in source:
+    while any(prefix in text for text in units):
         prefix += '_'
     for index, (identity, region) in enumerate(plans.items()):
         if identity in skipped:
             continue
         key = f'{prefix}{index}'
         try:
+            unit = identity[0]
+            raw = units[unit].encode()
             call, module = region.render(key, raw)
         except ValueError as error:
             warnings.add(f"siw_block {region.name}: {error}. Preserved ungrouped RTL")
             continue
         owners[key] = region.name
-        modules.append(module)
+        modules.setdefault(unit, []).append(module)
         for pos, span in enumerate(sorted(region.statements)):
             a,b = span
-            edits[span] = (call if pos==0 else '') + '\n'*raw[a:b].count(b'\n')
-    # Preserve unit numbering and line positions for untagged source navigation.
-    output, base = [], 0
-    for unit in units:
-        data = unit.encode()
-        end = base+len(data)
-        for (a,b), value in sorted(edits.items(),reverse=True):
-            if base<=a<b<=end:
-                data = data[:a-base] + value.encode() + data[b-base:]
-        output.append(data.decode())
-        base = end+1
-    return output+modules, owners
+            edits.setdefault(unit, {})[span] = (call if pos==0 else '') + '\n'*raw[a:b].count(b'\n')
+    # Generated logic inherits the owner's file-local imports and declarations.
+    output = list(units)
+    for i, replacements in edits.items():
+        data = units[i].encode()
+        for (a,b), value in sorted(replacements.items(), reverse=True):
+            data = data[:a] + value.encode() + data[b:]
+        output[i] = data.decode() + "\n" + "\n".join(modules[i])
+    return output, owners

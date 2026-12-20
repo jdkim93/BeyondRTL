@@ -33,7 +33,10 @@ impl Monitor {
                 format!("Available RAM {free} MiB · commit headroom {commit} MiB"),
             );
         }
-        Some(format!("BeyondRTL {app} MiB · worker {worker} MiB"))
+        let peak = self.peak.iter().map(|p| p.1).max().unwrap_or_default();
+        Some(format!(
+            "BeyondRTL {app} MiB · worker {worker} MiB · peak {peak} MiB"
+        ))
     }
     pub fn finish(self) {
         for (i, (app, worker)) in self.peak.into_iter().enumerate() {

@@ -40,6 +40,7 @@ impl Slang {
         settings: &super::defines::Settings,
     ) -> Result<Vec<String>, String> {
         let dir = work.path();
+        fs::write(dir.join("units.py"), include_str!("units.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("staging.py"), include_str!("staging.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("wiring.py"), include_str!("wiring.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("regions.py"), include_str!("regions.py")).map_err(|e| e.to_string())?;
@@ -156,15 +157,18 @@ impl Slang {
         Self::script_files(name, &files)
     }
     fn script_files(name: &str, files: &str) -> String {
+        Self::script_in(name, files, "")
+    }
+    fn script_in(name: &str, files: &str, prefix: &str) -> String {
         // Preserve RAM boundaries. Lowering an entire SoC to individual
         // memory bits can exhaust the WASM runtime before JSON export.
         format!(
-            "read_slang -j 1 --no-proc --no-synthesis-define --timescale 1ns/1ps --single-unit --keep-hierarchy --top {name} {files}\n\
-             hierarchy -check -top {name}\ntee -o hierarchy.done log hierarchy\n\
+            "read_slang -j 1 --no-proc --no-synthesis-define --timescale 1ns/1ps --keep-hierarchy --top {name} {files}\n\
+             hierarchy -check -top {name}\ntee -o {prefix}hierarchy.done log hierarchy\n\
              setattr -set keep 1 t:* t:$* %d\n\
              design -save original\nsetattr -set keep 1 w:*\nproc\ndelete t:$print\nmemory -nomap\n\
-             write_json -noscopeinfo original.json\ntee -o original.done log original\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o checks.log check\ntee -o checks.done log checked\n\
-             write_json -noscopeinfo design.json\n"
+             write_json -noscopeinfo {prefix}original.json\ntee -o {prefix}original.done log original\ndesign -load original\ndesign -delete original\nproc\ndelete t:$print\nmemory -nomap\nopt\ntee -o {prefix}checks.log check\ntee -o {prefix}checks.done log checked\n\
+             write_json -noscopeinfo {prefix}design.json\n"
         )
     }
 
@@ -268,15 +272,30 @@ impl Slang {
         report: Analysis,
         script: &str,
     ) -> Result<Netlist, String> {
+        super::progress::advance(super::progress::YOSYS, 0.);
         let mode = std::env::var("BEYONDRTL_PARTITION").unwrap_or_default();
-        if mode == "1" {
-            if let Some(result) = self.partition(work, name, &report)? {
-                return Self::finish(result, name, report, false);
+        if mode != "0" && mode != "auto" && report.structure.len() > 1 {
+            super::progress::stage("Planning independent modules")?;
+            match self.partition(work, name, &report) {
+                Ok(Some(result)) => return Self::finish(result, name, report, false),
+                Ok(None) => (),
+                Err(e)
+                    if e.starts_with("RTL elaboration failed:")
+                        || mode == "1"
+                        || e.contains("cancelled")
+                        || e.starts_with("Yosys out of memory") =>
+                {
+                    return Err(e)
+                }
+                Err(e) => super::progress::warn(
+                    "YOSYS",
+                    &format!("Module analysis failed, checking whole hierarchy: {e}"),
+                ),
             }
         }
         let mut flattened = false;
         let mut result = match elaborate(work, script) {
-            Err(e) if e.starts_with("Yosys out of memory") && mode != "0" && mode != "1" => {
+            Err(e) if e.starts_with("Yosys out of memory") && mode == "auto" => {
                 super::progress::stage("Memory limit · planning independent modules")?;
                 return match self.partition(work, name, &report) {
                     Ok(Some(mut result)) => {
@@ -342,6 +361,7 @@ impl Slang {
             for cell in module.cells.values_mut() {
                 if let Some(src) = cell.attributes.src.as_deref().filter(|s| !s.contains('|')) {
                     if let Some((path, position)) = src.split_once(':') {
+                        let path = path.rsplit(['/', '\\']).next().unwrap_or(path);
                         let line = position.split('.').next().unwrap_or_default();
                         cell.source = report.locations.get(&format!("{path}:{line}")).cloned();
                     }
@@ -385,6 +405,15 @@ fn partition_reuses_occurrences_and_preserves_specializations() {
         .partition(&work, "top", &report)
         .unwrap()
         .expect("independent mid");
+    // Replanning without changed units must reuse the same successful exports.
+    let stamp = work.path().join("part2/success.json");
+    let modified = fs::metadata(&stamp).unwrap().modified().unwrap();
+    let retry = engine.partition(&work, "top", &report).unwrap().unwrap();
+    assert_eq!(modified, fs::metadata(&stamp).unwrap().modified().unwrap());
+    assert_eq!(
+        parts.modules.keys().collect::<Vec<_>>(),
+        retry.modules.keys().collect::<Vec<_>>()
+    );
     let split = Slang::finish(parts, "top", report, false).unwrap();
     let report = engine.run(&work, Some("top")).unwrap();
     let mut whole = elaborate(&work, &Slang::script("top", report.sources, "unit")).unwrap();

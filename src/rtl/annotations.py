@@ -4,10 +4,7 @@ import pyslang as sv
 
 def collect(units, warnings):
     tags = {}
-    base = 0
     for i, text in enumerate(units):
-        offset = base
-        base += len(text.encode()) + 1
         if 'siw_block' not in text and 'siw_group' not in text:
             continue
         tree = sv.syntax.SyntaxTree.fromText(text)
@@ -60,7 +57,7 @@ def collect(units, warnings):
             block = attrs.get('siw_block')
             if block:
                 if kind in ('ContinuousAssign','AlwaysBlock','AlwaysCombBlock','AlwaysFFBlock','AlwaysLatchBlock'):
-                    info['blocks'].append((offset + node.sourceRange.start.offset, block))
+                    info['blocks'].append(((i, node.sourceRange.start.offset), block))
                 else:
                     warnings.add(f'{mod}: unsupported siw_block on {kind}')
             group = attrs.get('siw_group')

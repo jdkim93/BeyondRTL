@@ -149,19 +149,9 @@ def _sheet(instance, regions):
 def collect(units, top, regions, plan=None):
     if not top:
         return {}
-    opts = sv.ast.CompilationOptions()
-    opts.defaultTimeScale = sv.TimeScale.fromString("1ns/1ps")
-    opts.topModules = {top}
-    opts.flags |= sv.ast.CompilationFlags.DisableInstanceCaching
-    tree = sv.syntax.SyntaxTree.fromText('\n'.join(units))
-    comp = sv.ast.Compilation(sv.Bag([opts]))
-    comp.addSyntaxTree(tree)
+    from units import compile_units
+    comp, _, _trees = compile_units(units, top, plan=plan)
     root = comp.getRoot()
-    errors = [d for d in comp.getAllDiagnostics() if d.isError()]
-    if errors:
-        if plan is not None:
-            plan.diagnostics([tree], ["expanded RTL"], errors)
-        raise ValueError(sv.DiagnosticEngine.reportAll(tree.sourceManager, errors))
     sheets = {}
 
     def visit(inst):

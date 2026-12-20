@@ -7,22 +7,48 @@ import pyslang as sv
 from isolation import body_span, Unsafe
 
 
+def overrides(instance):
+    """Only replay values whose size and signedness survive a -G literal."""
+    values = []
+    for p in instance.body.parameters:
+        if p.isLocalParam:
+            continue
+        if p.kind.name != "Parameter":
+            return None
+        if not p.isOverridden:
+            continue
+        if (not p.type.isIntegral or p.value.hasUnknown()
+                or not re.fullmatch(r"[a-zA-Z_]\w*", p.name, re.ASCII)):
+            return None
+        value = p.value.value
+        width = value.bitWidth
+        if not 0 < width <= 256:
+            return None
+        sign = "s" if value.isSigned else ""
+        bits = int(value) & ((1 << width) - 1)
+        values.append(f"{p.name}={width}'{sign}h{bits:x}")
+    return values
+
+
 def plan(top, units, excluded=()):
     names, edges, ranges, eligible = {}, defaultdict(set), defaultdict(list), {}
-    options = sv.ast.CompilationOptions()
-    options.defaultTimeScale = sv.TimeScale.fromString("1ns/1ps")
-    options.topModules = {top}
-    compilation = sv.ast.Compilation(sv.Bag([options]))
-    compilation.addSyntaxTree(sv.syntax.SyntaxTree.fromText("\n".join(units)))
-    root = compilation.getRoot()
-    if any(d.isError() for d in compilation.getAllDiagnostics()):
+    from units import compile_units
+    try:
+        compilation, _, trees = compile_units(units, top, cache=True)
+    except ValueError:
         return []
+    root = compilation.getRoot()
 
     def check(x):
         if x.kind.name in ("HierarchicalValue", "HierarchicalReference", "DefParam", "BindDirective"):
             raise Unsafe("cross-module reference")
         if x.kind.name == "Instance":
             active.add(x.definition.name)
+            values = overrides(x)
+            # A single type can have equal ports but different internal logic.
+            # Keep conflicting specializations under their original caller.
+            if values is None or signatures.setdefault(x.definition.name, values) != values:
+                excluded_types.add(x.definition.name)
             bounds = {}
             for p in x.body.portList:
                 if (p.kind.name != "Port" or p.direction.name not in ("In", "Out")
@@ -36,17 +62,19 @@ def plan(top, units, excluded=()):
 
     excluded_types = set(excluded)
     active = set()
-    declared = {}
+    signatures, declared = {}, {}
     root.visit(check)
     del root, compilation
-    for i, text in enumerate(units):
-        tree = sv.syntax.SyntaxTree.fromText(text)
-        if any(d.isError() for d in tree.diagnostics):
-            return []
+    packages = set()
+    for i, tree in enumerate(trees):
         nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
         for n in nodes:
+            if n.kind.name == "PackageDeclaration":
+                packages.add(i)
             if n.kind.name != "ModuleDeclaration":
-                if n.kind.name not in ("PackageDeclaration", "ImportDeclaration", "EmptyMember"):
+                if n.kind.name not in ("PackageDeclaration", "PackageImportDeclaration", "ImportDeclaration", "EmptyMember",
+                                       "TypedefDeclaration", "FunctionDeclaration", "TaskDeclaration",
+                                       "ParameterDeclarationStatement", "TimeUnitsDeclaration"):
                     return []
                 continue
             name = n.header.name.valueText
@@ -65,10 +93,8 @@ def plan(top, units, excluded=()):
                     raise Unsafe("nonlocal binding")
 
             n.visit(visit)
-            # Never re-elaborate parameter overrides as standalone defaults.
-            # Keep parameterized descendants inside their original caller.
             if (name == top or name not in active or name in excluded_types or name.startswith(("SIW_", "siw_region_"))
-                    or n.header.parameters or n.attributes or not n.header.ports
+                    or n.attributes or not n.header.ports
                     or any(m.kind.name == "ParameterDeclarationStatement" for m in n.members)):
                 continue
             try:
@@ -79,8 +105,6 @@ def plan(top, units, excluded=()):
                 eligible[name] = (start.offset, stop.offset)
     if top not in names:
         return []
-    # Bound process startup costs on designs with thousands of tiny leaves.
-    cuts = set(sorted(eligible, key=lambda k: eligible[k][0]-eligible[k][1])[:32])
     jobs, pending, done = [], [top], set()
     while pending:
         owner = pending.pop()
@@ -96,7 +120,7 @@ def plan(top, units, excluded=()):
             for child in sorted(edges[key]):
                 if child == top or child == owner:
                     return []
-                if child in cuts:
+                if child in eligible:
                     stubs.add(child)
                 else:
                     todo.append(child)
@@ -106,13 +130,21 @@ def plan(top, units, excluded=()):
         return []
     # Preserve unit numbers and line numbers for source mapping. Emit only
     # the needed definitions, without padding removed bodies with spaces.
+    del trees
+    # Each source can be shared by hundreds of jobs. Count removed lines once.
+    sources = [text.encode() for text in units]
+    padding = {(i, a): b"\n" * sources[i].count(b"\n", a, b)
+               for i, spans in ranges.items() for a, b, _ in spans}
     manifest = []
     for num, (owner, keep, stubs) in enumerate(jobs):
         folder = Path(f"part{num}")
         folder.mkdir(exist_ok=True)
         files = []
-        for i, text in enumerate(units):
-            raw = text.encode()
+        unchanged = True
+        # File-local declarations cannot affect jobs in unrelated units.
+        required = packages | {names[k] for k in keep | stubs if k in names}
+        for i in sorted(required):
+            raw = sources[i]
             buf = bytearray()
             cursor = 0
             for a, b, name in ranges[i]:
@@ -125,13 +157,20 @@ def plan(top, units, excluded=()):
                 elif name in keep:
                     buf.extend(raw[a:b])
                 else:
-                    buf.extend(b"\n" * raw.count(b"\n", a, b))
+                    buf.extend(padding[i, a])
                 cursor = b
             buf.extend(raw[cursor:])
             if buf.strip():
-                (folder / f"unit{i}.sv").write_bytes(buf)
+                path = folder / f"unit{i}.sv"
+                if not path.is_file() or path.read_bytes() != buf:
+                    if unchanged:
+                        # A preceding job may fail before this one runs.
+                        (folder / "success.json").unlink(missing_ok=True)
+                    unchanged = False
+                    path.write_bytes(buf)
                 files.append(i)
-        manifest.append(dict(owner=owner, files=files, stubs=sorted(stubs),
+        manifest.append(dict(owner=owner, files=files, overrides=signatures.get(owner, []),
+                             unchanged=unchanged, stubs=sorted(stubs),
                              bounds={k: declared[k] for k in stubs}))
     return manifest
 

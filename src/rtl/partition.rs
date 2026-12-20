@@ -11,6 +11,8 @@ use std::{
 #[derive(Deserialize)]
 struct Job {
     owner: String,
+    overrides: Vec<String>,
+    unchanged: bool,
     files: Vec<usize>,
     stubs: BTreeSet<String>,
     bounds: BTreeMap<String, BTreeMap<String, (i64, u8)>>,
@@ -60,23 +62,50 @@ impl Slang {
         let _reset = Reset;
         let mut warnings = vec![];
         let mut cache = BTreeMap::new();
+        // Bound the worker lifetime, while amortizing YoWASP startup. Each
+        // read_slang has its own top, sources, checks and JSON exports.
+        let mut pending = Vec::new();
         for (done, (i, job)) in jobs.iter().enumerate().rev().enumerate() {
             let folder = dir.join(format!("part{i}"));
-            let label = format!("{} · {done} / {} modules complete", job.owner, jobs.len());
-            progress::partition(done, jobs.len(), label.clone());
-            progress::info("YOSYS", label);
-            let files = job
-                .files
-                .iter()
-                .map(|n| format!("unit{n}.sv"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let script = Self::script_files(&job.owner, &files);
-            let n = yosys::run(&folder, &script)
-                .map_err(|e| format!("Partition {} failed: {e}", job.owner))?;
-            warnings.extend(n.warnings);
+            let script = job.script("");
+            let stamp = folder.join("success.json");
+            let saved = job
+                .unchanged
+                .then(|| fs::read(&stamp).ok())
+                .flatten()
+                .and_then(|data| serde_json::from_slice::<(String, Vec<String>)>(&data).ok())
+                .filter(|(previous, _)| previous == &script);
+            if let Some((_, notes)) = saved {
+                progress::info("YOSYS", format!("Reusing verified export {}", job.owner));
+                warnings.extend(notes);
+            } else {
+                fs::write(&stamp, []).map_err(|e| e.to_string())?;
+                pending.push((i, job));
+            }
             cache.insert(job.owner.clone(), (folder, job));
+            if !pending.is_empty() && (pending.len() == 8 || i == 0) {
+                let count = done + 1 - pending.len();
+                let label = format!(
+                    "{} · {count} / {} modules complete",
+                    pending
+                        .iter()
+                        .map(|(_, j)| j.owner.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    jobs.len()
+                );
+                progress::partition(count, jobs.len(), label.clone());
+                progress::info("YOSYS", label);
+                warnings.extend(export_jobs(dir, &pending)?);
+                pending.clear();
+            }
         }
+        progress::partition(
+            jobs.len(),
+            jobs.len(),
+            "Restoring module connections".into(),
+        );
+        progress::advance(progress::YOSYS, 0.);
         let mut result = Netlist {
             warnings,
             ..Default::default()
@@ -113,6 +142,101 @@ impl Slang {
         );
         Ok(Some(result))
     }
+}
+
+impl Job {
+    fn script(&self, prefix: &str) -> String {
+        let args = self
+            .overrides
+            .iter()
+            .map(|v| format!("-G {v}"))
+            .chain(self.files.iter().map(|i| format!("{prefix}unit{i}.sv")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Slang::script_in(&self.owner, &args, prefix)
+    }
+    fn save(&self, folder: &Path, warnings: &[String]) -> Result<(), String> {
+        let data = serde_json::to_vec(&(self.script(""), warnings)).map_err(|e| e.to_string())?;
+        fs::write(folder.join("success.json"), data).map_err(|e| e.to_string())
+    }
+}
+
+fn export_jobs(dir: &Path, jobs: &[(usize, &Job)]) -> Result<Vec<String>, String> {
+    if jobs.len() > 1 {
+        let script = jobs
+            .iter()
+            .map(|(i, job)| job.script(&format!("part{i}/")))
+            .collect::<Vec<_>>()
+            .join("design -reset\n");
+        match yosys::export(dir, &script) {
+            Ok(notes) => {
+                // A combined stderr stream cannot assign warnings to one
+                // job reliably. Only cache silent batches across retries.
+                if notes.is_empty() {
+                    for (i, job) in jobs {
+                        job.save(&dir.join(format!("part{i}")), &notes)?;
+                    }
+                }
+                return Ok(notes);
+            }
+            Err(e) if e.contains("cancelled") => return Err(e),
+            Err(_) => progress::info("YOSYS", "Retrying modules in separate processes"),
+        }
+    }
+    let mut warnings = vec![];
+    for (i, job) in jobs {
+        let folder = dir.join(format!("part{i}"));
+        progress::stage(format!("Analyzing {}", job.owner))?;
+        let notes = yosys::export(&folder, &job.script("")).map_err(|error| {
+            if error.starts_with("RTL elaboration failed:") && !original_lines(dir, &folder, &error)
+            {
+                format!("Unverified location in {}: {error}", job.owner)
+            } else {
+                error
+            }
+        })?;
+        job.save(&folder, &notes)?;
+        warnings.extend(notes);
+    }
+    Ok(warnings)
+}
+
+// Removing a neighboring declaration can shift columns on the same line.
+// Only forward diagnostics that identify unchanged source to RTL recovery.
+fn original_lines(dir: &Path, folder: &Path, error: &str) -> bool {
+    let mut found = false;
+    for line in error.lines() {
+        let Some((_, location)) = line.split_once("unit") else {
+            continue;
+        };
+        let Some((unit, rest)) = location.split_once(".sv:") else {
+            continue;
+        };
+        let (Ok(index), Some(row)) = (
+            unit.parse::<usize>(),
+            rest.split(':')
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1)),
+        ) else {
+            return false;
+        };
+        let file = format!("unit{index}.sv");
+        let (Ok(original), Ok(part)) = (
+            fs::read_to_string(dir.join(&file)),
+            fs::read_to_string(folder.join(&file)),
+        ) else {
+            return false;
+        };
+        let Some(source) = original.lines().nth(row) else {
+            return false;
+        };
+        if source.trim().is_empty() || part.lines().nth(row) != Some(source) {
+            return false;
+        }
+        found = true;
+    }
+    found
 }
 
 fn restore(
