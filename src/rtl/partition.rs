@@ -13,6 +13,7 @@ struct Job {
     owner: String,
     files: Vec<usize>,
     stubs: BTreeSet<String>,
+    bounds: BTreeMap<String, BTreeMap<String, (i64, u8)>>,
 }
 struct Reset;
 impl Drop for Reset {
@@ -74,7 +75,7 @@ impl Slang {
             let n = yosys::run(&folder, &script)
                 .map_err(|e| format!("Partition {} failed: {e}", job.owner))?;
             warnings.extend(n.warnings);
-            cache.insert(job.owner.clone(), (folder, &job.stubs));
+            cache.insert(job.owner.clone(), (folder, job));
         }
         let mut result = Netlist {
             warnings,
@@ -93,13 +94,13 @@ impl Slang {
                 reused += 1;
             }
             progress::stage(format!("Restoring {path} · {reused} reused"))?;
-            let (folder, stubs) = cache
+            let (folder, job) = cache
                 .get(&owner)
                 .ok_or_else(|| format!("Missing partition job {owner}"))?;
             restore(
                 &mut result,
                 folder,
-                stubs,
+                job,
                 &owner,
                 &path,
                 &mut todo,
@@ -117,7 +118,7 @@ impl Slang {
 fn restore(
     result: &mut Netlist,
     dir: &Path,
-    stubs: &BTreeSet<String>,
+    job: &Job,
     owner: &str,
     path: &str,
     todo: &mut Vec<(String, String)>,
@@ -147,9 +148,19 @@ fn restore(
         return Err(format!("Partition port mismatch at {path}"));
     }
     for (key, mut m) in part.modules {
-        if stubs.contains(&key) {
+        if job.stubs.contains(&key) {
             if !m.attributes.contains_key("blackbox") {
                 return Err(format!("Unverified partition stub {key}"));
+            }
+            // read_slang omits offset/upto for black-box ports. Fill only
+            // omitted metadata from the original elaborated declaration.
+            for (name, &(offset, upto)) in &job.bounds[&key] {
+                if let Some(port) = m.ports.get_mut(name) {
+                    if port.offset == 0 && port.upto == 0 {
+                        port.offset = offset;
+                        port.upto = upto;
+                    }
+                }
             }
             if verified.get(&key).is_some_and(|old| !same_ports(old, &m)) {
                 return Err(format!("Inconsistent partition stub {key}"));
@@ -163,7 +174,7 @@ fn restore(
         let key = rename(&key);
         let parent = key.split_once('$').map_or(path, |(_, p)| p);
         for (name, cell) in &mut m.cells {
-            if stubs.contains(&cell.ty) {
+            if job.stubs.contains(&cell.ty) {
                 let child = format!("{parent}.{name}");
                 todo.push((cell.ty.clone(), child.clone()));
                 cell.ty = format!("{}${child}", cell.ty);

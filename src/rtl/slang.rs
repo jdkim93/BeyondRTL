@@ -365,7 +365,7 @@ fn partition_reuses_occurrences_and_preserves_specializations() {
         &file,
         r#"module top(input [3:0] a,output [3:0] y);
         mid u0(a[1:0],y[1:0]); mid u1(a[3:2],y[3:2]); endmodule
-        module mid(input [1:0] a,output [1:0] y);
+        module mid(input [0:1] a,output [5:4] y);
         leaf #(2) sub(a,y); endmodule
         module leaf #(parameter W=1)(input [W-1:0] a,output [W-1:0] y);
         assign y=~a; endmodule"#,

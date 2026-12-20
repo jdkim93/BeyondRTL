@@ -26,6 +26,12 @@ class Partitions(unittest.TestCase):
         self.assertNotIn("assign y", Path("part0/unit1.sv").read_text())
         self.assertEqual(Path("part1/unit1.sv").read_text(), units[1])
 
+    def test_stub_bounds_from_slang(self):
+        jobs = plan("top", [
+            "module top(input [0:23] a,output y);leaf u(a,y);endmodule",
+            "module leaf(input [0:23] a,output y);assign y=a[17];endmodule"])
+        self.assertEqual(jobs[0]["bounds"]["leaf"]["a"], (0, 1))
+
     def test_cross_module_read_stays_together(self):
         with self.assertRaises(Unsafe):
             plan("top", ["module top(input a,output y); child u(a); assign y=u.b; endmodule "

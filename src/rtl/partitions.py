@@ -3,7 +3,6 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import re
-import sys
 import pyslang as sv
 from isolation import body_span, Unsafe
 
@@ -24,13 +23,20 @@ def plan(top, units, excluded=()):
             raise Unsafe("cross-module reference")
         if x.kind.name == "Instance":
             active.add(x.definition.name)
+            bounds = {}
             for p in x.body.portList:
                 if (p.kind.name != "Port" or p.direction.name not in ("In", "Out")
                         or not p.type.isIntegral or p.initializer):
                     excluded_types.add(x.definition.name)
+                elif p.type.hasFixedRange and p.type.fixedRange.width == p.type.bitWidth:
+                    r = p.type.fixedRange
+                    bounds[p.name] = (min(r.left, r.right), int(r.left < r.right))
+            if declared.setdefault(x.definition.name, bounds) != bounds:
+                excluded_types.add(x.definition.name)
 
     excluded_types = set(excluded)
     active = set()
+    declared = {}
     root.visit(check)
     del root, compilation
     for i, text in enumerate(units):
@@ -125,7 +131,8 @@ def plan(top, units, excluded=()):
             if buf.strip():
                 (folder / f"unit{i}.sv").write_bytes(buf)
                 files.append(i)
-        manifest.append(dict(owner=owner, files=files, stubs=sorted(stubs)))
+        manifest.append(dict(owner=owner, files=files, stubs=sorted(stubs),
+                             bounds={k: declared[k] for k in stubs}))
     return manifest
 
 
