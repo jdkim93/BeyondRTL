@@ -427,7 +427,27 @@ def partition(texts, name, warnings, port_types=None, merges=None, temporal=None
     if not edits:
         return texts
     warnings.add("Real-valued paths use signal dependencies, without numerical simulation")
-    raw = source.encode("utf8")
-    for start, end, new in sorted(edits, reverse=True):
-        raw = raw[:start] + new.encode("utf8") + raw[end:]
-    return [raw.decode("utf8"), *stubs]
+    # Slang offsets are UTF-8 bytes in the single compilation unit. Apply
+    # edits once per affected source, retaining all other strings by reference.
+    pending = sorted(edits, reverse=True)
+    result = []
+    base = 0
+    for text in texts:
+        raw = text.encode("utf8")
+        limit = base + len(raw)
+        if pending and pending[-1][0] <= limit:
+            buf, cursor = bytearray(), base
+            while pending and pending[-1][0] <= limit:
+                start, end, new = pending.pop()
+                if not cursor <= start <= end <= limit:
+                    raise ValueError("Overlapping or cross-file analog change")
+                buf.extend(raw[cursor-base:start-base])
+                buf.extend(new.encode("utf8"))
+                cursor = end
+            buf.extend(raw[cursor-base:])
+            text = buf.decode("utf8")
+        result.append(text)
+        base = limit + 1
+    if pending:
+        raise ValueError("Invalid analog source offset")
+    return result + stubs

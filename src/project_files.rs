@@ -22,11 +22,11 @@ pub fn load(root: &Path) -> Result<Project, String> {
     Project::load(&data_dir(root))
         .map_err(|e| format!("Could not open project {}: {e}", root.display()))
 }
-pub fn create(root: &Path, project: &Project) -> Result<Arc<[u8]>, String> {
+pub fn create(root: &Path, project: &Project) -> Result<Arc<Vec<u8>>, String> {
     if data_dir(root).join("project.json").exists() {
         return Err("This folder already contains a BeyondRTL project.".into());
     }
-    let bytes = project.snapshot_bytes()?;
+    project.validate()?;
     for name in ["rtl", "rdl", "beyondrtl"] {
         fs::create_dir_all(root.join(name)).map_err(|e| format!("Could not create {name}: {e}"))?;
     }
@@ -42,7 +42,7 @@ pub fn create(root: &Path, project: &Project) -> Result<Arc<[u8]>, String> {
     }
     let dir = root.join("beyondrtl");
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes).map_err(|e| e.to_string())?;
+    let bytes = crate::disk::stage(project, &mut temp)?;
     Project::persist_json(temp, &dir, true)?;
     Ok(bytes)
 }
@@ -57,9 +57,9 @@ mod tests {
         fs::write(root.join("rtl/fctrl.v"), "original").unwrap();
         let p = Project::example();
         let bytes = create(&root, &p).unwrap();
-        assert_eq!(&*bytes, serde_json::to_vec_pretty(&p).unwrap());
+        assert_eq!(bytes.as_slice(), serde_json::to_vec_pretty(&p).unwrap());
         assert_eq!(
-            &*bytes,
+            bytes.as_slice(),
             fs::read(data_dir(&root).join("project.json")).unwrap()
         );
         assert!(root.join("rdl").is_dir() && root.join("beyondrtl/project.json").is_file());
@@ -80,7 +80,7 @@ mod tests {
             Some(moved.join("siliconworks/defines.f"))
         );
         p.save(dir.path()).unwrap();
-        assert_eq!(&*bytes, fs::read(dir.path().join("project.json")).unwrap());
+        assert_eq!(bytes.as_slice(), fs::read(dir.path().join("project.json")).unwrap());
         assert!(load(dir.path()).unwrap() == p);
     }
 }

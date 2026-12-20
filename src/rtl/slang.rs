@@ -1,5 +1,7 @@
 //! The Python adapter runs only during import. All generated files live in the import tempdir.
 use super::{yosys::elaborate, Netlist};
+#[path = "partition.rs"]
+mod partition;
 use serde::Deserialize;
 use std::{
     fs,
@@ -100,6 +102,18 @@ impl Slang {
                 super::progress::warn("SLANG", message);
             }
             let script = Self::script(name, report.sources, "unit");
+            let size: u64 = (0..report.sources)
+                .filter_map(|i| fs::metadata(work.path().join(format!("unit{i}.sv"))).ok())
+                .map(|m| m.len())
+                .sum();
+            super::progress::info(
+                "YOSYS",
+                format!(
+                    "{} units · {size} bytes · {} occurrences",
+                    report.sources,
+                    report.structure.len()
+                ),
+            );
             let already_top = report
                 .stopped
                 .iter()
@@ -139,6 +153,9 @@ impl Slang {
             .map(|n| format!("{prefix}{n}.sv"))
             .collect::<Vec<_>>()
             .join(" ");
+        Self::script_files(name, &files)
+    }
+    fn script_files(name: &str, files: &str) -> String {
         // Preserve RAM boundaries. Lowering an entire SoC to individual
         // memory bits can exhaust the WASM runtime before JSON export.
         format!(
@@ -251,8 +268,25 @@ impl Slang {
         report: Analysis,
         script: &str,
     ) -> Result<Netlist, String> {
+        let mode = std::env::var("BEYONDRTL_PARTITION").unwrap_or_default();
+        if mode == "1" {
+            if let Some(result) = self.partition(work, name, &report)? {
+                return Self::finish(result, name, report, false);
+            }
+        }
         let mut flattened = false;
         let mut result = match elaborate(work, script) {
+            Err(e) if e.starts_with("Yosys out of memory") && mode != "0" && mode != "1" => {
+                super::progress::stage("Memory limit · planning independent modules")?;
+                return match self.partition(work, name, &report) {
+                    Ok(Some(mut result)) => {
+                        result.warnings.push("Yosys memory limit reached. Independent module analysis recovered the hierarchy.".into());
+                        Self::finish(result, name, report, false)
+                    }
+                    Ok(None) => Err(e),
+                    Err(reason) => Err(format!("{e}\nPartition retry failed: {reason}")),
+                };
+            }
             Err(e)
                 if report.regions.is_empty()
                     && e.contains("hierarchical reference across preserved module boundary") =>
@@ -269,10 +303,15 @@ impl Slang {
             other => other?,
         };
         super::progress::stage("Comparing original and optimized signals")?;
-        super::retention::compare(
-            &mut result,
-            Netlist::read(&work.path().join("original.json"))?,
-        );
+        super::retention::compare_file(&mut result, &work.path().join("original.json"))?;
+        Self::finish(result, name, report, flattened)
+    }
+    fn finish(
+        mut result: Netlist,
+        name: &str,
+        report: Analysis,
+        flattened: bool,
+    ) -> Result<Netlist, String> {
         restore_names(&mut result, name);
         result.stopped = report.stopped;
         result.tags = report.tags;
@@ -311,6 +350,56 @@ impl Slang {
         }
         result.warnings.extend(report.warnings);
         Ok(result)
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn partition_reuses_occurrences_and_preserves_specializations() {
+    let Some(engine) = Slang::installed() else {
+        panic!("missing Slang")
+    };
+    let src = tempfile::tempdir().unwrap();
+    let file = src.path().join("top.sv");
+    fs::write(
+        &file,
+        r#"module top(input [3:0] a,output [3:0] y);
+        mid u0(a[1:0],y[1:0]); mid u1(a[3:2],y[3:2]); endmodule
+        module mid(input [1:0] a,output [1:0] y);
+        leaf #(2) sub(a,y); endmodule
+        module leaf #(parameter W=1)(input [W-1:0] a,output [W-1:0] y);
+        assign y=~a; endmodule"#,
+    )
+    .unwrap();
+    let work = tempfile::tempdir().unwrap();
+    engine
+        .open(
+            &work,
+            &file,
+            std::slice::from_ref(&file),
+            &Default::default(),
+        )
+        .unwrap();
+    let report = engine.run(&work, Some("top")).unwrap();
+    let parts = engine
+        .partition(&work, "top", &report)
+        .unwrap()
+        .expect("independent mid");
+    let split = Slang::finish(parts, "top", report, false).unwrap();
+    let report = engine.run(&work, Some("top")).unwrap();
+    let mut whole = elaborate(&work, &Slang::script("top", report.sources, "unit")).unwrap();
+    super::retention::compare_file(&mut whole, &work.path().join("original.json")).unwrap();
+    let whole = Slang::finish(whole, "top", report, false).unwrap();
+    assert_eq!(
+        whole.modules.keys().collect::<Vec<_>>(),
+        split.modules.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(split.modules.len(), 5);
+    let a = whole.project("top").unwrap();
+    let b = split.project("top").unwrap();
+    assert!(a.connections == b.connections);
+    for (name, m) in &a.modules {
+        assert!(m.connections == b.modules[name].connections, "{name}");
     }
 }
 

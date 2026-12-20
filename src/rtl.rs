@@ -9,6 +9,7 @@ mod signals;
 mod slang;
 mod wiring;
 mod yosys;
+mod memory;
 pub use frontend::TopImport;
 pub mod progress;
 mod projection;
@@ -93,7 +94,7 @@ enum RealPort {
     Array { element: crate::model::RealType },
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Netlist {
     #[serde(skip)]
     stopped: std::collections::BTreeSet<String>,

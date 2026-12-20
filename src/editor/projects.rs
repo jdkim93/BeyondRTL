@@ -114,32 +114,37 @@ impl Editor {
             self.directory.clone()
         };
         let Some(dir) = folder else { return };
-        let mut saved = self.project.clone();
-        for source in &mut saved.rdl.sources {
-            if source.file.is_absolute() {
-                source.file = rdl::source_path(&dir, &source.file);
+        let mut normalized = (self.project.rdl.sources.iter().any(|s| s.file.is_absolute())
+            || self.project.rtl_review.keys().any(|k| serde_json::from_str::<(PathBuf, String)>(k)
+                .is_ok_and(|(path, _)| path.is_absolute()))).then(|| self.project.clone());
+        if let Some(saved) = normalized.as_mut() {
+            for source in &mut saved.rdl.sources {
+                if source.file.is_absolute() {
+                    source.file = rdl::source_path(&dir, &source.file);
+                }
+            }
+            for (key, records) in std::mem::take(&mut saved.rtl_review) {
+                let normalized = serde_json::from_str::<(PathBuf, String)>(&key)
+                    .ok()
+                    .filter(|(path, _)| path.is_absolute())
+                    .map(|(path, module)| {
+                        serde_json::to_string(&(rdl::source_path(&dir, &path), module)).unwrap()
+                    })
+                    .unwrap_or(key);
+                if saved.rtl_review.insert(normalized, records).is_some() {
+                    self.message = "Two review sources resolve to the same location".into();
+                    return;
+                }
             }
         }
-        for (key, records) in std::mem::take(&mut saved.rtl_review) {
-            let normalized = serde_json::from_str::<(PathBuf, String)>(&key)
-                .ok()
-                .filter(|(path, _)| path.is_absolute())
-                .map(|(path, module)| {
-                    serde_json::to_string(&(rdl::source_path(&dir, &path), module)).unwrap()
-                })
-                .unwrap_or(key);
-            if saved.rtl_review.insert(normalized, records).is_some() {
-                self.message = "Two review sources resolve to the same location".into();
-                return;
-            }
-        }
+        let saved = normalized.as_ref().unwrap_or(&self.project);
         let result = if new {
-            project_files::create(&dir, &saved).map(|bytes| {
+            project_files::create(&dir, saved).map(|bytes| {
                 let path = project_files::data_dir(&dir).join("project.json");
                 (crate::disk::Watch::new(path, bytes), None)
             })
         } else if let Some(d) = self.disk.as_ref() {
-            crate::disk::save(&d.path, &d.baseline, &saved)
+            crate::disk::save(&d.path, &d.baseline, saved)
                 .map(|(bytes, backup)| (crate::disk::Watch::new(d.path.clone(), bytes), backup))
         } else {
             Err("No disk baseline. Use Save As Project.".into())
@@ -153,7 +158,9 @@ impl Editor {
                 }
                 self.log.info("SAVE", format!("Saved {}", dir.display()));
                 self.directory = Some(dir);
-                self.project = saved;
+                if let Some(saved) = normalized {
+                    self.project = saved;
+                }
                 self.problems.refresh = true;
                 self.history.current = self.project.clone();
                 self.history.saved = self.project.clone();

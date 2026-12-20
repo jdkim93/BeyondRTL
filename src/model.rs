@@ -699,6 +699,7 @@ impl Project {
         drop(writer);
         Self::persist_json(temp, dir, create)
     }
+    #[cfg(test)]
     pub(crate) fn snapshot_bytes(&self) -> Result<std::sync::Arc<[u8]>, String> {
         self.validate()?;
         serde_json::to_vec_pretty(self)

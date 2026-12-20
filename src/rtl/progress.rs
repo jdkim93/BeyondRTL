@@ -33,6 +33,8 @@ struct State {
     stop: AtomicBool,
     stage: Mutex<String>,
     yosys_recovery: Mutex<String>,
+    resource: Mutex<String>,
+    partition: Mutex<(usize, usize, String)>,
 }
 thread_local! {static ACTIVE:RefCell<Option<Arc<State>>>=const{RefCell::new(None)};}
 pub struct Job<T> {
@@ -80,8 +82,16 @@ impl<T: Send + 'static> Job<T> {
         if self.state.stop.load(Ordering::Acquire) {
             return "Cancelling".into();
         }
-        let detail = self.state.stage.lock().unwrap().clone();
+        let mut detail = self.state.stage.lock().unwrap().clone();
+        let resource = self.state.resource.lock().unwrap().clone();
+        if !resource.is_empty() {
+            detail.push_str(&format!("\n{resource}"));
+        }
         if self.overall().0 == YOSYS {
+            let part = self.state.partition.lock().unwrap();
+            if part.1 > 0 {
+                detail = format!("{}\n{detail}", part.2);
+            }
             let recovery = self.state.yosys_recovery.lock().unwrap();
             if !recovery.is_empty() {
                 return format!("{recovery}\n{detail}");
@@ -131,11 +141,38 @@ pub fn advance(phase: usize, fraction: f32) {
                     format!("{} · {:.2}s since start", PHASES[phase], s.log.elapsed()),
                 );
             }
+            let fraction = if phase == YOSYS {
+                let part = s.partition.lock().unwrap();
+                if part.1 > 0 {
+                    (part.0 as f32 + fraction) / part.1 as f32
+                } else {
+                    fraction
+                }
+            } else {
+                fraction
+            };
             let pct = START[phase]
                 + ((START[phase + 1] - START[phase]) as f32 * fraction.clamp(0., 1.)) as u8;
             *current = (phase, current.1.max(pct.min(99)));
         }
     });
+}
+pub fn partition(i: usize, n: usize, label: String) {
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            *s.partition.lock().unwrap() = (i, n, label);
+        }
+    });
+}
+pub fn info(area: &str, message: impl AsRef<str>) {
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            s.log.info(area, message.as_ref());
+        }
+    });
+    if std::env::var_os("BEYONDRTL_PROFILE").is_some() {
+        eprintln!("[{area}] {}", message.as_ref());
+    }
 }
 pub fn warn(source: &str, warning: &str) {
     ACTIVE.with(|a| {
@@ -203,7 +240,7 @@ fn adapter_status(msg: &str) {
     }
 }
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
-    if ACTIVE.with(|a| a.borrow().is_none()) {
+    if ACTIVE.with(|a| a.borrow().is_none()) && std::env::var_os("BEYONDRTL_PROFILE").is_none() {
         return cmd.output();
     }
     // Files drain both channels even while a compiler is printing a large diagnostic.
@@ -231,6 +268,12 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?)
         .spawn()?;
+    let mut memory = super::memory::Monitor::new(child.id());
+    let mut active_phase = if is_yosys || cmd.get_args().any(|a| a == "partitions.py") {
+        YOSYS
+    } else {
+        2
+    };
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -258,9 +301,28 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
         if let Some(dir) = &folder {
             if is_slang {
                 if let Ok(msg) = std::fs::read_to_string(dir.join("progress.txt")) {
+                    if let Some((phase, _)) = msg.split_once('|') {
+                        if let Some(i) = [
+                            "discovery",
+                            "dependencies",
+                            "slang",
+                            "preparation",
+                            "connectivity",
+                        ]
+                        .iter()
+                        .position(|p| *p == phase)
+                        {
+                            active_phase = i;
+                        }
+                    }
                     adapter_status(&msg);
                 }
-            } else if is_yosys && dir.join("analyze.py").exists() {
+            } else if is_yosys
+                && (dir.join("analyze.py").exists()
+                    || dir
+                        .parent()
+                        .is_some_and(|p| p.join("partition.json").exists()))
+            {
                 let done = markers.iter().take_while(|f| dir.join(f).exists()).count();
                 advance(YOSYS, done as f32 / 4.);
                 let work = [
@@ -272,8 +334,22 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
                 let _ = stage(format!("Yosys step {} / 4 · {}", done + 1, work[done]));
             }
         }
+        let phase = ACTIVE.with(|a| a.borrow().as_ref().map(|s| s.overall.lock().unwrap().0));
+        if let Some(label) = memory.sample(phase.unwrap_or(active_phase)) {
+            ACTIVE.with(|a| {
+                if let Some(s) = a.borrow().as_ref() {
+                    *s.resource.lock().unwrap() = label;
+                }
+            });
+        }
         thread::sleep(Duration::from_millis(100));
     };
+    memory.finish();
+    ACTIVE.with(|a| {
+        if let Some(s) = a.borrow().as_ref() {
+            s.resource.lock().unwrap().clear();
+        }
+    });
     let mut result = Output {
         status,
         stdout: vec![],
@@ -355,6 +431,9 @@ fn yosys_recovery_survives_marker_updates() {
     while !j.is_finished() {
         thread::yield_now()
     }
-    assert_eq!(j.status(), "Yosys recovery 3 · failed check\nReading hierarchy");
+    assert_eq!(
+        j.status(),
+        "Yosys recovery 3 · failed check\nReading hierarchy"
+    );
     j.join().unwrap().unwrap();
 }

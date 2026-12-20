@@ -10,18 +10,18 @@ use std::{
 
 pub struct Watch {
     pub path: PathBuf,
-    pub baseline: Arc<[u8]>,
-    last: Arc<[u8]>,
+    pub baseline: Arc<Vec<u8>>,
+    last: Arc<Vec<u8>>,
     next: Instant,
     worker: Option<
-        std::thread::JoinHandle<Result<Option<(Arc<[u8]>, Result<Project, String>)>, String>>,
+        std::thread::JoinHandle<Result<Option<(Arc<Vec<u8>>, Result<Project, String>)>, String>>,
     >,
     settling: Option<Project>,
     pub pending: Option<Project>,
     pub error: Option<String>,
 }
 impl Watch {
-    pub fn new(path: PathBuf, bytes: Arc<[u8]>) -> Self {
+    pub fn new(path: PathBuf, bytes: Arc<Vec<u8>>) -> Self {
         Self {
             path,
             baseline: bytes.clone(),
@@ -48,7 +48,7 @@ impl Watch {
                     self.error = Some(e);
                     self.settling = None;
                     self.pending = None;
-                    self.last = Arc::from([]);
+                    self.last = Arc::new(Vec::new());
                 }
             }
         }
@@ -60,15 +60,20 @@ impl Watch {
         let last = self.last.clone();
         let retry = self.error.is_some() && last.is_empty();
         self.worker = Some(std::thread::spawn(move || {
-            let bytes: Arc<[u8]> = fs::read(path).map_err(|e| e.to_string())?.into();
-            if !retry && bytes == last {
+            let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+            if !retry && matches_bytes(&mut file, &last).map_err(|e| e.to_string())? {
                 return Ok(None);
             }
+            use std::io::Seek;
+            file.rewind().map_err(|e| e.to_string())?;
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).map_err(|e| e.to_string())?;
+            let bytes = Arc::new(data);
             let result = Project::decode(&bytes);
             Ok(Some((bytes, result)))
         }));
     }
-    fn observe(&mut self, bytes: Arc<[u8]>, result: Result<Project, String>) {
+    fn observe(&mut self, bytes: Arc<Vec<u8>>, result: Result<Project, String>) {
         self.settling = None;
         self.last = bytes;
         self.pending = None;
@@ -95,12 +100,49 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a large analysis JSON in SIW_STORAGE_FIXTURE"]
+    fn streamed_project_roundtrip() {
+        let data = std::env::var_os("SIW_STORAGE_FIXTURE")
+            .map(|path| fs::read(path).unwrap())
+            .unwrap_or_else(|| serde_json::to_vec(&Project::example()).unwrap());
+        let design = Project::decode(&data).unwrap();
+        drop(data);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        let t = Instant::now();
+        let original = design.snapshot_bytes().unwrap();
+        fs::write(&path, &original).unwrap();
+        eprintln!(
+            "Buffer and write {:?}, {} bytes",
+            t.elapsed(),
+            original.len()
+        );
+        let t = Instant::now();
+        let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        let bytes = stage(&design, &mut temp).unwrap();
+        eprintln!("Stream, sync and read baseline {:?}", t.elapsed());
+        assert_eq!(bytes.as_slice(), &*original);
+        drop(temp);
+        drop(original);
+        let t = Instant::now();
+        let (saved, backup) = save(&path, &bytes, &design).unwrap();
+        assert!(backup.is_none());
+        assert_eq!(saved, bytes);
+        eprintln!("Guarded save {:?}", t.elapsed());
+        let t = Instant::now();
+        let reopened = Project::load(dir.path()).unwrap();
+        eprintln!("Reopen {:?}", t.elapsed());
+        assert_eq!(reopened.modules.len(), design.modules.len());
+        assert!(reopened == design);
+    }
+
+    #[test]
     fn consecutive_rewrites_only_publish_the_last_stable_design() {
-        let mut watch = Watch::new(PathBuf::new(), Arc::from(&b"original"[..]));
+        let mut watch = Watch::new(PathBuf::new(), Arc::new(b"original".to_vec()));
         for name in ["first", "second", "third"] {
             let mut p = Project::empty();
             p.name = name.into();
-            watch.observe(Arc::from(name.as_bytes()), Ok(p));
+            watch.observe(Arc::new(name.as_bytes().to_vec()), Ok(p));
             assert!(watch.pending.is_none());
         }
         watch.confirm_stable();
@@ -110,19 +152,54 @@ mod tests {
     }
 }
 
+fn matches_bytes(file: &mut fs::File, expected: &[u8]) -> std::io::Result<bool> {
+    if file.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut buf = [0; 65536];
+    for chunk in expected.chunks(buf.len()) {
+        file.read_exact(&mut buf[..chunk.len()])?;
+        if &buf[..chunk.len()] != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(file.read(&mut buf[..1])? == 0)
+}
+
+// Keep exactly one copy for the editor's external-change guard. Read it
+// from the staged handle before atomic replacement, never from a raced path.
+pub fn stage(
+    project: &Project,
+    temp: &mut tempfile::NamedTempFile,
+) -> Result<Arc<Vec<u8>>, String> {
+    use std::io::Seek;
+    project.validate()?;
+    let mut writer = std::io::BufWriter::with_capacity(128 * 1024, temp.as_file_mut());
+    serde_json::to_writer_pretty(&mut writer, project).map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())?;
+    drop(writer);
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let size = temp.stream_position().map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size as usize)
+        .map_err(|e| e.to_string())?;
+    temp.rewind().map_err(|e| e.to_string())?;
+    bytes.resize(size as usize, 0);
+    temp.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(Arc::new(bytes))
+}
+
 /// Compare immediately before replacement. On Windows the displaced revision is
 /// retained if another writer renamed the file during the compare/replace window.
 pub fn save(
     path: &Path,
     expected: &[u8],
     project: &Project,
-) -> Result<(Arc<[u8]>, Option<PathBuf>), String> {
-    let bytes = project.snapshot_bytes()?;
+) -> Result<(Arc<Vec<u8>>, Option<PathBuf>), String> {
     let dir = path.parent().ok_or("Missing project directory")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    temp.write_all(&bytes)
-        .and_then(|_| temp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
+    let bytes = stage(project, &mut temp)?;
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -133,9 +210,7 @@ pub fn save(
     let mut guard = opts
         .open(path)
         .map_err(|e| format!("Cannot verify saved project: {e}"))?;
-    let mut current = vec![];
-    guard.read_to_end(&mut current).map_err(|e| e.to_string())?;
-    if current != expected {
+    if !matches_bytes(&mut guard, expected).map_err(|e| e.to_string())? {
         return Err(
             "project.json changed on disk. Reload it or save the local design as a new project."
                 .into(),
@@ -203,7 +278,10 @@ fn replace_windows(
         }
         return Err(e.to_string());
     }
-    if fs::read(&backup).ok().as_deref() != Some(expected) {
+    if !fs::File::open(&backup)
+        .and_then(|mut f| matches_bytes(&mut f, expected))
+        .unwrap_or(false)
+    {
         let _ = recovery.keep();
         return Ok(Some(backup));
     }

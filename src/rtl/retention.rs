@@ -91,72 +91,117 @@ fn removed_inputs(before: &Module, after: &Module, removed_q: &BTreeSet<Bit>) ->
     }
     result
 }
+#[cfg(test)]
 pub(super) fn compare(net: &mut Netlist, before: Netlist) {
     for (key, m) in before.modules {
-        let Some(after) = net.modules.get_mut(&key) else {
-            continue;
-        };
-        let ff = registers(&m);
-        let kept = registers(after);
-        let mut removed = vec![];
-        let mut removed_q = BTreeSet::new();
-        for (name, n) in &m.netnames {
-            if n.hide_name != 0
-                || name.starts_with('$')
-                || m.ports.contains_key(name)
-                || n.bits.is_empty()
-            {
-                continue;
-            }
-            let dst = after.netnames.get(name);
-            if dst.is_some_and(|d| {
-                d.bits.len() != n.bits.len() || d.offset != n.offset || d.upto != n.upto
-            }) {
-                net.warnings
-                    .push(format!("{key}.{name} · cannot align optimized range"));
-                continue;
-            }
-            let state = |i: usize| {
-                let reg = ff.contains(&n.bits[i]);
-                if dst.is_some_and(|d| !reg || kept.contains(&d.bits[i])) {
-                    None
-                } else {
-                    Some(reg)
-                }
-            };
-            let index = |i: usize| {
-                n.offset
-                    .saturating_add(if n.upto == 0 { i } else { n.bits.len() - 1 - i } as i64)
-            };
-            let mut i = 0;
-            while i < n.bits.len() {
-                let start = i;
-                let category = state(i);
-                i += 1;
-                while i < n.bits.len() && state(i) == category {
-                    i += 1;
-                }
-                if let Some(reg) = category {
-                    if reg {
-                        removed_q.extend(n.bits[start..i].iter().cloned());
-                    }
-                    let label = if i - start == n.bits.len() {
-                        name.clone()
-                    } else {
-                        format!("{name}[{}:{}]", index(i - 1), index(start))
-                    };
-                    removed.push(Removed {
-                        name: label,
-                        width: i - start,
-                        ff: reg,
-                    });
-                }
-            }
-        }
-        after.pruned_inputs = removed_inputs(&m, after, &removed_q);
-        after.removed = removed;
+        compare_one(net, key, m);
     }
 }
+fn compare_one(net: &mut Netlist, key: String, m: Module) {
+    let Some(after) = net.modules.get_mut(&key) else {
+        return;
+    };
+    let ff = registers(&m);
+    let kept = registers(after);
+    let mut removed = vec![];
+    let mut removed_q = BTreeSet::new();
+    for (name, n) in &m.netnames {
+        if n.hide_name != 0
+            || name.starts_with('$')
+            || m.ports.contains_key(name)
+            || n.bits.is_empty()
+        {
+            continue;
+        }
+        let dst = after.netnames.get(name);
+        if dst.is_some_and(|d| {
+            d.bits.len() != n.bits.len() || d.offset != n.offset || d.upto != n.upto
+        }) {
+            net.warnings
+                .push(format!("{key}.{name} · cannot align optimized range"));
+            continue;
+        }
+        let state = |i: usize| {
+            let reg = ff.contains(&n.bits[i]);
+            if dst.is_some_and(|d| !reg || kept.contains(&d.bits[i])) {
+                None
+            } else {
+                Some(reg)
+            }
+        };
+        let index = |i: usize| {
+            n.offset
+                .saturating_add(if n.upto == 0 { i } else { n.bits.len() - 1 - i } as i64)
+        };
+        let mut i = 0;
+        while i < n.bits.len() {
+            let start = i;
+            let category = state(i);
+            i += 1;
+            while i < n.bits.len() && state(i) == category {
+                i += 1;
+            }
+            if let Some(reg) = category {
+                if reg {
+                    removed_q.extend(n.bits[start..i].iter().cloned());
+                }
+                let label = if i - start == n.bits.len() {
+                    name.clone()
+                } else {
+                    format!("{name}[{}:{}]", index(i - 1), index(start))
+                };
+                removed.push(Removed {
+                    name: label,
+                    width: i - start,
+                    ff: reg,
+                });
+            }
+        }
+    }
+    after.pruned_inputs = removed_inputs(&m, after, &removed_q);
+    after.removed = removed;
+}
+// Retain only the optimized netlist and one original module at a time.
+pub(super) fn compare_file(net: &mut Netlist, path: &std::path::Path) -> Result<(), String> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Original<'a>(&'a mut Netlist, bool);
+    impl<'de> Visitor<'de> for Original<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("Yosys modules")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            let mut found = false;
+            while let Some(key) = map.next_key::<String>()? {
+                if self.1 {
+                    compare_one(self.0, key, map.next_value()?);
+                } else if key == "modules" && !found {
+                    map.next_value_seed(Original(self.0, true))?;
+                    found = true;
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            if !self.1 && !found {
+                return Err(serde::de::Error::missing_field("modules"));
+            }
+            Ok(())
+        }
+    }
+    impl<'de> serde::de::DeserializeSeed<'de> for Original<'_> {
+        type Value = ();
+        fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+            d.deserialize_map(self)
+        }
+    }
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut d = serde_json::Deserializer::from_reader(std::io::BufReader::new(file));
+    (&mut d)
+        .deserialize_map(Original(net, false))
+        .and_then(|_| d.end())
+        .map_err(|e| format!("Invalid original netlist: {e}"))
+}
+
 pub(super) fn show(p: &mut Project, removed: &[Removed]) {
     if removed.is_empty() {
         return;

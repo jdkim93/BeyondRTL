@@ -8,7 +8,7 @@ from boundaries import missing_stubs, DriverConflict
 from staging import progress, recovery
 from isolation import (ModuleFailure, Plan, Retry, check_includes, contains, modules, mask_units,
                        partial_top, reparse, source_bytes)
-from analog import DEFAULT_SCALE, partition
+from analog import DEFAULT_SCALE, partition, needs_partition
 
 
 def check(manager, errors):
@@ -572,6 +572,8 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     texts.extend(stubs)
     progress("Separating analog and digital logic", 0, 1)
     try:
+        if merges or temporal or any(map(needs_partition, texts)):
+            normalized.clear()
         prepared = partition(texts, name, warnings, port_types, merges, temporal)
     except ValueError as exc:
         plan.remember(comp.getRoot())
@@ -586,7 +588,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
     if locations is not None and prepared is texts:
         for i, tree in enumerate(trees):
             progress("Mapping source locations", i, len(trees))
-            expanded = normalized[i] or sv.syntax.SyntaxTree.fromText(texts[i])
+            expanded = (normalized[i] if normalized else None) or sv.syntax.SyntaxTree.fromText(texts[i])
             locations.update(source_locations(tree, expanded, top.parent, i))
     return choices, digital, sorted(warnings)
 
@@ -772,6 +774,7 @@ def main():
             texts, choices, locations = state["texts"], state["choices"], state["locations"]
             holes, port_types = state["holes"], state["port_types"]
             stopped, warnings = set(state["stopped"]), set(state["warnings"])
+            del state
         else:
             choices, texts, notes = resolve(
                 files, top, name, locations, port_types, request.get("defines", []),
@@ -799,9 +802,10 @@ def main():
                 continue
         if name:
             progress("Saving recovery snapshot", 0, 1)
-            snapshot.write_text(json.dumps(dict(texts=texts, choices=choices, locations=locations,
-                holes=holes, port_types=port_types, stopped=sorted(stopped), warnings=sorted(warnings))),
-                encoding="utf8")
+            with snapshot.open("w", encoding="utf8") as stream:
+                json.dump(dict(texts=texts, choices=choices, locations=locations, holes=holes,
+                               port_types=port_types, stopped=sorted(stopped), warnings=sorted(warnings)),
+                          stream, ensure_ascii=False)
             progress("Preparing logic regions", 0, 1)
         tags = collect(texts, warnings)
         try:
