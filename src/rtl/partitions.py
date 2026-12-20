@@ -39,8 +39,23 @@ def plan(top, units, excluded=()):
     except ValueError:
         return []
     root = compilation.getRoot()
+    references = set()
+    local_interfaces = set()
 
     def check(x):
+        if x.kind.name == "HierarchicalValue":
+            # Only allow direct access through a local interface or port.
+            # Paths through other module instances still require whole-design lookup.
+            n = x.syntax
+            d = x.symbol.declaringDefinition
+            if (d and d.definitionKind.name == "Interface" and n
+                    and n.kind.name == "ScopedName" and n.left.kind.name == "IdentifierName"):
+                base = n.left.getFirstToken().valueText
+                while n and n.kind.name not in ("ModuleDeclaration", "InterfaceDeclaration"):
+                    n = n.parent
+                if n:
+                    references.add((n.header.name.valueText, base))
+                    return
         if x.kind.name in ("HierarchicalValue", "HierarchicalReference", "DefParam", "BindDirective"):
             raise Unsafe("cross-module reference")
 
@@ -57,6 +72,12 @@ def plan(top, units, excluded=()):
         signature = tuple(values or ())
         bounds, ports = {}, {}
         for p in x.body.portList:
+            if p.kind.name == "InterfacePort":
+                # Preserve modports, type parameters and the actual connection
+                # together. An interface is never a scalar black-box pin.
+                local_interfaces.add((name, p.name))
+                excluded_types.add(name)
+                continue
             if (p.kind.name != "Port" or p.direction.name not in ("In", "Out")
                     or not p.type.isIntegral or p.initializer):
                 excluded_types.add(name)
@@ -71,16 +92,27 @@ def plan(top, units, excluded=()):
         group[0].append(x.hierarchicalPath)
         for child in _members(x.body):
             if child.kind.name == "Instance":
+                if child.isInterface:
+                    local_interfaces.add((name, child.name))
                 edges[name].add(child.definition.name)
                 pending.append(child)
+    if not references <= local_interfaces:
+        return []
     del root, compilation, x
     # A single parameterized blackbox can silently truncate all instances
     # to the default width. Keep an empty, elaboratable definition instead.
     specialized = {name for name, groups in configs.items() if len(groups) > 1}
     packages = set()
+    interfaces = {}
     for i, tree in enumerate(trees):
         nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
         for n in nodes:
+            if n.kind.name == "InterfaceDeclaration":
+                key = n.header.name.valueText
+                if key in interfaces or key in names:
+                    return []
+                interfaces[key] = i
+                continue
             if n.kind.name == "PackageDeclaration":
                 packages.add(i)
             if n.kind.name != "ModuleDeclaration":
@@ -90,7 +122,7 @@ def plan(top, units, excluded=()):
                     return []
                 continue
             name = n.header.name.valueText
-            if name in names or not re.fullmatch(r"[a-zA-Z_]\w*", name, re.ASCII):
+            if name in names or name in interfaces or not re.fullmatch(r"[a-zA-Z_]\w*", name, re.ASCII):
                 return []
             a, b = n.sourceRange.start.offset, n.sourceRange.end.offset
             names[name] = i
@@ -169,6 +201,7 @@ def plan(top, units, excluded=()):
         unchanged = True
         # File-local declarations cannot affect jobs in unrelated units.
         required = packages | {names[k] for k in keep | stubs if k in names}
+        required.update(interfaces[k] for k in keep if k in interfaces)
         for i in sorted(required):
             raw = sources[i]
             buf = bytearray()

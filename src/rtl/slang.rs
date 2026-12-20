@@ -46,6 +46,8 @@ impl Slang {
         fs::write(dir.join("variants.py"), include_str!("variants.py"))
             .map_err(|e| e.to_string())?;
         fs::write(dir.join("units.py"), include_str!("units.py")).map_err(|e| e.to_string())?;
+        fs::write(dir.join("interfaces.py"), include_str!("interfaces.py"))
+            .map_err(|e| e.to_string())?;
         fs::write(dir.join("staging.py"), include_str!("staging.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("wiring.py"), include_str!("wiring.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("regions.py"), include_str!("regions.py")).map_err(|e| e.to_string())?;
@@ -402,6 +404,55 @@ impl Slang {
         }
         result.warnings.extend(report.warnings);
         Ok(result)
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn shared_interface_preserves_partitioned_modport_connections() {
+    let engine = Slang::installed().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for (name, text) in [
+        ("intf.svh", "`include \"bus.svh\"\n"),
+        ("bus.svh", "interface bus; logic a; modport rx(input a); endinterface\n"),
+        ("top.sv", "`include \"intf.svh\"\nmodule top(input i,output o); bus b(); assign b.a=i; iotop u_iotop(b,o); endmodule"),
+        ("io.sv", "`include \"intf.svh\"\nmodule iotop(bus.rx b,output o); dtop u_dtop(b.a,o); endmodule"),
+        ("digital.sv", "`include \"intf.svh\"\nmodule dtop(input i,output o); assign o=~i; endmodule"),
+    ] {
+        let path = src.path().join(name);
+        fs::write(&path, text).unwrap();
+        files.push(path);
+    }
+    let work = tempfile::tempdir().unwrap();
+    engine
+        .open(&work, &files[2], &files, &Default::default())
+        .unwrap();
+    let report = engine.run(&work, Some("top")).unwrap();
+    assert!(report.stopped.is_empty());
+    let parts = engine
+        .partition(&work, "top", &report)
+        .unwrap()
+        .expect("independent dtop");
+    let split = Slang::finish(parts, "top", report, false).unwrap();
+    assert!(split.stopped.is_empty());
+    for name in ["top", "iotop", "dtop"] {
+        assert!(split.modules.contains_key(name), "{name}");
+    }
+    let report = engine.run(&work, Some("top")).unwrap();
+    let mut whole = elaborate(&work, &Slang::script("top", report.sources, "unit")).unwrap();
+    super::retention::compare_file(&mut whole, &work.path().join("original.json")).unwrap();
+    let reference = Slang::finish(whole, "top", report, false)
+        .unwrap()
+        .project("top")
+        .unwrap();
+    let actual = split.project("top").unwrap();
+    assert!(actual.connections == reference.connections);
+    for (key, module) in reference.modules {
+        assert!(
+            actual.modules[&key].connections == module.connections,
+            "{key}"
+        );
     }
 }
 

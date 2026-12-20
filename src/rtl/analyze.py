@@ -10,6 +10,7 @@ from variants import localize, mask_variant, semantic_issues
 from isolation import (ModuleFailure, Plan, Retry, check_includes, contains, modules, mask_units,
                        partial_top, reparse, source_bytes)
 from analog import DEFAULT_SCALE, partition, needs_partition
+from interfaces import shared_interfaces, mask_interfaces
 
 
 def check(manager, errors):
@@ -29,14 +30,20 @@ def original_path(path):
     return re.sub(r"(?:\.isolated\.siw|\.repair)+$", "", path)
 
 
-def source_locations(tree, normalized, root, unit):
+def source_locations(tree, normalized, root, unit, removed=None):
     """Pair syntactic blocks in source order. Ambiguous lines stay unmapped."""
     kinds = {"AlwaysBlock", "AlwaysCombBlock", "AlwaysFFBlock", "AlwaysLatchBlock",
              "ContinuousAssign", "HierarchicalInstance"}
 
     def blocks(t):
         result = []
-        t.root.visit(lookup_table={getattr(sv.syntax.SyntaxKind, k): result.append for k in kinds})
+        lookup = {getattr(sv.syntax.SyntaxKind, k): result.append for k in kinds}
+        if removed and t is tree:
+            def skip(n):
+                if n in removed.values():
+                    return sv.ast.VisitAction.Skip
+            lookup[sv.syntax.SyntaxKind.InterfaceDeclaration] = skip
+        t.root.visit(lookup_table=lookup)
         return result
 
     before, after = blocks(tree), blocks(normalized)
@@ -484,6 +491,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         # Keep the parsed units, not the obsolete elaborated hierarchy.
         del errors, comp
     progress("Checking hierarchy", 1, 1, f"{deps.passes} passes · {len(trees)} active files")
+    redundant = shared_interfaces(trees, comp)
     failures = [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"]
     if failures:
         plan.remember(comp.getRoot())
@@ -609,7 +617,9 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         printer.setIncludeDirectives(False)
         printer.setIncludeSkipped(False)
         printer.print(tree.root)
-        texts.append(lower_supplies(keep_timescales(printer.str(), scales), warnings))
+        expanded = mask_interfaces(printer.str(), redundant.get(id(tree)))
+        texts.append(lower_supplies(keep_timescales(expanded, scales), warnings))
+    del expanded
     progress("Expanding compilation units", len(trees), len(trees))
     temporal = set()
     normalized = []
@@ -641,7 +651,7 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         for i, tree in enumerate(trees):
             progress("Mapping source locations", i, len(trees))
             expanded = (normalized[i] if normalized else None) or sv.syntax.SyntaxTree.fromText(texts[i])
-            locations.update(source_locations(tree, expanded, top.parent, i))
+            locations.update(source_locations(tree, expanded, top.parent, i, redundant.get(id(tree))))
     return choices, digital, sorted(warnings)
 
 
