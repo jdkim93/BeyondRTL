@@ -100,10 +100,80 @@ class PassTests(unittest.TestCase):
             _, units, _ = analyze.resolve(files, files[0], "top", stopped=stopped, plan=plan, deps=deps)
         self.assertCountEqual([c.args[0] for c in parse.call_args_list], files)
         self.assertEqual(stopped, {"a", "b"})
-        self.assertEqual((plan.steps, deps.passes), (1, 4))
+        self.assertEqual((plan.steps, deps.passes), (1, 3))
         self.assertIn("assign ok", "\n".join(units))
         self.assertNotIn("module unused", "\n".join(units))
         self.assertIn("Recovery 1", Path("progress.txt").read_text(encoding="utf8"))
+
+    def test_transitive_lookup_skips_inactive_generate_and_duplicate_library(self):
+        files = self.files(
+            top="module top(input a,output y); parent u(a,y);endmodule "
+                "module local_leaf(input a,output y);assign y=a;endmodule",
+            parent="module parent(input a,output y); mid u(a,y);endmodule",
+            mid="module mid(input a,output y); local_leaf u(a,y); "
+                "if (0) begin: off inactive v();end endmodule",
+            duplicate="module local_leaf(input x);endmodule",
+            inactive="module inactive();assign a=;endmodule")
+        deps = analyze.Dependencies()
+        stopped = set()
+        analyze.resolve(files, files[0], "top", deps=deps, stopped=stopped)
+        self.assertEqual(set(deps.active), set(files[:3]))
+        self.assertFalse(stopped)
+        self.assertEqual(deps.passes, 2)
+
+    def test_deep_direct_chain_needs_only_one_dependency_expansion(self):
+        units = {}
+        for i in range(48):
+            body = f"m{i+1} u(a,y);" if i < 47 else "assign y=~a;"
+            units[f"m{i}"] = f"module m{i}(input a,output y);{body}endmodule"
+        files = self.files(**units)
+        deps, stopped = analyze.Dependencies(), set()
+        _, output, _ = analyze.resolve(files, files[0], "m0", deps=deps, stopped=stopped)
+        self.assertEqual((len(output), deps.passes), (48, 2))
+        self.assertFalse(stopped)
+
+    def test_generated_call_shared_by_two_instances_keeps_parent(self):
+        files = self.files(
+            top="module top(input a,output [1:0] y);"
+                "for(genvar i=0;i<2;i++) begin: g leaf #(i) u(a,y[i]);end endmodule",
+            leaf="module leaf #(parameter BAD=0)(input a,output y);"
+                 "if(BAD) assign y=missing;else assign y=~a;endmodule")
+        plan, stopped = Plan("top"), set()
+        analyze.resolve(files, files[0], "top", plan=plan, stopped=stopped)
+        self.assertFalse(plan.aliases)
+        self.assertEqual(stopped, {"leaf$top.g[1].u"})
+
+    def test_macro_calls_keep_healthy_configuration_and_header(self):
+        files = self.files(top="""`define G(N,Y) gpio #(.ID(N)) u``N (a,Y);
+module top(input a,output y,z);
+`G(0,y)
+`G(1,z)
+endmodule
+module gpio #(parameter ID=0)(input a,output y);
+if(ID==1) begin: bad assign y=missing;end
+else begin: good assign y=~a;end endmodule""")
+        original = files[0].read_bytes()
+        stopped = set()
+        _, units, _ = analyze.resolve(files, files[0], "top", stopped=stopped)
+        self.assertEqual(stopped, {"gpio$top.u1"})
+        self.assertIn("assign y=~a", " ".join(units))
+        self.assertEqual(original, files[0].read_bytes())
+
+    def test_two_faulty_specializations_across_files(self):
+        files = self.files(
+            top="module top(input a,output y,z,w); leaf #(0) healthy(a,y); "
+                "leaf #(1) faulty(a,z); leaf #(2) faulty2(a,w); endmodule",
+            leaf="module leaf #(parameter BAD=0)(input a,output y); "
+                 "if(BAD) begin: bad assign y=missing; end "
+                 "else begin: good assign y=~a;end endmodule")
+        plan, stopped = Plan("top"), set()
+        _, units, _ = analyze.resolve(files, files[0], "top", plan=plan, stopped=stopped)
+        self.assertNotIn("leaf", stopped)
+        self.assertEqual({v[1] for v in plan.aliases.values()}, {"top.faulty", "top.faulty2"})
+        self.assertIn("assign y=~a", " ".join(units))
+        # Slang may coalesce diagnostics at the same line. Never infer that
+        # another specialisation failed until Slang confirms it.
+        self.assertLessEqual(plan.steps, 2)
 
     def test_changed_parent_invalidates_old_children(self):
         files = self.files(
@@ -112,12 +182,12 @@ class PassTests(unittest.TestCase):
             leaf="module leaf(input a,output y);assign y=a;endmodule")
         deps, plan = analyze.Dependencies(), Plan("top")
         analyze.resolve(files, files[0], "top", deps=deps, plan=plan)
-        self.assertEqual(deps.passes, 3)
+        self.assertEqual(deps.passes, 2)
         plan.level["parent"] = 1
         plan.notes["parent"] = "test"
         _, units, _ = analyze.resolve(files, files[0], "top", deps=deps, plan=plan)
         self.assertNotIn("module leaf", "\n".join(units))
-        self.assertEqual(deps.passes, 4)
+        self.assertEqual(deps.passes, 3)
 
     def test_file_scope_error_does_not_mask_top(self):
         text = "typedef logic T;\nmodule top(input T a);endmodule"

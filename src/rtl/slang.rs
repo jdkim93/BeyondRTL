@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Deserialize)]
 struct Analysis {
+    aliases: std::collections::BTreeMap<String, String>,
     stopped: std::collections::BTreeSet<String>,
     structure: std::collections::BTreeMap<String, super::wiring::Sheet>,
     regions: std::collections::BTreeMap<String, String>,
@@ -40,6 +41,10 @@ impl Slang {
         settings: &super::defines::Settings,
     ) -> Result<Vec<String>, String> {
         let dir = work.path();
+        fs::write(dir.join("partitions.py"), include_str!("partitions.py"))
+            .map_err(|e| e.to_string())?;
+        fs::write(dir.join("variants.py"), include_str!("variants.py"))
+            .map_err(|e| e.to_string())?;
         fs::write(dir.join("units.py"), include_str!("units.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("staging.py"), include_str!("staging.py")).map_err(|e| e.to_string())?;
         fs::write(dir.join("wiring.py"), include_str!("wiring.py")).map_err(|e| e.to_string())?;
@@ -133,7 +138,7 @@ impl Slang {
                     let mut mask = vec![];
                     terminal = pass >= 63;
                     if !terminal && (!located || !tried.insert(error.clone())) {
-                        mask = self.probe_hierarchy(work, name, count)?;
+                        mask = self.probe_hierarchy(work, name, count, &error)?;
                         terminal = mask.is_empty() || !tried.insert(format!("probe {mask:?}"));
                     }
                     let action = serde_json::json!({
@@ -177,6 +182,7 @@ impl Slang {
         work: &tempfile::TempDir,
         name: &str,
         count: usize,
+        error: &str,
     ) -> Result<Vec<String>, String> {
         let dir = work.path();
         let prepare = |mask: Option<&[String]>| -> Result<Vec<String>, String> {
@@ -225,6 +231,18 @@ impl Slang {
                 Err(e) => Err(e),
             }
         };
+        // Yosys names a specialized module as type$top.path. Confirm
+        // the proposed cut before falling back to a hierarchy-wide search.
+        if let Some((ty, _)) = error
+            .strip_prefix("RTL check failed: Warning: found logic loop in module ")
+            .and_then(|key| key.split_once('$'))
+        {
+            if let Some(candidate) = candidates.iter().find(|s| s.as_str() == ty) {
+                if works(std::slice::from_ref(candidate))? {
+                    return Ok(vec![candidate.clone()]);
+                }
+            }
+        }
         // Keep the original selected top and parameter bindings for every test.
         // Commit only a set whose removal actually restored the entire design.
         if !works(&candidates)? {
@@ -331,12 +349,26 @@ impl Slang {
         report: Analysis,
         flattened: bool,
     ) -> Result<Netlist, String> {
+        result.stopped.extend(report.stopped);
+        for key in &result.stopped {
+            if key.contains('$') {
+                if let Some(m) = result.modules.get_mut(key) {
+                    m.attributes.insert("blackbox".into(), 1.into());
+                    m.cells.clear();
+                    m.netnames.clear();
+                }
+            }
+        }
         restore_names(&mut result, name);
-        result.stopped = report.stopped;
         result.tags = report.tags;
         result.regions = report.regions;
         if !flattened {
             super::wiring::bind(&mut result, name, report.structure)?;
+        }
+        for (alias, original) in report.aliases {
+            if let Some(module) = result.modules.get_mut(&alias) {
+                module.attributes.insert("hdlname".into(), original.into());
+            }
         }
         result.real_ports = report.port_types;
         // A dummy slot keeps positional syntax valid only during elaboration.
@@ -447,6 +479,9 @@ fn restore_names(netlist: &mut Netlist, top: &str) {
     for (ty, keys) in by_type {
         if keys.len() == 1 && !netlist.modules.contains_key(&ty) {
             let m = netlist.modules.remove(&keys[0]).unwrap();
+            if netlist.stopped.remove(&keys[0]) {
+                netlist.stopped.insert(ty.clone());
+            }
             netlist.modules.insert(ty.clone(), m);
             renamed.insert(keys[0].clone(), ty);
         } else {

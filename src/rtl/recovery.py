@@ -268,9 +268,11 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
         comp.addSyntaxTree(tree)
     if any(d.isError() for d in comp.getAllDiagnostics()):
         raise Unsafe("cannot elaborate digital units")
-    bodies = {}
+    bodies, shared = {}, set()
     def collect(node):
         if node.kind.name == "Instance":
+            if node.definition.name in bodies:
+                shared.add(node.definition.name)
             bodies.setdefault(node.definition.name, node.canonicalBody or node.body)
     comp.getRoot().visit(collect)
     result = texts.copy()
@@ -286,7 +288,7 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
                 if w.kind.name not in ("ProceduralBlock", "ContinuousAssign") or not w.syntax:
                     continue
                 node = w.syntax.parent if w.kind.name == "ContinuousAssign" else w.syntax
-                if node.parent.kind.name != "ModuleDeclaration" or node.parent.header.parameters:
+                if node.parent.kind.name != "ModuleDeclaration" or (name in shared and node.parent.header.parameters):
                     continue
                 a, b = span(node, buf, raw)
                 if a <= point < b:
@@ -298,7 +300,7 @@ def synthesis_cuts(texts, top, failures, stopped, warnings):
             scope = w.hierarchicalPath
             node = w.syntax.parent if w.kind.name == "ContinuousAssign" else w.syntax
             module = node.parent
-            if any(m.kind.name == "ParameterDeclarationStatement" for m in module.members):
+            if module.header.name.valueText in shared and any(m.kind.name == "ParameterDeclarationStatement" for m in module.members):
                 raise Unsafe("specialized body")
             a, b = span(node, buf, raw)
             end = module.endmodule.location.offset

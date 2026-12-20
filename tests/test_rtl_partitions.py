@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "rtl"))
 from analog import partition
-from isolation import Unsafe
+from isolation import Unsafe, candidates
 from partitions import plan
 from units import compile_units
 
@@ -42,6 +42,24 @@ class Partitions(unittest.TestCase):
         self.assertNotIn("assign y", Path("part0/unit1.sv").read_text())
         self.assertEqual(Path("part1/unit1.sv").read_text(), units[1])
 
+    def test_shared_leaf_precedes_both_parents_and_inactive_edges_are_ignored(self):
+        for sibling in ("B", "Z"):
+            units = [f"module top(input a,output y,z); Middle u(a,y); {sibling} v(a,z); endmodule",
+                     "module Middle(input a,output y); leaf u(a,y); endmodule",
+                     f"module {sibling}(input a,output y); if (0) begin: off leaf u(a,y); end "
+                     "else begin: on assign y=~a; end endmodule",
+                     "module leaf(input a,output y); assign y=y^a; endmodule"]
+            order = candidates(units, "top")
+            self.assertLess(order.index("leaf"), order.index("Middle"))
+            jobs = plan("top", units)
+            other = next(j for j in jobs if j["owner"] == sibling)
+            self.assertNotIn("leaf", other["stubs"])
+            units[2] = units[2].replace("if (0)", "if (1)")
+            jobs = plan("top", units)
+            order = [j["owner"] for j in reversed(jobs)]
+            for parent in ("Middle", sibling):
+                self.assertLess(order.index("leaf"), order.index(parent))
+
     def test_stub_bounds_from_slang(self):
         jobs = plan("top", [
             "module top(input [0:23] a,output y);leaf u(a,y);endmodule",
@@ -59,10 +77,21 @@ class Partitions(unittest.TestCase):
             "module leaf #(parameter N=1)(input [N-1:0] a,output [N-1:0] y);assign y=a;endmodule"])
         self.assertEqual(jobs[1]["overrides"], ["N=32'sh4"])
 
-    def test_different_parameters_same_width_stay_with_parent(self):
-        self.assertFalse(plan("top", [
+    def test_different_parameters_same_width_get_separate_jobs(self):
+        jobs = plan("top", [
             "module top(input a,output y,z);leaf #(0) u(a,y);leaf #(1) v(a,z);endmodule",
-            "module leaf #(parameter N=1)(input a,output y);assign y=a^N;endmodule"]))
+            "module leaf #(parameter N=1)(input a,output y);assign y=a^N;endmodule"])
+        self.assertEqual([j["paths"] for j in jobs], [["top"], ["top.u"], ["top.v"]])
+        self.assertNotEqual(jobs[1]["overrides"], jobs[2]["overrides"])
+
+    def test_generate_paths_and_repeated_configurations(self):
+        jobs = plan("top", [
+            "module top(input a,output [3:0] y); for(genvar i=0;i<4;i++) begin:g "
+            "leaf #(i%2) u(a,y[i]); end endmodule",
+            "module leaf #(parameter ID=0)(input a,output y);assign y=a^ID;endmodule"])
+        self.assertEqual(len(jobs), 3)
+        self.assertEqual(jobs[1]["paths"], ["top.g[0].u", "top.g[2].u"])
+        self.assertNotIn("blackbox", Path("part0/unit1.sv").read_text())
 
     def test_private_types_and_retry_cache(self):
         units = ["typedef logic [1:0] data_t; module top(input data_t a,output y);leaf u(a[0],y);endmodule",
@@ -71,6 +100,17 @@ class Partitions(unittest.TestCase):
         self.assertTrue(all(j["unchanged"] for j in plan("top", units)))
         units[1] = units[1].replace("y=a", "y=~a")
         self.assertEqual([j["unchanged"] for j in plan("top", units)], [True, False])
+
+    def test_retry_keeps_export_slot_when_sibling_disappears(self):
+        root = "module top(input a,output y,z); m u(a,y); n v(a,z); endmodule"
+        units = [root, "module m(input a, output y);assign y=a;endmodule",
+                 "module n(input a, output z);assign z=~a;endmodule"]
+        before = {j["owner"]: j["slot"] for j in plan("top", units)}
+        units[0] = root.replace("n v(a,z);", "assign z=a;")
+        after = plan("top", units)
+        self.assertEqual([j["owner"] for j in after], ["top", "m"])
+        self.assertEqual(before["m"], after[1]["slot"])
+        self.assertTrue(after[1]["unchanged"])
 
     def test_more_than_32_modules(self):
         leaves = [f"module m{i}(input a); wire b=a;endmodule" for i in range(35)]

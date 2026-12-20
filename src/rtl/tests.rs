@@ -3084,7 +3084,7 @@ module bad(input a,output y); assign y=y^a;endmodule",
     assert!(p.modules.contains_key("good"), "{w:?}");
     assert!(
         w.iter()
-            .any(|m| m.contains("Black box bad: hierarchy probe")),
+            .any(|m| m.contains("Black box bad:") && m.contains("logic loop")),
         "{w:?}"
     );
     assert_eq!(ImportSummary::new(&p).failed, 1);
@@ -3393,4 +3393,179 @@ fn review_copy_keeps_shared_pads_and_opaque_boundaries() {
         .query(pin("top/$inputs.d"), None)
         .pins
         .contains(&pin("top/$outputs.q")));
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn bottom_up_preserves_healthy_specializations() {
+    for fault in [
+        "assign y=unknown_name;",
+        "assign y=a; assign y=~a;",
+        "assign y=y^a;",
+        "assign y=$sin(a);",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("top.sv");
+        let rtl = format!(
+            "module top(input a,output y,z);
+leaf #(0) healthy(a,y); leaf #(1) faulty(a,z); endmodule
+module leaf #(parameter BAD=0)(input a,output y);
+if(BAD) begin: bad {fault} end
+else begin: good assign y=~a; end
+endmodule"
+        );
+        std::fs::write(&file, &rtl).unwrap();
+        let (p, notes) = TopImport::open(&file).unwrap().design("top").unwrap();
+        assert!(notes.iter().any(|s| s.contains("top.faulty")), "{notes:?}");
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        assert!(p.modules.contains_key("leaf") || p.modules.contains_key("leaf$top.healthy"), "{notes:?}");
+        let g = crate::trace::Graph::build(&p);
+        let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+        let r = g.query(pin("top/$inputs.a"), None);
+        assert!(r.pins.contains(&pin("top/$outputs.y")), "{notes:?}");
+        assert!(!r.pins.contains(&pin("top/$outputs.z")));
+        assert_eq!(ImportSummary::new(&p).failed, 1);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), rtl);
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn bottom_up_loop_never_masks_parent_based_on_sibling_name() {
+    for sibling in ["B", "Z"] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("top.sv");
+        std::fs::write(
+            &file,
+            format!(
+                "module top(input a,b,output y,z);
+Middle u(a,y); {sibling} v(b,z); endmodule
+module Middle(input a,output y); leaf u(a,y); endmodule
+module {sibling}(input a,output y); if (0) begin: off leaf unused(a,y); end
+else begin: on assign y=~a; end endmodule
+module leaf(input a,output y); assign y=y^a; endmodule"
+            ),
+        )
+        .unwrap();
+        let (p, notes) = TopImport::open(&file).unwrap().design("top").unwrap();
+        assert!(
+            p.modules.contains_key("Middle") && p.modules.contains_key(sibling),
+            "{notes:?}"
+        );
+        assert!(
+            notes.iter().any(|m| m.contains("Black box leaf:")),
+            "{notes:?}"
+        );
+        assert_eq!(ImportSummary::new(&p).failed, 1);
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn bottom_up_single_parameterized_child_keeps_healthy_assignment() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input clk,b,output x,y);
+leaf #(1) u(clk,b,x,y);endmodule
+module leaf #(parameter N=0)(input clk,b,output reg x,y);
+always @(posedge clk) begin
+ x <= $sin(b);
+ y <= b;
+end
+endmodule",
+    )
+    .unwrap();
+    let (p, warnings) = TopImport::open(&file).unwrap().design("top").unwrap();
+    assert!(p.modules.contains_key("leaf"), "{warnings:?}");
+    let g = crate::trace::Graph::build(&p);
+    let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+    let result = g.query(pin("top/$inputs.b"), None);
+    assert!(result.pins.contains(&pin("top/$outputs.y")));
+    assert!(!result.pins.contains(&pin("top/$outputs.x")));
+    assert_eq!(ImportSummary::new(&p).failed, 1);
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn generated_gpio_isolates_only_failed_configuration() {
+    for fault in [
+        "assign y=y^a;",
+        "assign y=$sin(a);",
+        "assign y=missing;",
+        "assign y=a; assign y=~a;",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("top.sv");
+        let rtl = format!(
+            "module top(input a,output y0,y1,y2,y3);
+wire [3:0] y; assign {{y3,y2,y1,y0}}=y;
+for(genvar i=0;i<4;i++) begin:g
+    gpio #(.ID(i)) u(a,y[i]);
+end
+endmodule
+module gpio #(parameter ID=0)(input a,output y);
+if(ID==2) begin: bad
+{fault}
+end else begin: good
+assign y=~a;
+end
+endmodule"
+        );
+        std::fs::write(&file, &rtl).unwrap();
+        let (p, w) = TopImport::open(&file).unwrap().design("top").unwrap();
+        let p = Project::decode(&p.snapshot_bytes().unwrap()).unwrap();
+        assert_eq!(ImportSummary::new(&p).failed, 1, "{fault} {w:?}");
+        assert!(w.iter().any(|s| s.contains("top.g[2].u")), "{w:?}");
+        let g = crate::trace::Graph::build(&p);
+        let pin = |s: &str| g.labels.iter().position(|v| v == s).unwrap();
+        let r = g.query(pin("top/$inputs.a"), None);
+        for i in 0..4 {
+            assert_eq!(
+                r.pins.contains(&pin(&format!("top/$outputs.y{i}"))),
+                i != 2,
+                "{fault} {i} {w:?}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(file).unwrap(), rtl);
+    }
+}
+
+#[test]
+#[ignore = "requires Slang and Yosys"]
+fn generated_gpio_preserves_widths_and_reuses_equal_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("top.sv");
+    std::fs::write(
+        &file,
+        "module top(input [5:0] a, output [5:0] y);
+for(genvar i=0;i<2;i++) begin:g
+    gpio #(.W(1)) small_gpio(a[i*3],y[i*3]);
+    gpio #(.W(2)) wide_gpio(a[i*3+1+:2],y[i*3+1+:2]);
+end
+endmodule
+module gpio #(parameter W=1)(input [W-1:0] a,output [W-1:0] y);
+assign y=~a;
+endmodule",
+    )
+    .unwrap();
+    let n = TopImport::open(&file).unwrap().compile("top").unwrap();
+    assert!(n.stopped.is_empty(), "{:?}", n.warnings);
+    for i in 0..2 {
+        for (cell, width) in [("small_gpio", 1), ("wide_gpio", 2)] {
+            let key = format!("gpio$top.g[{i}].{cell}");
+            let m = &n.modules[&key];
+            assert_eq!(m.ports["a"].bits.len(), width);
+            assert_eq!(m.ports["y"].bits.len(), width);
+            assert_eq!(n.modules["top"].cells[&format!("g[{i}].{cell}")].ty, key);
+        }
+    }
+    assert!(
+        !n.warnings
+            .iter()
+            .any(|w| w.contains("Resizing cell port") || w.contains("has no driver.")),
+        "{:?}",
+        n.warnings
+    );
 }

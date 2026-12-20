@@ -6,6 +6,7 @@ import sys
 import pyslang as sv
 from boundaries import missing_stubs, DriverConflict
 from staging import progress, recovery
+from variants import localize, mask_variant, semantic_issues
 from isolation import (ModuleFailure, Plan, Retry, check_includes, contains, modules, mask_units,
                        partial_top, reparse, source_bytes)
 from analog import DEFAULT_SCALE, partition, needs_partition
@@ -170,7 +171,7 @@ def split_net(d, raw, buf, edits, cells, stopped, warnings, module):
     return " ".join(wires), " ".join(body)
 
 
-def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped, failed):
+def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, stopped, failed, shared):
     from recovery import components, cut_text, isolate_group, Unsafe
     sm = tree.sourceManager
     cells, edits, owners = [], {}, {}
@@ -187,7 +188,7 @@ def isolate_writers(tree, main, file, selected, conflicts, settings, warnings, s
         local, boxes, notes, blocked = {}, [], set(), stopped.copy()
         try:
             # A source edit applies to every specialization of the definition.
-            if name != selected and (module.header.parameters or
+            if name != selected and name in shared and (module.header.parameters or
                     any(m.kind.name == "ParameterDeclarationStatement" for m in module.members)):
                 raise Unsafe("parameterized child")
             unique = {}
@@ -281,12 +282,40 @@ class Dependencies:
         self.active = {}
         self.candidates = {}
         self.batches = []
+        self.direct = {}
+        self.layer_starts = set()
         self.cuts = {}
         self.passes = 0
 
     def parse(self, file, settings):
         source = self.manager.readSource(file)
         return sv.syntax.SyntaxTree.fromBuffer(source, self.manager, settings), source.id
+
+    def expand(self, requested, active, sources, plan, trees):
+        # Only unconditional, direct instantiations inside the requested
+        # declaration. Leave generate, ambiguity and imports to Slang.
+        # The selected file is not in the library index. Its own declarations
+        # must always win over a dormant duplicate in the search directories.
+        known = {key for tree in trees for _, key in definitions(tree)}
+        level, visited = set(requested), set()
+        while level:
+            children = set()
+            for name in level:
+                if name not in plan.level and len(plan.index.get(name, ())) == 1:
+                    children.update(self.direct.get(name, ()))
+            visited.update(level)
+            level = children - visited - plan.level.keys() - known
+            added = []
+            for child in sorted(level):
+                choices = plan.index.get(child, ())
+                if len(choices) == 1:
+                    file = next(iter(choices))
+                    if file not in active:
+                        active.add(file)
+                        sources.append(file)
+                        added.append(file)
+            if added:
+                self.layer_starts.add(added[0])
 
     def resume(self, top, plan):
         cuts = {n: level for n, level in plan.level.items() if n not in plan.escalated}
@@ -367,16 +396,19 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         deps.passes += 1
         batch = sources[len(trees):]
         new_batch = bool(trees) or not deps.batches
-        names = set()
         label = "Loading dependencies" if name else "Reading top declarations"
         detail = f"Dependency pass {deps.passes} · Active files: {len(sources)}" if name else ""
         progress(label, 0, len(batch), detail)
         for i, file in enumerate(batch, 1):
             if file not in deps.active:
                 deps.active[file] = deps.candidates.pop(file, None) or deps.parse(file, settings)
-            tree, buf = deps.active[file]
+            tree, buf = plan.patched.get(file, deps.active[file])
+            plan.base_buffers[file] = buf
             if new_batch:
-                names.update(key for _, key in definitions(tree))
+                if i == 1 or file in deps.layer_starts:
+                    deps.batches.append(([], set()))
+                deps.batches[-1][0].append(file)
+                deps.batches[-1][1].update(key for _, key in definitions(tree))
             if not name:
                 choices = sorted(n.header.name.valueText for n in modules(tree)
                                  if not (n.endmodule.isMissing and n.header.semi.isMissing) and n.header.name.valueText)
@@ -388,8 +420,6 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             trees.append(tree)
             buffers.append(buf)
             progress(label, i, len(batch), detail)
-        if new_batch:
-            deps.batches.append((batch, names))
         choices = sorted(n for k, n in definitions(trees[0]) if k == "ModuleDeclaration")
         if not choices:
             raise ValueError(f"No module declared in {top}")
@@ -425,9 +455,13 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     if key in missing:
                         deps.candidates[f] = candidate, candidate_buf
                     index.setdefault(key, set()).add(f)
+                for node in modules(candidate):
+                    deps.direct[node.header.name.valueText] = {
+                        m.type.valueText for m in node.members if m.kind.name == "HierarchyInstantiation"}
                 del candidate, candidate_buf
                 progress("Indexing sources", i, len(candidates), detail)
         before = len(sources)
+        ambiguous = []
         for key in sorted(missing):
             candidates = index.get(key, set())
             if len(candidates) > 1:
@@ -435,19 +469,25 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
                     raise ValueError(f"Ambiguous package {key}")
                 reason = f"Ambiguous module {key}: {', '.join(sorted(map(str, candidates)))}"
                 if key not in plan.level:
-                    plan.advance([(key, 2, reason)])
+                    ambiguous.append((key, 2, reason))
                 continue
             for f in candidates:
                 if f not in active:
                     active.add(f)
                     sources.append(f)
+        if ambiguous:
+            plan.advance(ambiguous)
         if len(sources) == before:
             break
+        deps.layer_starts.clear()
+        deps.expand(missing, active, sources, plan, trees)
         # Keep the parsed units, not the obsolete elaborated hierarchy.
         del errors, comp
     progress("Checking hierarchy", 1, 1, f"{deps.passes} passes · {len(trees)} active files")
     failures = [d for d in errors if str(d.code) != "DiagCode(UnknownModule)"]
     if failures:
+        plan.remember(comp.getRoot())
+        localize(plan, comp.getRoot(), trees, sources, buffers, semantic_issues(failures, manager))
         plan.diagnostics(trees, sources, failures)
         check(manager, failures)
     if name in plan.level:
@@ -482,24 +522,29 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
         for d in conflict.all:
             lines = [writer_location(loc) for loc in d.locations]
             d.code += " at " + ", ".join(sorted(set(lines)))
+        plan.remember(comp.getRoot())
+        localize(plan, comp.getRoot(), trees, sources, buffers,
+                 ((d.signal.parentScope.containingInstance.parentInstance, d.code, d.locations)
+                  for d in conflict.all if d.signal.parentScope.containingInstance))
         original = comp
         prior = warnings.copy()
         previous = stopped.copy()
         try:
+            from collections import Counter
+            shared = {ty for ty, count in Counter(plan.paths.values()).items() if count > 1}
             remaining = list(conflict.all)
             failed = {}
             for i, (tree, file, buf) in enumerate(zip(trees, sources, buffers)):
                 owned = {buf} | {x.buffer.id for x in tree.getIncludeDirectives() if x.buffer}
                 own = [d for d in remaining if manager.getFullyExpandedLoc(d.location).buffer in owned]
                 if own:
-                    trees[i] = isolate_writers(tree, buf, file, name, own, settings, warnings, stopped, failed)
+                    trees[i] = isolate_writers(tree, buf, file, name, own, settings, warnings, stopped, failed, shared)
                     remaining = [d for d in remaining if d not in own]
             if remaining:
                 raise remaining[0]
             if failed:
                 # Cut independent leaves together. A parent conflict can vanish
                 # after its child is isolated, so defer affected ancestors.
-                plan.remember(original.getRoot())
                 parents = set()
                 for path, ty in plan.paths.items():
                     if ty in failed:
@@ -523,7 +568,6 @@ def resolve_pass(files, top, name, locations, port_types, defines, includes,
             stubs = missing_stubs(comp.getRoot(), pending, analysis, merges, slots, disabled)
         except ValueError as exc:
             if isinstance(exc, DriverConflict):
-                plan.remember(original.getRoot())
                 scope = exc.signal.hierarchicalPath.rsplit(".", 1)[0]
                 owner = plan.paths.get(scope, name)
                 if owner != name:
@@ -691,7 +735,7 @@ def clean_simulation(text, warnings, final=False, temporal=None, tree=None):
     return raw.decode("utf8")
 
 
-def isolate_synthesis_error(texts, selected, report, locations, stopped, warnings):
+def isolate_synthesis_error(texts, selected, report, locations, stopped, warnings, aliases=None):
     """Prefer a verified local cut, then fall back to an unambiguous child body."""
     import re
     from recovery import synthesis_cuts
@@ -753,6 +797,16 @@ def isolate_synthesis_error(texts, selected, report, locations, stopped, warning
             stopped.update(blocked)
             warnings.update(notes)
             return
+    if precise and aliases is not None and len(damaged) == 1:
+        try:
+            refined = mask_variant(texts, selected, list(damaged), report, failures)
+        except ValueError:
+            refined = None
+        if refined:
+            texts[:], trial = refined
+            trial.report(warnings, stopped)
+            aliases.update({key: value[0] for key, value in trial.aliases.items()})
+            return
     if selected in damaged or any(ty.startswith("SIW_") or ty in stopped for ty in damaged):
         raise ValueError("Error is outside an isolatable child")
     texts[:] = mask_units(texts, damaged)
@@ -779,6 +833,7 @@ def main():
     prefix = os.path.join(str(top.parent), "")
     while True:
         locations, port_types, holes, stopped = {}, {}, [], set()
+        aliases = {}
         if action and snapshot.is_file():
             progress("Restoring analyzed RTL", 0, 1)
             # Reuse the last successful pre-region units so subsequent Yosys
@@ -787,6 +842,7 @@ def main():
             texts, choices, locations = state["texts"], state["choices"], state["locations"]
             holes, port_types = state["holes"], state["port_types"]
             stopped, warnings = set(state["stopped"]), set(state["warnings"])
+            aliases = state.get("aliases", {})
             del state
         else:
             choices, texts, notes = resolve(
@@ -794,18 +850,28 @@ def main():
                 [str(path) for path in includes], holes, stopped,
                 plan, deps)
             warnings = {message.replace(prefix, "") for message in notes}
+            aliases = {alias: ty for alias, (ty, _, _) in plan.aliases.items()}
         if action:
             reason = action["error"][:400]
             try:
                 if action["top"]:
                     raise ValueError("last resort")
                 if action["mask"]:
-                    texts = mask_units(texts, action["mask"])
-                    for ty in action["mask"]:
-                        stopped.add(ty)
-                        warnings.add(f"Black box {ty}: hierarchy probe restored import. {reason}. Internal Trace disabled")
+                    try:
+                        refined = mask_variant(texts, name, action["mask"], action["error"])
+                    except ValueError:
+                        refined = None
+                    if refined:
+                        texts, trial = refined
+                        trial.report(warnings, stopped)
+                        aliases.update({k: v[0] for k, v in trial.aliases.items()})
+                    else:
+                        texts = mask_units(texts, action["mask"])
+                        for ty in action["mask"]:
+                            stopped.add(ty)
+                            warnings.add(f"Black box {ty}: hierarchy probe restored import. {reason}. Internal Trace disabled")
                 else:
-                    isolate_synthesis_error(texts, name, action["error"], locations, stopped, warnings)
+                    isolate_synthesis_error(texts, name, action["error"], locations, stopped, warnings, aliases)
             except ValueError as error:
                 if f"SIW_failed_top_{name}" in stopped:
                     raise
@@ -817,7 +883,7 @@ def main():
         if name:
             progress("Saving recovery snapshot", 0, 1)
             with snapshot.open("w", encoding="utf8") as stream:
-                json.dump(dict(texts=texts, choices=choices, locations=locations, holes=holes,
+                json.dump(dict(aliases=aliases, texts=texts, choices=choices, locations=locations, holes=holes,
                                port_types=port_types, stopped=sorted(stopped), warnings=sorted(warnings)),
                           stream, ensure_ascii=False)
             progress("Preparing logic regions", 0, 1)
@@ -851,7 +917,7 @@ def main():
         Path(f"unit{i}.sv").write_bytes(text.encode("utf8"))
     if name:
         progress("Preparing digital units", len(texts), len(texts))
-    print(json.dumps(dict(stopped=sorted(stopped), tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
+    print(json.dumps(dict(aliases=aliases, stopped=sorted(stopped), tags=tags, regions=regions, structure=structure, choices=choices, holes=holes, sources=len(texts), warnings=sorted(warnings), locations=locations, port_types=port_types)))
 
 
 if __name__ == "__main__":

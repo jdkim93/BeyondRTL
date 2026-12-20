@@ -74,10 +74,28 @@ pub(super) fn elaborate(work: &tempfile::TempDir, script: &str) -> Result<Netlis
 }
 pub(super) fn run(dir: &std::path::Path, script: &str) -> Result<Netlist, String> {
     let warnings = export(dir, script)?;
+    for warning in &warnings {
+        super::progress::warn("YOSYS", warning);
+    }
+    if script.lines().any(|line| line == "tee -o checks.log check") {
+        check_export(dir)?;
+    }
     super::progress::stage("Reading optimized hierarchy")?;
     let mut netlist = Netlist::read(&dir.join("design.json"))?;
     netlist.warnings.extend(warnings);
     Ok(netlist)
+}
+
+// Each reset-separated design has its own check report. A failed check
+// does not invalidate exports for other jobs in a successful process.
+pub(super) fn check_export(dir: &std::path::Path) -> Result<(), String> {
+    let log = std::fs::read_to_string(dir.join("checks.log")).map_err(|e| e.to_string())?;
+    for line in log.lines().filter(|s| s.starts_with("Warning:")) {
+        if !line.ends_with("is used but has no driver.") {
+            return Err(format!("RTL check failed: {line}"));
+        }
+    }
+    Ok(())
 }
 
 // Partition restoration reads design.json once the parent ports are known.
@@ -152,17 +170,6 @@ pub(super) fn export(dir: &std::path::Path, script: &str) -> Result<Vec<String>,
         super::progress::stage("Analyzing digital logic · Yosys")?;
         match super::progress::output(cmd.current_dir(dir).args(["-Q", "-q", "-s", "import.ys"])) {
             Ok(out) if out.status.success() => {
-                for file in script
-                    .lines()
-                    .filter_map(|line| line.strip_prefix("tee -o ")?.strip_suffix(" check"))
-                {
-                    let log = std::fs::read_to_string(dir.join(file)).map_err(|e| e.to_string())?;
-                    for line in log.lines().filter(|s| s.starts_with("Warning:")) {
-                        if !line.ends_with("is used but has no driver.") {
-                            return Err(format!("RTL check failed: {line}"));
-                        }
-                    }
-                }
                 let mut warnings = vec![];
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 warnings.extend(
@@ -171,9 +178,6 @@ pub(super) fn export(dir: &std::path::Path, script: &str) -> Result<Vec<String>,
                         .filter(|s| s.contains("Warning:"))
                         .map(str::to_owned),
                 );
-                for warning in &warnings {
-                    super::progress::warn("YOSYS", warning);
-                }
                 return Ok(warnings);
             }
             Ok(out) => {

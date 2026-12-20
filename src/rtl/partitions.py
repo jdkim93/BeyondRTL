@@ -31,10 +31,11 @@ def overrides(instance):
 
 
 def plan(top, units, excluded=()):
-    names, edges, ranges, eligible = {}, defaultdict(set), defaultdict(list), {}
-    from units import compile_units
+    names, ranges, eligible = {}, defaultdict(list), {}
+    from units import compile_units, bottom_up
+    from wiring import _members
     try:
-        compilation, _, trees = compile_units(units, top, cache=True)
+        compilation, _, trees = compile_units(units, top)
     except ValueError:
         return []
     root = compilation.getRoot()
@@ -42,29 +43,40 @@ def plan(top, units, excluded=()):
     def check(x):
         if x.kind.name in ("HierarchicalValue", "HierarchicalReference", "DefParam", "BindDirective"):
             raise Unsafe("cross-module reference")
-        if x.kind.name == "Instance":
-            active.add(x.definition.name)
-            values = overrides(x)
-            # A single type can have equal ports but different internal logic.
-            # Keep conflicting specializations under their original caller.
-            if values is None or signatures.setdefault(x.definition.name, values) != values:
-                excluded_types.add(x.definition.name)
-            bounds = {}
-            for p in x.body.portList:
-                if (p.kind.name != "Port" or p.direction.name not in ("In", "Out")
-                        or not p.type.isIntegral or p.initializer):
-                    excluded_types.add(x.definition.name)
-                elif p.type.hasFixedRange and p.type.fixedRange.width == p.type.bitWidth:
-                    r = p.type.fixedRange
-                    bounds[p.name] = (min(r.left, r.right), int(r.left < r.right))
-            if declared.setdefault(x.definition.name, bounds) != bounds:
-                excluded_types.add(x.definition.name)
 
-    excluded_types = set(excluded)
-    active = set()
-    signatures, declared = {}, {}
     root.visit(check)
-    del root, compilation
+    excluded_types = set(excluded)
+    configs, edges = defaultdict(dict), defaultdict(set)
+    pending = list(root.topInstances)
+    while pending:
+        x = pending.pop()
+        name = x.definition.name
+        values = overrides(x)
+        if values is None:
+            excluded_types.add(name)
+        signature = tuple(values or ())
+        bounds, ports = {}, {}
+        for p in x.body.portList:
+            if (p.kind.name != "Port" or p.direction.name not in ("In", "Out")
+                    or not p.type.isIntegral or p.initializer):
+                excluded_types.add(name)
+                continue
+            ports[p.name] = (p.direction.name == "Out", p.type.bitWidth)
+            if p.type.hasFixedRange and p.type.fixedRange.width == p.type.bitWidth:
+                r = p.type.fixedRange
+                bounds[p.name] = (min(r.left, r.right), int(r.left < r.right))
+        group = configs[name].setdefault(signature, ([], bounds, ports))
+        if group[1:] != (bounds, ports):
+            excluded_types.add(name)
+        group[0].append(x.hierarchicalPath)
+        for child in _members(x.body):
+            if child.kind.name == "Instance":
+                edges[name].add(child.definition.name)
+                pending.append(child)
+    del root, compilation, x
+    # A single parameterized blackbox can silently truncate all instances
+    # to the default width. Keep an empty, elaboratable definition instead.
+    specialized = {name for name, groups in configs.items() if len(groups) > 1}
     packages = set()
     for i, tree in enumerate(trees):
         nodes = tree.root.members if tree.root.kind.name == "CompilationUnit" else [tree.root]
@@ -87,13 +99,11 @@ def plan(top, units, excluded=()):
             def visit(x):
                 if not isinstance(x, sv.syntax.SyntaxNode):
                     return
-                if x.kind.name == "HierarchyInstantiation":
-                    edges[name].add(x.type.valueText)
                 if x.kind.name in ("BindDirective", "DefParam", "DefParamAssignment"):
                     raise Unsafe("nonlocal binding")
 
             n.visit(visit)
-            if (name == top or name not in active or name in excluded_types or name.startswith(("SIW_", "siw_region_"))
+            if (name == top or name not in configs or name in excluded_types or name.startswith(("SIW_", "siw_region_"))
                     or n.attributes or not n.header.ports
                     or any(m.kind.name == "ParameterDeclarationStatement" for m in n.members)):
                 continue
@@ -128,6 +138,13 @@ def plan(top, units, excluded=()):
         jobs.append((owner, keep, stubs))
     if len(jobs) < 2:
         return []
+    # Rust exports in reverse manifest order. Plan the actual job graph,
+    # including children reached through inseparable groups.
+    order = bottom_up({owner: stubs for owner, _, stubs in jobs})
+    if not order:
+        return []
+    by_name = {job[0]: job for job in jobs}
+    jobs = [by_name[key] for key in reversed(order)]
     # Preserve unit numbers and line numbers for source mapping. Emit only
     # the needed definitions, without padding removed bodies with spaces.
     del trees
@@ -136,7 +153,16 @@ def plan(top, units, excluded=()):
     padding = {(i, a): b"\n" * sources[i].count(b"\n", a, b)
                for i, spans in ranges.items() for a, b, _ in spans}
     manifest = []
-    for num, (owner, keep, stubs) in enumerate(jobs):
+    # A retry can remove a job or change its rank. Keep each export in
+    # the same per-import slot and still compare every input byte.
+    path_map = Path("partition-slots.json")
+    slots = json.loads(path_map.read_text()) if path_map.is_file() else {}
+    variants = [(owner, keep, stubs, sig, paths, bounds, ports)
+                for owner, keep, stubs in jobs
+                for sig, (paths, bounds, ports) in sorted(configs[owner].items())]
+    for owner, keep, stubs, sig, paths, own_bounds, ports in variants:
+        identity = json.dumps([owner, sig])
+        num = slots.setdefault(identity, len(slots))
         folder = Path(f"part{num}")
         folder.mkdir(exist_ok=True)
         files = []
@@ -151,7 +177,9 @@ def plan(top, units, excluded=()):
                 buf.extend(raw[cursor:a])
                 if name in stubs:
                     left, right = eligible[name]
-                    buf.extend(b"(* blackbox *) " + raw[a:left])
+                    if name not in specialized:
+                        buf.extend(b"(* blackbox *) ")
+                    buf.extend(raw[a:left])
                     buf.extend(b"\n" * raw.count(b"\n", left, right))
                     buf.extend(raw[right:b])
                 elif name in keep:
@@ -169,9 +197,13 @@ def plan(top, units, excluded=()):
                     unchanged = False
                     path.write_bytes(buf)
                 files.append(i)
-        manifest.append(dict(owner=owner, files=files, overrides=signatures.get(owner, []),
-                             unchanged=unchanged, stubs=sorted(stubs),
-                             bounds={k: declared[k] for k in stubs}))
+        manifest.append(dict(slot=num, owner=owner, files=files, overrides=list(sig),
+                             paths=sorted(paths), specialized=owner in specialized, ports=ports,
+                             standalone=keep == {owner},
+                             own_bounds=own_bounds, unchanged=unchanged, stubs=sorted(stubs),
+                             bounds={k: next(iter(configs[k].values()))[1]
+                                     for k in stubs if k not in specialized}))
+    path_map.write_text(json.dumps(slots))
     return manifest
 
 

@@ -126,7 +126,9 @@ def reparse(tree, main, file, settings, edits, suffix, removed=(), extra="", cha
     # A request can repair the same file more than once. Slang requires a
     # distinct virtual path for every private version in one source manager.
     path = str(file) + suffix
-    while sm.isCached(path):
+    # Some virtual Windows paths are assigned but not reported by isCached.
+    assigned = {sm.getFullPath(b) for b in sm.getAllBuffers() if sm.getFullPath(b)}
+    while sm.isCached(path) or Path(path) in assigned:
         path += suffix
     source = sm.assignText(path, render_buffer(main).decode() + extra)
     repaired = sv.syntax.SyntaxTree.fromBuffer(source, sm, settings)
@@ -171,6 +173,7 @@ class Plan:
         self.level = {}  # absent -> declared interface -> inferred interface -> parent
         self.notes = {}
         self.parents = defaultdict(set)
+        self.active_parents = defaultdict(set)
         self.paths = {}
         self.settings = None
         self.index = None
@@ -178,6 +181,10 @@ class Plan:
         self.steps = 0
         self.escalated = set()
         self.linked = set()
+        self.patched = {}
+        self.base_buffers = {}
+        self.aliases = {}
+        self.blocked = {}
 
     def record(self, name, reason):
         prior = self.notes.get(name, "")
@@ -201,7 +208,7 @@ class Plan:
             elif level > 2:
                 self.escalated.add(name)
                 cause = self.record(name, reason)
-                for parent in self.parents[name] or {self.top}:
+                for parent in self.active_parents.get(name) or self.parents[name] or {self.top}:
                     pending.append((parent, self.level.get(parent, 0) + 1,
                                     f"{cause}. Isolation escalated: {name} -> {parent}"))
                 continue
@@ -222,9 +229,14 @@ class Plan:
         self.advance([(name, self.level.get(name, 0) + 1, reason)])
 
     def remember(self, root):
+        self.paths.clear()
+        self.active_parents.clear()
         def instance(n):
-            if n.kind.name == "Instance":
+            if n.kind.name == "Instance" and not (n.parentScope and n.parentScope.isUninstantiated):
                 self.paths[n.hierarchicalPath] = n.definition.name
+                parent = n.parentScope.containingInstance if n.parentScope else None
+                if parent:
+                    self.active_parents[n.definition.name].add(parent.parentInstance.definition.name)
         root.visit(instance)
 
     def failure(self, error):
@@ -316,9 +328,25 @@ class Plan:
                     if level > issues.get(name, (0, ""))[0]:
                         issues[name] = (level, reason)
         if issues:
-            self.advance([(name, *issue) for name, issue in issues.items()])
+            # A child error may cause cascading parent diagnostics. Recheck
+            # the ancestors after all independent leaves have been repaired.
+            parents, todo = set(), list(issues)
+            while todo:
+                for parent in self.active_parents.get(todo.pop(), ()):
+                    if parent not in parents:
+                        parents.add(parent)
+                        todo.append(parent)
+            leaves = issues.keys() - parents
+            self.advance([(name, *issues[name]) for name in sorted(leaves or issues)])
 
     def report(self, warnings, stopped):
+        for key, reason in self.blocked.items():
+            stopped.add(key)
+            ty, _, path = key.partition("$")
+            warnings.add(f"Black box {ty}: {path} (declared ports). {reason}. Internal Trace disabled")
+        for alias, (ty, path, reason) in self.aliases.items():
+            stopped.add(alias)
+            warnings.add(f"Black box {ty}: {path} (declared ports). {reason}. Internal Trace disabled")
         for name, level in self.level.items():
             if name == self.top or name in self.escalated:
                 continue
@@ -349,35 +377,25 @@ def mask_units(texts, names):
 
 def candidates(texts, selected):
     """Only probe reachable, independently replaceable source definitions."""
-    edges = defaultdict(set)
+    from units import compile_units, active_edges, bottom_up
+    try:
+        comp, _, trees = compile_units(texts, selected)
+    except ValueError:
+        return []
+    order = bottom_up(active_edges(comp.getRoot()))
     eligible = set()
-    for text in texts:
-        tree = sv.syntax.SyntaxTree.fromText(text)
+    for tree in trees:
         for n in modules(tree):
             name = n.header.name.valueText
             if name.startswith(("SIW_", "siw_region_")) or "blackbox" in str(n.header):
                 continue
-            def visit(x):
-                if isinstance(x, sv.syntax.SyntaxNode) and x.kind.name == "HierarchyInstantiation":
-                    edges[name].add(x.type.valueText)
-            n.visit(visit)
             try:
                 a, b = body_span(n)
                 if a.offset < b.offset:
                     eligible.add(name)
             except Unsafe:
                 pass
-    # Try deepest modules first so a successful leaf cut wins over its parent.
-    order, seen, pending = [], set(), [selected]
-    while pending:
-        name = pending.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        if name != selected and name in eligible:
-            order.append(name)
-        pending.extend(sorted(edges[name]))
-    return order[::-1]
+    return [name for name in order if name != selected and name in eligible]
 
 
 if __name__ == "__main__":

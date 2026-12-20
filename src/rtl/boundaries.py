@@ -267,7 +267,7 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
             try:
                 driven[name] = coverage(manager, s, local, bidir.get(name))
             except DriverConflict as conflict:
-                conflicts.append(conflict)
+                conflicts.append(conflict.with_traceback(None))
         if conflicts:
             return
         if local:
@@ -358,17 +358,22 @@ def missing_stubs(root, warnings, manager, merges=None, holes=None, stopped=None
     instances = []
 
     def collect(node):
-        if node.kind.name == "Instance":
+        if node.kind.name == "Instance" and not (node.parentScope and node.parentScope.isUninstantiated):
             instances.append(node)
 
     root.visit(collect)
-    progress("Checking instance drivers", 0, len(instances))
+    instances.sort(key=lambda x: x.hierarchicalPath.count("."), reverse=True)
+    progress("Checking instance drivers", 0, len(instances), "Checking children before parents")
     for i, instance in enumerate(instances, 1):
         inspect(instance)
         progress("Checking instance drivers", i, len(instances))
     if conflicts:
-        conflicts[0].all = conflicts
-        raise conflicts[0]
+        # Do not retain the exception's traceback and elaborated hierarchy
+        # through a self-referential list across recovery passes.
+        first = conflicts[0]
+        batch = DriverConflict(first.signal, first.drivers, first.code)
+        batch.all = conflicts
+        raise batch
     result = []
     for ty, pins in types.items():
         ports = []
