@@ -75,6 +75,7 @@ pub(super) struct TraceView {
     pub(super) fit_requested: bool,
     reveal: Option<Path>,
     display_order: BTreeMap<Path, usize>,
+    layout: Option<TraceLayout>,
 }
 impl Editor {
     pub(super) fn design_snapshot(&self) -> Project {
@@ -119,6 +120,7 @@ impl Editor {
         v.stale = false;
         v.graph = None;
         v.display = None;
+        v.layout = None;
         v.candidates_for = None;
         v.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         v.job = None;
@@ -187,6 +189,7 @@ impl TraceView {
         self.extra.clear();
         self.selected_pin = None;
         self.display_order.clear();
+        self.layout = None;
         self.result = Default::default();
         self.job = None;
         let Some(g) = self.graph.clone() else { return };
@@ -566,6 +569,14 @@ impl TraceView {
 }
 // Each occurrence owns one enclosing rectangle. New neighbors append to their
 // parent's ordering, preserving the relative order of already visible siblings.
+struct TraceLayout {
+    visible: BTreeSet<Pin>,
+    projected: BTreeSet<Pin>,
+    shown: BTreeMap<Path, Vec<Pin>>,
+    children: BTreeMap<Path, Vec<Path>>,
+    layout: BoxLayout,
+}
+
 struct BoxLayout {
     path: Path,
     size: Vec2,
@@ -620,6 +631,7 @@ fn trace_route(
     to_side: f32,
     zoom: f32,
     bounds: (Rect, Rect),
+    moving: bool,
 ) -> Vec<Pos2> {
     let rim = block_symbols::port_radius(zoom) + 0.75;
     let a = a + vec2(from_side * rim, 0.);
@@ -658,7 +670,7 @@ fn trace_route(
         points.reverse();
         points
     };
-    rounded_route(&corners, 5. * zoom)
+    if moving { corners } else { rounded_route(&corners, 5. * zoom) }
 }
 
 impl TraceView {
@@ -679,35 +691,45 @@ impl TraceView {
         if visible.is_empty() {
             return;
         }
-        let mut children = BTreeMap::<Path, Vec<Path>>::new();
-        let mut known = BTreeSet::new();
-        for n in projected.pins.iter().chain(visible.iter()) {
-            let path = display::owner(g, *n);
-            for depth in 1..=path.len() {
-                let p = path[..depth].to_vec();
-                if known.insert(p.clone()) {
-                    children
-                        .entry(path[..depth - 1].to_vec())
-                        .or_default()
-                        .push(p);
+        // Geometry depends on the visible pins and their traversal order,
+        // never on the camera. Refresh clears the cache with display_order.
+        if !self.layout.as_ref().is_some_and(|c| {
+            c.visible == visible && c.projected == projected.pins
+        }) {
+            let mut children = BTreeMap::<Path, Vec<Path>>::new();
+            let mut known = BTreeSet::new();
+            for n in projected.pins.iter().chain(visible.iter()) {
+                let path = display::owner(g, *n);
+                for depth in 1..=path.len() {
+                    let p = path[..depth].to_vec();
+                    if known.insert(p.clone()) {
+                        children
+                            .entry(path[..depth - 1].to_vec())
+                            .or_default()
+                            .push(p);
+                    }
                 }
             }
-        }
-        for siblings in children.values_mut() {
-            for path in siblings.iter() {
-                let order = self.display_order.len();
-                self.display_order.entry(path.clone()).or_insert(order);
+            for siblings in children.values_mut() {
+                for path in siblings.iter() {
+                    let order = self.display_order.len();
+                    self.display_order.entry(path.clone()).or_insert(order);
+                }
+                siblings.sort_by_key(|p| self.display_order[p]);
             }
-            siblings.sort_by_key(|p| self.display_order[p]);
+            let mut shown = BTreeMap::<Path, Vec<Pin>>::new();
+            for &n in &visible {
+                shown
+                    .entry(display::owner(g, n).to_vec())
+                    .or_default()
+                    .push(n);
+            }
+            let layout = BoxLayout::make(vec![], &shown, &children);
+            self.layout = Some(TraceLayout {
+                visible, projected: projected.pins.clone(), shown, children, layout,
+            });
         }
-        let mut shown = BTreeMap::<Path, Vec<Pin>>::new();
-        for n in visible {
-            shown
-                .entry(display::owner(g, n).to_vec())
-                .or_default()
-                .push(n);
-        }
-        let layout = BoxLayout::make(vec![], &shown, &children);
+        let TraceLayout { shown, children, layout, .. } = self.layout.as_ref().unwrap();
         let area = ui.available_rect_before_wrap();
         ui.allocate_rect(area, Sense::hover());
         let clip = area.intersect(ui.clip_rect());
@@ -720,7 +742,7 @@ impl TraceView {
             self.pan = (area.size() - layout.size * self.zoom) / 2. - vec2(28., 24.) * self.zoom;
             self.fit_requested = false;
         }
-        canvas_gestures(
+        let moving = canvas_gestures(
             ui,
             area,
             ui.rect_contains_pointer(clip),
@@ -743,22 +765,26 @@ impl TraceView {
                 } else {
                     colors.body
                 };
-                painter.rect(
-                    *r,
-                    (5. * z).round() as u8,
-                    fill,
-                    Stroke::new(1., colors.frame),
-                    StrokeKind::Inside,
-                );
-                block_symbols::header(
-                    &painter,
-                    *r,
-                    z,
-                    &colors,
-                    g.roles[path],
-                    &g.names[path],
-                    None,
-                );
+                if moving {
+                    block_symbols::moving_block(&painter, *r, z, fill, colors.frame, colors.text,
+                        || g.names[path].clone());
+                } else {
+                    block_symbols::body(&painter,
+                        *r,
+                        (5. * z).round() as u8,
+                        fill,
+                        colors.frame,
+                    );
+                    block_symbols::header(
+                        &painter,
+                        *r,
+                        z,
+                        &colors,
+                        g.roles[path],
+                        &g.names[path],
+                        None,
+                    );
+                }
                 if let Some(&rgb) = g.borders.get(path) {
                     wire_palette::border(&painter, *r, z, rgb);
                 }
@@ -809,7 +835,10 @@ impl TraceView {
             connected.insert((dst, b_inside));
             let a_dir = if a_inside { -asign } else { asign };
             let b_dir = if b_inside { -bsign } else { bsign };
-            let path = trace_route(a, b, a_dir, b_dir, z, (src_box, dst_box));
+            let path = trace_route(a, b, a_dir, b_dir, z, (src_box, dst_box), moving);
+            if !Rect::from_points(&path).intersects(clip.expand(8. * z.max(1.))) {
+                continue;
+            }
             let tip = *path.last().unwrap();
             let direction = vec2(-b_dir, 0.);
             let stroke = Stroke::new(if highlighted { 1.8 } else { 1. }, col);
@@ -823,7 +852,7 @@ impl TraceView {
             } else {
                 painter.add(Shape::line(path, stroke));
             }
-            if g.shared_io.contains(&src) || g.shared_io.contains(&dst) {
+            if (moving && z < 0.5) || g.shared_io.contains(&src) || g.shared_io.contains(&dst) {
                 continue;
             }
             painter.add(Shape::convex_polygon(
@@ -873,6 +902,15 @@ impl TraceView {
                 } else {
                     colors.muted
                 };
+                if self.middle_panning && self.selected_pin != Some(n) && !g.stopped.contains(&g.pins[n].block) {
+                    let fill = if children.contains_key(&path) {container_fill} else {colors.body};
+                    if g.shared_io.contains(&n) {
+                        block_symbols::inout(ui.painter(), c, z, col, fill);
+                    } else {
+                        block_symbols::moving_port(ui.painter(), c, z, display::output(g,n), col, fill);
+                    }
+                    continue;
+                }
                 for inside in [false, true] {
                     let dir = if inside { -sign } else { sign };
                     let end = c + vec2(dir * 15. * z, 0.);
@@ -953,44 +991,6 @@ impl TraceView {
                 let label = anchor.anchor_size(c - vec2(sign * 20. * z, 0.), galley.size());
                 painter.rect_filled(label.expand2(vec2(2. * z, 0.)), 0., fill);
                 painter.galley(label.min, galley, col);
-                let mut tips = ranges
-                    .get(&n)
-                    .map(|s| s.iter().cloned().collect::<Vec<_>>())
-                    .unwrap_or_default();
-                if let Some(role) = g.input_roles.get(&n) {
-                    tips.push(format!("Input · {role}"));
-                }
-                for &i in g.up[n].iter().chain(&g.down[n]) {
-                    let edge = &g.edges[i];
-                    if edge.kind.uncertain() || edge.kind == Relation::Logic {
-                        tips.push(format!(
-                            "{} → {} · {}{}",
-                            g.pins[edge.a].name,
-                            g.pins[edge.b].name,
-                            edge.kind.evidence(),
-                            g.stages
-                                .get(&i)
-                                .map(|s| format!(" · {}", s.label()))
-                                .unwrap_or_default()
-                        ));
-                    }
-                }
-                tips.sort();
-                tips.dedup();
-                if g.uncertain_fanin.contains(&n) {
-                    tips.push("Incomplete or conservative upstream dependencies".into());
-                }
-                if g.stopped.contains(&g.pins[n].block) {
-                    tips.push(
-                        if g.failed.contains(&g.pins[n].block) {
-                            "Analysis failed · internal Trace disabled"
-                        } else {
-                            "Port limit · internal Trace disabled"
-                        }
-                        .into(),
-                    );
-                }
-                tips.push("Click to select · D Driver · L Load".into());
                 let hit = ui
                     .interact(
                         label.intersect(r),
@@ -998,7 +998,47 @@ impl TraceView {
                         Sense::click(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(tips.join("\n"));
+                    .on_hover_ui(|ui| {
+                        let mut tips = ranges
+                            .get(&n)
+                            .map(|s| s.iter().cloned().collect::<Vec<_>>())
+                            .unwrap_or_default();
+                        if let Some(role) = g.input_roles.get(&n) {
+                            tips.push(format!("Input · {role}"));
+                        }
+                        for &i in g.up[n].iter().chain(&g.down[n]) {
+                            let edge = &g.edges[i];
+                            if edge.kind.uncertain() || edge.kind == Relation::Logic {
+                                tips.push(format!(
+                                    "{} → {} · {}{}",
+                                    g.pins[edge.a].name,
+                                    g.pins[edge.b].name,
+                                    edge.kind.evidence(),
+                                    g.stages
+                                        .get(&i)
+                                        .map(|s| format!(" · {}", s.label()))
+                                        .unwrap_or_default()
+                                ));
+                            }
+                        }
+                        tips.sort();
+                        tips.dedup();
+                        if g.uncertain_fanin.contains(&n) {
+                            tips.push("Incomplete or conservative upstream dependencies".into());
+                        }
+                        if g.stopped.contains(&g.pins[n].block) {
+                            tips.push(
+                                if g.failed.contains(&g.pins[n].block) {
+                                    "Analysis failed · internal Trace disabled"
+                                } else {
+                                    "Port limit · internal Trace disabled"
+                                }
+                                .into(),
+                            );
+                        }
+                        tips.push("Click to select · D Driver · L Load".into());
+                        ui.label(tips.join("\n"));
+                    });
                 let dot = ui
                     .interact(
                         Rect::from_center_size(c, Vec2::splat(8. * z)),
@@ -1084,7 +1124,7 @@ mod tests {
                 Rect::from_min_size(a, Vec2::splat(200.) * z),
                 Rect::from_min_size(b, Vec2::splat(90.) * z),
             );
-            let path = trace_route(a, b, 1., -1., z, bounds);
+            let path = trace_route(a, b, 1., -1., z, bounds, false);
             assert!(path
                 .windows(2)
                 .all(|p| p[0].x <= p[1].x + 0.001 && p[0].y <= p[1].y + 0.001));
@@ -1199,6 +1239,7 @@ mod tests {
             vec![Event::PointerMoved(cursor + delta)],
         ];
         let mut anchored_pan = Vec2::ZERO;
+        let mut initial_layout = None;
         for (step, events) in frames.into_iter().enumerate() {
             let _ = ctx.run(
                 RawInput {
@@ -1212,6 +1253,9 @@ mod tests {
                         .show(ctx, |ui| view.diagram(ui, &graph));
                 },
             );
+            let boxes = &view.layout.as_ref().unwrap().layout.children;
+            assert!(!boxes.is_empty());
+            assert_eq!(*initial_layout.get_or_insert(boxes.as_ptr()), boxes.as_ptr());
             if step == 1 {
                 assert!(view.zoom > 1.);
                 assert!(
@@ -1224,6 +1268,8 @@ mod tests {
         assert!((view.pan - anchored_pan - delta).length() < 0.01);
         assert_eq!(view.endpoints[0], Some(address));
         assert!(view.extra.is_empty());
+        view.refresh();
+        assert!(view.layout.is_none());
     }
     #[test]
     fn driver_and_load_follow_uart_signal_and_ignore_search_typing() {

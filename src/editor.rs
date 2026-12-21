@@ -1,4 +1,6 @@
 mod block_symbols;
+#[cfg(feature = "software")]
+mod sprites;
 mod external;
 mod group_ports;
 mod hierarchy;
@@ -25,6 +27,10 @@ mod tool_settings;
 mod welcome;
 mod trace_view;
 mod wire_bridges;
+#[cfg(feature = "software")]
+mod wire_raster;
+#[cfg(test)]
+mod pan_performance;
 mod wire_palette;
 use crate::canvas::{
     branch_point, draw_grid, label_anchor, rounded_route, wire_distance, Grid, WIRE_HIT_RADIUS,
@@ -148,6 +154,7 @@ pub struct Editor {
     parent: Option<(Box<Editor>, String, String, Id)>,
     group_layout: group_ports::Layout,
     router: crate::router::Router,
+    wire_cache: wire_bridges::Cache,
     tree: hierarchy_tree::HierarchyTree,
     welcome: Option<welcome::Start>,
     settings_dialog: Option<crate::trace_settings::Settings>,
@@ -270,6 +277,7 @@ impl Editor {
             child_focus: None,
             group_layout: Default::default(),
             router: Default::default(),
+            wire_cache: Default::default(),
             welcome: None,
             settings_dialog: None,
             theme: CanvasTheme::default(),
@@ -1243,12 +1251,12 @@ impl Editor {
                     .pointer_hover_pos()
                     .is_some_and(|p| palette_bounds.is_some_and(|r| r.contains(p))));
         self.navigate(rect);
-        canvas_gestures(ui, rect, over_canvas, &mut self.pan, &mut self.zoom, &mut self.middle_panning);
+        let moving = canvas_gestures(ui, rect, over_canvas, &mut self.pan, &mut self.zoom, &mut self.middle_panning);
         let origin = rect.min + self.pan;
         let colors = self.theme.palette();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0., colors.sheet);
-        if self.grid {
+        if self.grid && !moving {
             draw_grid(
                 &painter,
                 rect,
@@ -1321,9 +1329,6 @@ impl Editor {
             .ctx()
             .pointer_hover_pos()
             .filter(|_| over_canvas && !self.middle_panning);
-        // Keep the visible paths grouped by their actual driver. Crossings between
-        // unrelated nets never participate in junction detection.
-        let mut branches = std::collections::BTreeMap::<(Id, Id), Vec<Vec<Pos2>>>::new();
         let mut lanes = std::mem::take(&mut self.lanes);
         lanes.update(self.project.connections.iter().map(|w| {
             (
@@ -1368,12 +1373,6 @@ impl Editor {
                 blocked += 1;
                 return;
             };
-            let bends: Vec<_> = path
-                .iter()
-                .map(|p| origin + p.to_vec2() * self.zoom)
-                .collect();
-            let center = label_anchor(&bends);
-            let pts = rounded_route(&bends, 5. * self.zoom);
             let thick = if marked {
                 3.5
             } else if matches!(line, Line::Group(_)) {
@@ -1396,7 +1395,8 @@ impl Editor {
                     _ => colors.wire,
                 }
             };
-            if let Some(name) = label {
+            if let Some(name) = label.filter(|_| !moving || marked) {
+                let center = origin + label_anchor(path).to_vec2() * self.zoom;
                 let galley = painter.layout_no_wrap(name, FontId::proportional(13.), color);
                 let above_wire = center - vec2(0., 5. * self.zoom + 4.);
                 let area = Align2::CENTER_BOTTOM.anchor_size(above_wire, galley.size());
@@ -1405,13 +1405,7 @@ impl Editor {
                 }
                 labels.push((area, galley, color));
             }
-            if let Line::Signal(src) = line {
-                branches
-                    .entry((src.instance, src.port))
-                    .or_default()
-                    .push(pts.clone());
-            }
-            wires.push(wire_bridges::WirePath {line, points: pts, stroke: Stroke::new(thick, color)});
+            wires.push(wire_bridges::WirePath {line, points: path.to_vec(), stroke: Stroke::new(thick, color)});
         };
         for (&id, &[a, b]) in &self.group_layout.wires {
             draw(
@@ -1507,18 +1501,9 @@ impl Editor {
                 (src.instance, dst.instance),
             );
         }
-        let bridges = wire_bridges::add_bridges(&mut wires, 5. * self.zoom);
-        for wire in wires {
-            if let Some(mouse) = pointer {
-                let d = wire_distance(&wire.points, mouse);
-                if d <= WIRE_HIT_RADIUS { hits.push((d, wire.line)); }
-            }
-            painter.add(Shape::line(wire.points, wire.stroke));
-        }
-        for (arc, stroke) in bridges {
-            painter.add(Shape::line(arc.clone(), Stroke::new(stroke.width + 2., colors.sheet)));
-            painter.add(Shape::line(arc, stroke));
-        }
+        self.wire_cache.update(wires);
+        let baked = self.wire_cache.paint(&painter, origin, self.zoom, moving, self.middle_panning,
+                              colors.sheet, pointer, &mut hits);
         let paint_labels = || {
             for (area, galley, color) in labels {
                 painter.rect_filled(area.expand2(vec2(2., 1.)), 2., colors.sheet);
@@ -1535,26 +1520,21 @@ impl Editor {
                 colors.trace,
             );
         }
-        for ((instance, port), mut paths) in branches {
-            if paths.len() < 2 {
-                continue;
-            }
-            // Adjacent lexicographically ordered paths suffice to visit every common prefix.
-            paths.sort_by(|a, b| {
-                a.iter()
-                    .map(|p| (p.x.to_bits(), p.y.to_bits()))
-                    .cmp(b.iter().map(|p| (p.x.to_bits(), p.y.to_bits())))
-            });
-            let color = if self.line == Some(Line::Signal(End { instance, port })) {
-                colors.trace
-            } else {
-                colors.wire
-            };
-            for pair in paths.windows(2) {
-                if let Some(at) = branch_point(&pair[0], &pair[1]) {
-                    painter.circle_filled(at, (3.2 * self.zoom).clamp(2., 6.), color);
+        let mut dots = Mesh::default();
+        let junctions = if baked { &[][..] } else { self.wire_cache.junctions() };
+        for &(color, point) in junctions {
+            let at = origin + point.to_vec2() * self.zoom;
+            if rect.expand(6.).contains(at) {
+                let radius = (3.2 * self.zoom).clamp(2., 6.);
+                if moving {
+                    dots.add_colored_rect(Rect::from_center_size(at, Vec2::splat(radius * 2.)), color);
+                } else {
+                    painter.circle_filled(at, radius, color);
                 }
             }
+        }
+        if !dots.is_empty() {
+            painter.add(Shape::mesh(dots));
         }
         if let Some(mouse) = pointer.filter(|_| bg.hovered()) {
             if picking {
@@ -1589,6 +1569,8 @@ impl Editor {
                 .filter(|p| rect.contains(*p))
                 .and_then(|mouse| self.snap_target(a, mouse, origin))
         });
+        let keep_drag = ui.input(|i| i.pointer.primary_down() || i.pointer.any_released());
+        let padded = rect.expand(32. * self.zoom.max(1.));
         let mut direct_target = None;
         let mut finished_drag = false;
         for (&id, inst) in &self.project.instances {
@@ -1598,6 +1580,10 @@ impl Editor {
             let def = &self.project.definitions[&inst.definition];
             if !self.tree.show_removed && def.removed(){continue;}
             let r = self.screen_block(id, origin);
+            // Keep active drags alive even when the pointer leaves the viewport.
+            if !r.intersects(padded) && !keep_drag {
+                continue;
+            }
             let top = r.min;
             let expanded = self
                 .project
@@ -1672,7 +1658,7 @@ impl Editor {
                 self.dirty = true;
             }
             let selected = self.selected == Some(id);
-            let counts = self.project.logic_blocks.get(&id).map(|g| {
+            let counts = || self.project.logic_blocks.get(&id).map(|g| {
                 if let Some(paths) = &g.paths {
                     let seq = paths.iter().any(|p| p.stage != crate::logic_block::Stage::Combi);
                     return if seq {
@@ -1696,15 +1682,15 @@ impl Editor {
                 )
             });
             let radius = (5. * self.zoom).round() as u8;
-            painter.rect(
-                body,
-                radius,
-                colors.body,
-                Stroke::new(1., colors.wire),
-                StrokeKind::Inside,
-            );
-            block_symbols::header(&painter, r, self.zoom, &colors, self.project.block_role(id),
-                def.boundary_label().unwrap_or(&self.project.display_name(id)), counts.as_deref());
+            if moving && !selected {
+                block_symbols::moving_block(&painter, body, self.zoom, colors.body, colors.wire,
+                    colors.text, || def.boundary_label().map(str::to_owned)
+                        .unwrap_or_else(|| self.project.display_name(id).into_owned()));
+            } else {
+                block_symbols::body(&painter, body, radius, colors.body, colors.wire);
+                block_symbols::header(&painter, r, self.zoom, &colors, self.project.block_role(id),
+                    def.boundary_label().unwrap_or(&self.project.display_name(id)), counts().as_deref());
+            }
             if let Some(&rgb) = self.project.review.borders.get(&id) {
                 wire_palette::border(&painter, r, self.zoom, rgb);
             }
@@ -1786,8 +1772,15 @@ impl Editor {
                     continue;
                 }
                 let pos = self.pin(e, origin);
+                // A label can still be visible when its socket is outside the left or right edge.
+                if !padded.y_range().contains(pos.y) && !keep_drag {
+                    continue;
+                }
                 let traced = (self.focus_port == Some(e) && self.selected == Some(e.instance))
                     || matches!(self.line,Some(Line::Signal(src)) if src==e || self.index.driver(e)==Some(src));
+                if self.middle_panning && self.zoom < 0.45 && !traced && self.first != Some(e) {
+                    continue;
+                }
                 let color = if traced || self.first == Some(e) {
                     colors.trace
                 } else {
@@ -1797,11 +1790,17 @@ impl Editor {
                 if p.output && pair.is_some() {
                     continue;
                 }
+                let simple = moving && !traced && self.first != Some(e);
                 let radius = if p.shared_io() || pair.is_some() {
                     block_symbols::inout(&painter, pos, self.zoom, color, colors.body)
+                } else if simple {
+                    block_symbols::moving_port(&painter, pos, self.zoom, p.output, color, colors.body)
                 } else {
                     block_symbols::port(&painter, pos, self.zoom, p.output, color, colors.body)
                 };
+                if self.middle_panning && simple {
+                    continue;
+                }
                 let candidate = self
                     .first
                     .filter(|a| {
@@ -1813,19 +1812,21 @@ impl Editor {
                 if snapped == Some(e) {
                     painter.circle_stroke(pos, radius + 3., Stroke::new(1.5, colors.combi.0));
                 }
-                let name = if let Some(t) = p.real_type {
-                    format!("{} · {}", p.name, t.label())
-                } else if p.width > 1 && !p.name.ends_with(']') {
-                    format!("{} {}",p.name,p.slice(0,p.width))
-                } else {
-                    p.name.clone()
+                let port_name = || {
+                    let name = if let Some(t) = p.real_type {
+                        format!("{} · {}", p.name, t.label())
+                    } else if p.width > 1 && !p.name.ends_with(']') {
+                        format!("{} {}",p.name,p.slice(0,p.width))
+                    } else {
+                        p.name.clone()
+                    };
+                    if pair.is_some() {
+                        name.replace(" (input)", "")
+                    } else {
+                        name
+                    }
                 };
-                let name = if pair.is_some() {
-                    name.replace(" (input)", "")
-                } else {
-                    name
-                };
-                if self.zoom >= 0.55 || traced {
+                if (self.zoom >= 0.55 && !simple) || traced {
                     if r.intersects(rect) {
                         let mut path = diag_path.clone();
                         path.push(id);
@@ -1875,10 +1876,10 @@ impl Editor {
                             .is_some()
                     };
                     let clip = if shared_row { clip } else { r };
-                    painter.with_clip_rect(clip.intersect(rect)).text(
+                    block_symbols::label(&painter.with_clip_rect(clip.intersect(rect)),
                         pos + vec2(x, 0.) * self.zoom,
                         align,
-                        &name,
+                        &port_name(),
                         FontId::monospace(inspector_style::DATA_TEXT_SIZE * self.zoom),
                         if traced { colors.trace } else { colors.text },
                     );
@@ -1916,17 +1917,18 @@ impl Editor {
                         }
                     });
                 }
-                let hint = match candidate {
-                    Some(Ok(w)) => format!("{}  ·  Connect [{}:0]", name, w.width - 1),
-                    Some(Err(reason)) => format!("{}  ·  {}", name, reason),
-                    None => name,
-                };
-                if hit.contains_pointer() && self.first.is_some() {
-                    hit.clone().show_tooltip_ui(|ui| {
-                        ui.label(&hint);
-                    });
-                } else {
-                    hit.clone().on_hover_text(hint);
+                if hit.contains_pointer() {
+                    let name = port_name();
+                    let hint = match candidate {
+                        Some(Ok(w)) => format!("{}  ·  Connect [{}:0]", name, w.width - 1),
+                        Some(Err(reason)) => format!("{}  ·  {}", name, reason),
+                        None => name,
+                    };
+                    if self.first.is_some() {
+                        hit.clone().show_tooltip_ui(|ui| { ui.label(&hint); });
+                    } else {
+                        hit.clone().on_hover_text(hint);
+                    }
                 }
                 let available = picking
                     || self
@@ -2184,7 +2186,8 @@ impl Editor {
         None
     }
 }
-fn canvas_gestures(ui: &Ui, rect: Rect, over_canvas: bool, pan: &mut Vec2, zoom: &mut f32, panning: &mut bool) {
+fn canvas_gestures(ui: &Ui, rect: Rect, over_canvas: bool, pan: &mut Vec2, zoom: &mut f32, panning: &mut bool) -> bool {
+    let before = *zoom;
     let middle = PointerButton::Middle;
     if ui.input(|i| i.pointer.button_pressed(middle)) {
         *panning = over_canvas;
@@ -2204,6 +2207,10 @@ fn canvas_gestures(ui: &Ui, rect: Rect, over_canvas: bool, pan: &mut Vec2, zoom:
             *pan = offset - (offset - *pan) * (*zoom / old);
         }
     }
+    if *zoom != before {
+        ui.ctx().request_repaint();
+    }
+    *panning || *zoom != before
 }
 
 /// Flat workspace navigation with a persistent active indicator, including without hover.

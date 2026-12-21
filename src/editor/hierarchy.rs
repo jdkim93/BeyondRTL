@@ -54,6 +54,8 @@ impl Editor {
         child.tree.expand_path(&path);
         self.note_pick = None;
         child.problems = std::mem::take(&mut self.problems);
+        // Do not retain GPU textures for every ancestor in the navigation stack.
+        self.wire_cache = Default::default();
         let parent = std::mem::replace(self, child);
         self.parent = Some((Box::new(parent), key, name, id));
     }

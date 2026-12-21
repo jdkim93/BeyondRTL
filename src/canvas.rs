@@ -8,6 +8,12 @@ pub enum Grid {
     Crosses,
 }
 
+#[derive(Clone)]
+struct GridCell {
+    key: (usize, u32, u32, Grid, Color32),
+    texture: TextureHandle,
+}
+
 pub fn draw_grid(
     painter: &Painter,
     rect: Rect,
@@ -17,28 +23,60 @@ pub fn draw_grid(
     colors: &Palette,
 ) {
     let mut spacing = 24. * zoom;
-    while spacing < 12. {
+    // Keep major lines aligned. Bound point/cross density on large displays.
+    let minimum = if pattern == Grid::Lines { 12. } else { 18. };
+    while spacing < minimum {
         spacing *= 2.;
     }
     if pattern != Grid::Lines {
-        let mut x = rect.left() + pan.x.rem_euclid(spacing);
-        while x < rect.right() {
-            let mut y = rect.top() + pan.y.rem_euclid(spacing);
-            while y < rect.bottom() {
-                let at = pos2(x, y);
-                let size = zoom.sqrt().clamp(0.7, 1.6);
-                if pattern == Grid::Dots {
-                    painter.circle_filled(at, size, colors.dots);
-                } else {
-                    let arm = size * 2.5;
-                    let stroke = Stroke::new(1., colors.dots);
-                    painter.line_segment([at - vec2(arm, 0.), at + vec2(arm, 0.)], stroke);
-                    painter.line_segment([at - vec2(0., arm), at + vec2(0., arm)], stroke);
+        // One repeating cell, anchored in schematic coordinates. Replacing
+        // the sole entry on zoom/theme changes bounds texture memory.
+        let ctx = painter.ctx();
+        let side = (spacing * ctx.pixels_per_point()).round().clamp(8., 512.) as usize;
+        let scale = side as f32 / spacing;
+        let radius = zoom.sqrt().clamp(0.7, 1.6) * scale;
+        let key = (
+            side,
+            radius.to_bits(),
+            scale.to_bits(),
+            pattern,
+            colors.dots,
+        );
+        let id = Id::new("diagram_grid_texture");
+        let texture = ctx
+            .data(|data| data.get_temp::<GridCell>(id))
+            .filter(|c| c.key == key)
+            .unwrap_or_else(|| {
+                let mut image = ColorImage::new([side, side], Color32::TRANSPARENT);
+                for y in 0..side {
+                    for x in 0..side {
+                        let p =
+                            (vec2(x as f32, y as f32) + Vec2::splat(0.5 - side as f32 * 0.5)).abs();
+                        let distance = if pattern == Grid::Dots {
+                            p.length() - radius
+                        } else {
+                            (p.min_elem() - scale * 0.5).max(p.max_elem() - radius * 2.5)
+                        };
+                        image[(x, y)] = colors.dots.gamma_multiply((0.5 - distance).clamp(0., 1.));
+                    }
                 }
-                y += spacing;
-            }
-            x += spacing;
-        }
+                let cell = GridCell {
+                    key,
+                    texture: ctx.load_texture("diagram grid", image, TextureOptions::LINEAR_REPEAT),
+                };
+                ctx.data_mut(|data| data.insert_temp(id, cell.clone()));
+                cell
+            });
+        let start = pos2(
+            0.5 - pan.x.rem_euclid(spacing) / spacing,
+            0.5 - pan.y.rem_euclid(spacing) / spacing,
+        );
+        painter.image(
+            texture.texture.id(),
+            rect,
+            Rect::from_min_size(start, rect.size() / spacing),
+            Color32::WHITE,
+        );
     } else {
         for (step, color) in [(spacing, colors.grid), (spacing * 4., colors.major)] {
             let stroke = Stroke::new(1., color);
